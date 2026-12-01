@@ -1,4 +1,4 @@
-import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
+import MaterialCommunityIcons from './icons';
 import { useState } from 'react';
 import type { ComponentProps, ComponentRef, ReactNode, Ref } from 'react';
 import {
