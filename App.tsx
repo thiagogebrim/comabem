@@ -3,13 +3,13 @@ import { StatusBar } from 'expo-status-bar';
 
 import { useCallback, useEffect, useRef, useState, type ComponentRef } from 'react';
 
-import { ActivityIndicator, BackHandler, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, BackHandler, Image, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 
 import { api, configured, errorMessage, googleLoginEnabled, guestPreview, inbox, type AccountRole, type Kind, type Market, type MarketDate, type Opening, type Profile, type VisitFilters } from './src/circuito-api';
 
-import { AdminRoster, Dashboard, Explore, EntityDetail, OwnedProfiles, ProfileEditor, ScheduleEditor } from './src/circuito-markets';
+import { AdminRoster, CategoryBrowser, Dashboard, Explore, EntityDetail, OwnedProfiles, ProfileEditor, ScheduleEditor } from './src/circuito-markets';
 
 import { readDevicePoint } from './src/circuito-location';
 
@@ -35,7 +35,8 @@ type Page =
 
   | { type: 'opening'; date: Pick<MarketDate, 'id' | 'day'>; marketId: string; marketName: string; opening?: Opening; specificDateOnly?: boolean }
 
-  | { type: 'participations'; marketId: string; section: 'openings' | 'entries'; listingId?: string; listingDay?: string };
+  | { type: 'participations'; marketId: string; section: 'openings' | 'entries'; listingId?: string; listingDay?: string }
+  | { type: 'categories' };
 
 const tabs: { id: Tab; label: string; icon: IconName }[] = [
 
@@ -295,7 +296,7 @@ function ComaBem() {
 
     body="Configure a conexão com o projeto Supabase do ComaBem para abrir a prévia." />;
 
-  else if (!ready) screen = <ActivityIndicator color={color.green} />;
+  else if (!ready) screen = <SplashScreen />;
 
   else if (needsRole) screen = roleError ? <>
 
@@ -310,6 +311,8 @@ function ComaBem() {
     kind={page.kind} id={page.id} signedIn={!!account} vendorMode={role === 'vendor'} rosterOnly={page.type === 'roster'}
 
     initialDate={page.type === 'roster' ? page.dateId : undefined}
+
+    back={page.type === 'detail' ? back : undefined}
 
     revision={revision} login={guestPreview ? undefined : login} open={open} edit={profile => push({ type: 'profile', kind: page.kind, profile })}
 
@@ -354,6 +357,11 @@ function ComaBem() {
     cancel={back} done={() => saved('Vaga salva.')} />;
 
   else if (page?.type === 'participations') screen = participations(page.marketId, page.section, page.listingId, page.listingDay);
+
+  else if (page?.type === 'categories') screen = <CategoryBrowser choose={category => {
+    setFilters(current => ({ ...current, category }));
+    back();
+  }} />;
 
   else if (tab === 'profile' && canParticipate) screen = <OwnedProfiles key={role} kind={role === 'admin' ? 'market' : 'vendor'} revision={revision} open={open}
 
@@ -401,12 +409,13 @@ function ComaBem() {
 
   else if (tab === 'ads' && canParticipate) screen = participations(undefined, 'openings');
   else if ((tab === 'explore' || tab === 'calendar') && canParticipate) screen = <Dashboard vendor={role === 'vendor'} revision={revision} open={open} calendarOnly={tab === 'calendar'} calendar={() => changeTab('calendar')}
-    nearby={<Explore compact open={open} filters={filters} change={setFilters} chooseCity={chooseCity} locate={locate} locating={locating} locationError={locationError} revision={revision} />}
+    nearby={<Explore compact open={open} openCategories={() => push({ type: 'categories' })} filters={filters} change={setFilters}
+      chooseCity={chooseCity} locate={locate} locating={locating} locationError={locationError} revision={revision} />}
     add={() => push({ type: 'profile', kind: role === 'vendor' ? 'vendor' : 'market' })}
 
     listing={(marketId,listingId,listingDay) => push({ type: 'participations',marketId,listingId,listingDay,section: 'entries' })} />;
 
-  else screen = <Explore open={open} filters={filters} change={setFilters} chooseCity={chooseCity}
+  else screen = <Explore open={open} openCategories={() => push({ type: 'categories' })} filters={filters} change={setFilters} chooseCity={chooseCity}
 
     locate={locate} locating={locating} locationError={locationError} revision={revision} />;
 
@@ -420,7 +429,8 @@ function ComaBem() {
 
       <ScrollView ref={scroll} keyboardShouldPersistTaps="handled" style={styles.flex} contentContainerStyle={styles.content}>
 
-        {page && !needsRole && <IconButton name="arrow-left" label="Voltar" onPress={back} />}
+        {page && !needsRole && page.type !== 'detail' &&
+          <IconButton name="arrow-left" label="Voltar" onPress={back} />}
 
         {!!notice && <Text accessibilityLiveRegion="polite" style={styles.notice}>{notice}</Text>}
 
@@ -458,6 +468,16 @@ function ComaBem() {
 
   </SafeAreaView></DefaultCityContext.Provider>;
 
+}
+
+function SplashScreen() {
+  return <View style={styles.splash}>
+    <View style={styles.splashBlue} />
+    <View style={styles.splashOrange} />
+    <Image source={require('./assets/comabem-logo.png')} resizeMode="contain" accessibilityLabel="ComaBem" style={styles.splashLogo} />
+    <Text style={styles.splashTitle}>Descubra o melhor das feiras perto de você</Text>
+    <ActivityIndicator color={color.green} size="large" />
+  </View>;
 }
 
 function RolePicker({ current, selected, cityChanged }: { current?: AccountRole; selected: (role: AccountRole, city?: City) => void; cityChanged?: (city?: City) => void }) {
@@ -524,9 +544,13 @@ function RolePicker({ current, selected, cityChanged }: { current?: AccountRole;
 
   return <>
 
-    {!current && <Text accessibilityRole="header" style={ui.heading}>Como você quer usar o ComaBem?</Text>}
+    {!current && <View style={styles.authHero}>
+      <View style={styles.authLogoWrap}><Image source={require('./assets/comabem-logo.png')} resizeMode="contain" style={styles.authLogo} /></View>
+      <Text accessibilityRole="header" style={[ui.heading, { textAlign: 'center' }]}>Como você quer usar o ComaBem?</Text>
+      <Text style={[ui.body, { textAlign: 'center' }]}>Feiras, sabores e oportunidades em um só lugar.</Text>
+    </View>}
 
-    <Text style={ui.body}>Você pode trocar de perfil em Minha conta.</Text>
+    <Text style={ui.body}>Você pode trocar de perfil quando quiser em Minha conta.</Text>
 
     <Field label="Seu nome" icon="account-outline" value={name} onChangeText={setName} />
 
@@ -597,6 +621,11 @@ function Login({ close }: { close: () => void }) {
   }
 
   return <Sheet title="Entrar no ComaBem" onClose={() => { if (!busy) close(); }}>
+
+    <View style={styles.loginBrand}>
+      <Image source={require('./assets/comabem-logo.png')} resizeMode="contain" style={styles.loginLogo} />
+      <Text style={ui.body}>Descubra o que está acontecendo nas feiras perto de você.</Text>
+    </View>
 
     {googleLoginEnabled && <>
       <Text style={ui.body}>Use sua conta Google para entrar ou criar uma conta no ComaBem.</Text>
@@ -692,6 +721,16 @@ const styles = StyleSheet.create({
   navLabel: { color: color.muted, textAlign: 'center', fontSize: 12, lineHeight: 15, fontWeight: '600' },
 
   notice: { backgroundColor: color.light, color: color.green, padding: 14, borderRadius: 16, fontWeight: '700', borderWidth: 1, borderColor: '#D6E8DC' },
+  splash: { minHeight: 560, alignItems: 'center', justifyContent: 'center', gap: 18, overflow: 'hidden', position: 'relative' },
+  splashLogo: { width: 210, height: 180 },
+  splashTitle: { color: color.ink, fontSize: 18, lineHeight: 25, fontWeight: '700', textAlign: 'center', maxWidth: 280 },
+  splashBlue: { position: 'absolute', width: 240, height: 240, borderRadius: 120, backgroundColor: color.green, top: -135, left: -100 },
+  splashOrange: { position: 'absolute', width: 210, height: 210, borderRadius: 105, backgroundColor: color.orange, bottom: -120, right: -80 },
+  authHero: { alignItems: 'center', gap: 8, paddingVertical: 12 },
+  authLogoWrap: { width: 126, height: 126, borderRadius: 34, backgroundColor: '#FFF1C9', alignItems: 'center', justifyContent: 'center' },
+  authLogo: { width: 112, height: 112 },
+  loginBrand: { alignItems: 'center', gap: 6, paddingBottom: 4 },
+  loginLogo: { width: 120, height: 96 },
 
 });
 

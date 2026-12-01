@@ -1,9 +1,9 @@
 import { readDevicePoint } from './circuito-location';
 import { findAddress, reverseAddress } from './circuito-geocoding';
 import { useDefaultCity } from './circuito-preferences';
-import { useCallback, useEffect, useRef, useState, type ComponentRef, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { ActivityIndicator, Image, Pressable, ScrollView, Share, StyleSheet, Text, View } from 'react-native';
 
 import { api, categories, errorMessage, type Category, type DateRosterListing, type Kind, type Market, type MarketDate, type Profile,
 
@@ -17,25 +17,27 @@ import { DateField } from './calendar';
 
 import { MapPicker } from './map';
 
-import { instagramUrl, normalizeInstagram, normalizePhone, type City, type Point, validPoint, mapsUrl } from './model';
+import { instagramUrl, normalizeInstagram, normalizePhone, normalizeSearch, photoUri, type City, type Point, validPoint, mapsUrl } from './model';
 
 import { chooseAvatar, PhotoField } from './photos';
 
 import { PendingApprovalTag, StatusTag } from './circuito-participation';
 
-import { Avatar, Button, Chip, color, Empty, ErrorText, Field, Icon, IconButton, PickerField, SectionHeading, Sheet, styles as ui, type IconName } from './ui';
+import { Avatar, Button, Chip, color, Empty, ErrorText, Field, Icon, IconButton, PickerField, SectionHeading, Sheet, styles as ui } from './ui';
 
 type OpenEntity = (kind: Kind, id: string) => void;
 
 const marketPoint = (market: Market): Point | null => market.lat != null && market.lng != null
 
-  ? { lat: market.lat, lng: market.lng } : null;
+  ? { lat: market.lat, lng: market.lng } : market.pin_lat != null && market.pin_lng != null
 
-export function Explore({ open, filters, change, chooseCity, locate, locating, locationError, revision, compact = false }: {
+    ? { lat: market.pin_lat, lng: market.pin_lng } : null;
+
+export function Explore({ open, openCategories, filters, change, chooseCity, locate, locating, locationError, revision, compact = false }: {
 
   open: OpenEntity; filters: VisitFilters; change: (update: (current: VisitFilters) => VisitFilters) => void;
 
-  compact?: boolean;
+  compact?: boolean; openCategories: () => void;
   chooseCity: (city?: City) => void; locate: () => Promise<void>; locating: boolean; locationError: string; revision: number;
 
 }) {
@@ -43,6 +45,8 @@ export function Explore({ open, filters, change, chooseCity, locate, locating, l
   const [view, setView] = useState<'list' | 'map'>('list');
 
   const [filtering, setFiltering] = useState(false);
+  const [search, setSearch] = useState('');
+  const [selectedMap, setSelectedMap] = useState<Market>();
 
   const [pageError, setPageError] = useState('');
 
@@ -56,7 +60,11 @@ export function Explore({ open, filters, change, chooseCity, locate, locating, l
 
   const result = useResource(load, revision);
 
-  const matches = [...(result.value ?? []), ...(extra?.key === key ? extra.markets : [])];
+  const loaded = [...(result.value ?? []), ...(extra?.key === key ? extra.markets : [])];
+  const query = normalizeSearch(search);
+  const matches = query ? loaded.filter(market => normalizeSearch([
+    market.name, market.city.name, market.city.state, ...(market.categories ?? [market.category]).map(category => categories[category]),
+  ].join(' ')).includes(query)) : loaded;
 
   const more = extra?.key === key ? extra.more : result.value?.length === 30;
 
@@ -64,7 +72,7 @@ export function Explore({ open, filters, change, chooseCity, locate, locating, l
 
   const markers = matches.flatMap(market => market.pin_lat != null && market.pin_lng != null ? [{
 
-    id: market.id, name: market.name, point: { lat: market.pin_lat, lng: market.pin_lng }, onPress: () => open('market', market.id),
+    id: market.id, name: market.name, point: { lat: market.pin_lat, lng: market.pin_lng }, onPress: () => setSelectedMap(market),
 
   }] : []);
 
@@ -76,7 +84,7 @@ export function Explore({ open, filters, change, chooseCity, locate, locating, l
 
     try {
 
-      const next = await api.markets(filters, matches.length);
+      const next = await api.markets(filters, loaded.length);
 
       setExtra(previous => ({ key, markets: [...(previous?.key === key ? previous.markets : []), ...next], more: next.length === 30 }));
 
@@ -97,6 +105,7 @@ export function Explore({ open, filters, change, chooseCity, locate, locating, l
     {compact ? <View style={brandStyles.compactHeader}>
       <Text accessibilityRole="header" style={ui.sectionTitle}>Feiras próximas</Text>
       {locationControls}
+      <Field icon="magnify" label="Buscar feiras" value={search} onChangeText={setSearch} />
       <ErrorText>{locationError}</ErrorText>
     </View> : <Panel>
 
@@ -107,12 +116,21 @@ export function Explore({ open, filters, change, chooseCity, locate, locating, l
       </View>
 
       {locationControls}
+      <Field icon="magnify" label="Buscar feiras, cidades ou categorias" value={search} onChangeText={setSearch} />
 
       {filters.point && <Text accessibilityLiveRegion="polite" style={ui.small}>Usando sua localização atual.</Text>}
 
       <ErrorText>{locationError}</ErrorText>
 
     </Panel>}
+
+    <Pressable accessibilityRole="button" onPress={openCategories}
+      style={({ pressed }) => [brandStyles.categoryShortcut, pressed && ui.pressed]}>
+      <View style={brandStyles.categoryShortcutIcon}><Icon name="view-grid-outline" size={24} tint={color.green} /></View>
+      <View style={{ flex: 1 }}><Text style={brandStyles.shortcutTitle}>Explorar categorias</Text>
+        <Text style={ui.small}>Comidas, artesanato, música e mais</Text></View>
+      <Icon name="chevron-right" size={20} tint={color.green} />
+    </Pressable>
 
     <View style={circuit.row}>
 
@@ -144,13 +162,13 @@ export function Explore({ open, filters, change, chooseCity, locate, locating, l
 
     {view === 'map' && centerCity && markers.length > 0 && <MapPicker key={key} city={centerCity} point={filters.point ?? null} markers={markers} />}
 
+    {view === 'map' && selectedMap && <EntityCard item={selectedMap}
+      subtitle={selectedMap.next_day ? dateAndTime(selectedMap.next_day, selectedMap.starts ?? '', selectedMap.ends ?? '') : undefined}
+      onPress={() => open('market', selectedMap.id)} />}
+
     {view === 'map' && matches.length > 0 && markers.length === 0 && <Text style={ui.body}>As feiras encontradas ainda não têm pontos no mapa.</Text>}
 
-    {matches.map(market => <EntityCard key={market.id} item={market} onPress={() => open('market', market.id)}
-
-      subtitle={(market.next_day ? dateAndTime(market.next_day, market.starts ?? '', market.ends ?? '') : '') +
-
-        (market.distance != null ? ' · ' + market.distance.toLocaleString('pt-BR') + ' km' : '')} />)}
+    {view === 'list' && matches.map(market => <DiscoveryMarketCard key={market.id} market={market} onPress={() => open('market', market.id)} />)}
 
     {more && <Button variant="secondary" busy={moreBusy} onPress={() => void loadMore()}>Ver mais feiras</Button>}
 
@@ -166,7 +184,59 @@ const brandStyles = StyleSheet.create({
     borderRadius: 14, paddingHorizontal: 9, paddingVertical: 5 },
   eyebrowText: { color: color.green, fontSize: 11, fontWeight: '800', letterSpacing: 0.7 },
   compactHeader: { gap: 10, padding: 16, borderRadius: 20, backgroundColor: color.white, borderWidth: 1, borderColor: color.border },
+  categoryShortcut: { flexDirection: 'row', alignItems: 'center', gap: 12, padding: 14, borderRadius: 20,
+    backgroundColor: '#FFF0CC', borderWidth: 1, borderColor: '#F6DFA4' },
+  categoryShortcutIcon: { width: 48, height: 48, borderRadius: 16, backgroundColor: color.white, alignItems: 'center', justifyContent: 'center' },
+  shortcutTitle: { color: color.ink, fontSize: 16, lineHeight: 21, fontWeight: '800' },
+  categoryGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 12 },
+  categoryTile: { width: '48%', minHeight: 138, borderRadius: 22, padding: 16, justifyContent: 'space-between' },
+  categoryTileIcon: { width: 48, height: 48, borderRadius: 16, backgroundColor: 'rgba(255,255,255,0.72)', alignItems: 'center', justifyContent: 'center' },
+  categoryTileText: { color: color.ink, fontSize: 16, lineHeight: 20, fontWeight: '800' },
+  discoveryCard: { minHeight: 142, flexDirection: 'row', gap: 13, padding: 12, borderRadius: 22, backgroundColor: color.white,
+    borderWidth: 1, borderColor: color.border, alignItems: 'center', shadowColor: color.ink,
+    shadowOffset: { width: 0, height: 5 }, shadowOpacity: 0.06, shadowRadius: 14, elevation: 2 },
+  discoveryImage: { width: 112, height: 118, borderRadius: 18, backgroundColor: color.light },
+  discoveryPlaceholder: { width: 112, height: 118, borderRadius: 18, backgroundColor: '#DCE9FF', alignItems: 'center', justifyContent: 'center' },
+  discoveryContent: { flex: 1, minWidth: 0, gap: 4 },
+  discoveryTitle: { color: color.ink, fontSize: 18, lineHeight: 22, fontWeight: '800' },
+  discoveryMeta: { flexDirection: 'row', alignItems: 'center', gap: 3 },
+  discoveryDate: { color: color.green, fontSize: 13, lineHeight: 18, fontWeight: '700' },
+  discoveryArrow: { width: 30, height: 30, borderRadius: 15, backgroundColor: color.light, alignItems: 'center', justifyContent: 'center' },
 });
+
+const categorySurfaces = ['#FADDE3', '#DCE9FF', '#FFE2C6', '#E9DDF5', '#E1EBCF', '#D8EEE8'];
+
+export function CategoryBrowser({ choose }: { choose: (category: Category) => void }) {
+  return <>
+    <Text accessibilityRole="header" style={ui.heading}>Categorias</Text>
+    <Text style={ui.body}>Encontre feiras pelo tipo de experiência que você procura.</Text>
+    <View style={brandStyles.categoryGrid}>{categoryKeys.map((key, index) => <Pressable key={key}
+      accessibilityRole="button" onPress={() => choose(key)} style={({ pressed }) => [brandStyles.categoryTile,
+        { backgroundColor: categorySurfaces[index % categorySurfaces.length] }, pressed && ui.pressed]}>
+      <View style={brandStyles.categoryTileIcon}><Icon name={categoryIcons[key]} size={30} tint={color.ink} /></View>
+      <Text style={brandStyles.categoryTileText}>{categories[key]}</Text>
+    </Pressable>)}</View>
+  </>;
+}
+
+function DiscoveryMarketCard({ market, onPress }: { market: Market; onPress: () => void }) {
+  const dateText = (market.next_day ? dateAndTime(market.next_day, market.starts ?? '', market.ends ?? '') : '') +
+    (market.distance != null ? ' · ' + market.distance.toLocaleString('pt-BR') + ' km' : '');
+  return <Pressable accessibilityRole="button" onPress={onPress}
+    style={({ pressed }) => [brandStyles.discoveryCard, pressed && ui.pressed]}>
+    {market.cover ? <Image source={{ uri: photoUri(market.cover) }} resizeMode="cover" style={brandStyles.discoveryImage} /> :
+      <View style={brandStyles.discoveryPlaceholder}><Icon name={categoryIcons[market.category]} size={34} tint={color.green} /></View>}
+    <View style={brandStyles.discoveryContent}>
+      <Text style={brandStyles.discoveryTitle}>{market.name}</Text>
+      <RatingSummary value={market.rating} />
+      <View style={brandStyles.discoveryMeta}><Icon name="map-marker-outline" size={15} tint={color.muted} />
+        <Text style={ui.small}>{market.city.name} · {market.city.state}</Text></View>
+      <CategoryTags values={market.categories ?? [market.category]} />
+      {!!dateText && <Text style={brandStyles.discoveryDate}>{dateText}</Text>}
+    </View>
+    <View style={brandStyles.discoveryArrow}><Icon name="chevron-right" size={19} tint={color.green} /></View>
+  </Pressable>;
+}
 
 function ExploreFilters({ filters, apply, onClose }: { filters: VisitFilters; apply: (filters: VisitFilters) => void; onClose: () => void }) {
 
@@ -257,7 +327,7 @@ export function AdminRoster({ revision, renderRoster, add }: {
 
 type ManageMarket = (action: 'schedule' | 'date' | 'opening', market: Market, date?: MarketDate, specificDateOnly?: boolean) => void;
 
-export function EntityDetail({ kind, id, signedIn, revision, login, open, edit, manage, showParticipations, showListing, rosterOnly, initialDate, vendorMode = false }: {
+export function EntityDetail({ kind, id, signedIn, revision, login, open, edit, manage, showParticipations, showListing, rosterOnly, initialDate, vendorMode = false, back }: {
 
   kind: Kind; id: string; signedIn: boolean; revision: number; login?: () => void; vendorMode?: boolean;
 
@@ -269,6 +339,8 @@ export function EntityDetail({ kind, id, signedIn, revision, login, open, edit, 
 
   showListing: (marketId: string, openingId: string, day: string) => void;
 
+  back?: () => void;
+
 }) {
 
   const load = useCallback(() => kind === 'market' ? api.market(id) : api.vendor(id), [id, kind]);
@@ -278,6 +350,7 @@ export function EntityDetail({ kind, id, signedIn, revision, login, open, edit, 
   const [chosen, setChosen] = useState(initialDate);
 
   const [showAllDates, setShowAllDates] = useState(false);
+  const [marketTab, setMarketTab] = useState<'info' | 'dates' | 'gallery' | 'reviews'>('info');
   const [showAllAppearances, setShowAllAppearances] = useState(false);
 
   const [removing, setRemoving] = useState<{ date: string; vendor: string }>();
@@ -340,6 +413,16 @@ export function EntityDetail({ kind, id, signedIn, revision, login, open, edit, 
 
       <EntityCard item={item} showRating onPress={() => open('vendor', item.id)} />
 
+      {lineupVendorActions(item)}
+
+    </>;
+
+  }
+
+  function lineupVendorActions(item: Profile) {
+
+    return <>
+
       {market?.owned && date && !date.canceled && (removing?.vendor === item.id && removing.date === date.id ? <>
 
         <Text style={ui.body}>De quais datas você quer remover {item.name}?</Text>
@@ -365,24 +448,25 @@ export function EntityDetail({ kind, id, signedIn, revision, login, open, edit, 
   }
 
   if (market && !rosterOnly) {
-    const overview = <Panel>
-      <ProfileSummary item={profile} showInstagram={false} photoClickable />
-      <View style={marketProfileStyles.quickActions}>
-        <Button variant="secondary" icon="directions" onPress={() => openUrl(mapsUrl({
-          cityId: market.city.id, address: market.address, point: marketPoint(market),
-        }, [market.city]))}>Como chegar</Button>
-        {profile.owned && <Button variant="secondary" icon="pencil-outline" onPress={() => edit(profile)}>Editar feira</Button>}
-        {signedIn && vendorMode && market.can_view_openings && <Button variant="secondary" icon="bullhorn-outline"
-          onPress={() => showParticipations(market.id, 'openings')}>Ver anúncios para expositores</Button>}
-      </View>
-    </Panel>;
+    const primaryActions = <View style={marketProfileStyles.quickActions}>
+        {profile.owned ? <Button icon="pencil-outline" onPress={() => edit(profile)}>Editar e administrar feira</Button> :
+          signedIn && vendorMode && market.can_view_openings ? <Button icon="bullhorn-outline"
+          onPress={() => showParticipations(market.id, 'openings')}>Ver anúncios para expositores</Button>
+          : <Button icon="directions" onPress={() => openUrl(mapsUrl({ cityId: market.city.id, address: market.address,
+            point: marketPoint(market) }, [market.city]))}>Como chegar</Button>}
+        {(profile.owned || (signedIn && vendorMode && market.can_view_openings)) && <Button variant="secondary" icon="directions"
+          onPress={() => openUrl(mapsUrl({ cityId: market.city.id, address: market.address, point: marketPoint(market) }, [market.city]))}>Como chegar</Button>}
+      </View>;
 
-    const about = <Panel>
+    const about = <View style={marketProfileStyles.flatSection}>
       <View style={marketProfileStyles.dataRow}>
         <View style={marketProfileStyles.dataIcon}><Icon name="map-marker-outline" size={20} tint={color.green} /></View>
         <View style={marketProfileStyles.dataContent}>
           <Text style={marketProfileStyles.dataLabel}>Endereço</Text>
           <Text style={ui.body}>{market.address}</Text>
+          {marketPoint(market) && <View style={marketProfileStyles.locationMap}>
+            <MapPicker city={market.city} point={marketPoint(market)} />
+          </View>}
         </View>
       </View>
       <View style={marketProfileStyles.dataRow}>
@@ -392,9 +476,9 @@ export function EntityDetail({ kind, id, signedIn, revision, login, open, edit, 
           <Text style={ui.body}>{profile.description || 'Esta feira ainda não adicionou uma descrição.'}</Text>
         </View>
       </View>
-    </Panel>;
+    </View>;
 
-    const gallery = profile.photos?.length ? <Panel><PhotoStrip photos={profile.photos} /></Panel> :
+    const gallery = profile.photos?.length ? <PhotoStrip photos={profile.photos} /> :
       <Empty icon="image-multiple-outline" title="Nenhuma foto publicada" body="As fotos da feira aparecerão aqui." />;
 
     const agenda = <>
@@ -407,29 +491,74 @@ export function EntityDetail({ kind, id, signedIn, revision, login, open, edit, 
       {dates.length > 4 && <Button variant="secondary" onPress={() => setShowAllDates(value => !value)}>
         {showAllDates ? 'Ver menos datas' : 'Ver mais datas'}
       </Button>}
-      {date ? <Panel>
+      {date ? <View style={marketProfileStyles.flatSection}>
         <View style={marketProfileStyles.dateHeading}>
           <View style={marketProfileStyles.dataIcon}><Icon name="calendar-blank-outline" size={20} tint={color.green} /></View>
           <Text style={ui.label}>{dateAndTime(date.day, date.starts, date.ends)}</Text>
         </View>
         {date.canceled && <StatusTag warning>Data cancelada</StatusTag>}
-        {!date.canceled && (date.lineup.length ? date.lineup.map(item =>
-          <View key={item.id} style={{ gap: 8 }}>{lineupVendor(item)}</View>) :
+        {!date.canceled && (date.lineup.length ? <View style={marketProfileStyles.vendorGrid}>{date.lineup.map(item =>
+          <View key={item.id} style={marketProfileStyles.vendorGridItem}>
+            <VendorGridCard item={item} open={() => open('vendor', item.id)} />
+            {lineupVendorActions(item)}
+          </View>)}</View> :
           <Text style={ui.body}>Nenhum expositor confirmado para esta data.</Text>)}
         {!date.canceled && market.owned && <>
           <Button variant="secondary" onPress={() => manage('date', market, date)}>Editar data</Button>
           <Button variant="secondary" onPress={() => manage('opening', market, date)}>Criar vaga para expositor</Button>
         </>}
-      </Panel> : <Empty icon="calendar-blank-outline" title="Nenhuma data futura" body="As próximas datas da feira aparecerão aqui." />}
+      </View> : <Empty icon="calendar-blank-outline" title="Nenhuma data futura" body="As próximas datas da feira aparecerão aqui." />}
     </>;
 
-    const reviews = profile.owned ? <Panel>
+    const reviews = profile.owned ? <View style={marketProfileStyles.flatSection}>
       <RatingSummary value={profile.rating} />
       <Text style={ui.body}>As avaliações recebidas pela feira são exibidas no perfil público.</Text>
-    </Panel> : <Feedback profile={profile} kind="market" signedIn={signedIn} login={login} reload={result.reload} />;
+    </View> : <Feedback profile={profile} kind="market" signedIn={signedIn} login={login} reload={result.reload} />;
 
-    return <>
-      <MarketProfileLayout overview={overview} about={about} gallery={gallery} agenda={agenda} reviews={reviews} />
+    const tabs: { id: typeof marketTab; label: string }[] = [
+      { id: 'info', label: 'Informações' }, { id: 'dates', label: 'Datas' },
+      { id: 'gallery', label: 'Galeria' }, { id: 'reviews', label: 'Avaliações' },
+    ];
+
+    return <View style={marketProfileStyles.page}>
+      <View style={marketProfileStyles.hero}>
+        {profile.cover ? <Image source={{ uri: photoUri(profile.cover) }} resizeMode="cover" style={marketProfileStyles.heroImage} /> :
+          <View style={marketProfileStyles.heroPlaceholder}><Icon name={categoryIcons[profile.category]} size={64} tint={color.green} />
+            <Text style={marketProfileStyles.heroPlaceholderText}>{categories[profile.category]}</Text></View>}
+        {!!back && <View style={marketProfileStyles.heroBack}><IconButton name="arrow-left" label="Voltar" onPress={back} /></View>}
+        <View style={marketProfileStyles.heroShare}><IconButton name="share-variant-outline" label="Compartilhar" onPress={() => void Share.share({
+          title: profile.name, message: `${profile.name} — ${market.city.name}, ${market.city.state}`,
+        }).catch(() => undefined)} /></View>
+        <View style={marketProfileStyles.heroIndicator}><View style={marketProfileStyles.heroIndicatorActive} /></View>
+      </View>
+      <View style={marketProfileStyles.sheet}>
+        <Text style={marketProfileStyles.categoryEyebrow}>{categories[profile.category].toUpperCase()}</Text>
+        <Text accessibilityRole="header" style={marketProfileStyles.marketName}>{profile.name}</Text>
+        <View style={marketProfileStyles.marketMeta}>
+          <View style={marketProfileStyles.ratingPill}><Icon name="star" size={20} tint={color.orange} />
+            <Text style={marketProfileStyles.ratingValue}>{profile.rating.average?.toLocaleString('pt-BR', { minimumFractionDigits: 1 }) ?? '—'}</Text>
+            <Text style={ui.small}>({profile.rating.count} {profile.rating.count === 1 ? 'avaliação' : 'avaliações'})</Text></View>
+          {!!date?.lineup.length && <View style={marketProfileStyles.avatarStack}>{date.lineup.slice(0, 3).map((item, index) =>
+            <View key={item.id} style={[marketProfileStyles.stackedAvatar, index > 0 && { marginLeft: -12 }]}>
+              <Avatar name={item.name} photo={item.cover} size={42} />
+            </View>)}</View>}
+        </View>
+        <View style={marketProfileStyles.locationLine}><Icon name="map-marker-outline" size={17} tint={color.muted} />
+          <Text style={ui.body}>{market.city.name} · {market.city.state}</Text></View>
+        {primaryActions}
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={marketProfileStyles.tabs}>
+          {tabs.map(item => <Pressable key={item.id} accessibilityRole="tab" accessibilityState={{ selected: marketTab === item.id }}
+            onPress={() => setMarketTab(item.id)} style={[marketProfileStyles.tab, marketTab === item.id && marketProfileStyles.tabActive]}>
+            <Text style={[marketProfileStyles.tabText, marketTab === item.id && marketProfileStyles.tabTextActive]}>{item.label}</Text>
+          </Pressable>)}
+        </ScrollView>
+        <View style={marketProfileStyles.tabContent}>
+          {marketTab === 'info' && about}
+          {marketTab === 'dates' && agenda}
+          {marketTab === 'gallery' && gallery}
+          {marketTab === 'reviews' && reviews}
+        </View>
+      </View>
       {replacementDate && <Sheet title="Criar anúncio de substituição?" onClose={() => setReplacementDate(undefined)}>
         <Text style={ui.body}>Expositor removido somente de {dateAndTime(replacementDate.day, replacementDate.starts, replacementDate.ends)}. Deseja criar um anúncio para encontrar um substituto nesta data?</Text>
         <Button onPress={() => {
@@ -439,8 +568,43 @@ export function EntityDetail({ kind, id, signedIn, revision, login, open, edit, 
         }}>Criar anúncio para esta data</Button>
         <Button variant="secondary" onPress={() => setReplacementDate(undefined)}>Agora não</Button>
       </Sheet>}
-    </>;
+    </View>;
   }
+
+  if (vendor && !rosterOnly) return <View style={marketProfileStyles.page}>
+    <View style={marketProfileStyles.hero}>
+      {profile.cover ? <Image source={{ uri: photoUri(profile.cover) }} resizeMode="cover" style={marketProfileStyles.heroImage} /> :
+        <View style={marketProfileStyles.heroPlaceholder}><Icon name={categoryIcons[profile.category]} size={64} tint={color.green} /></View>}
+      {!!back && <View style={marketProfileStyles.heroBack}><IconButton name="arrow-left" label="Voltar" onPress={back} /></View>}
+      <View style={marketProfileStyles.heroShare}><IconButton name="share-variant-outline" label="Compartilhar" onPress={() => void Share.share({ title: profile.name,
+        message: `${profile.name} — ${profile.city.name}, ${profile.city.state}` }).catch(() => undefined)} /></View>
+    </View>
+    <View style={marketProfileStyles.sheet}>
+      <Text style={marketProfileStyles.categoryEyebrow}>{categories[profile.category].toUpperCase()}</Text>
+      <Text accessibilityRole="header" style={marketProfileStyles.marketName}>{profile.name}</Text>
+      <RatingSummary value={profile.rating} />
+      <View style={marketProfileStyles.locationLine}><Icon name="map-marker-outline" size={17} tint={color.muted} /><Text style={ui.body}>{profile.city.name} · {profile.city.state}</Text></View>
+      <CategoryTags values={profile.categories ?? [profile.category]} />
+      {profile.owned && <Button icon="pencil-outline" onPress={() => edit(profile)}>Editar expositor</Button>}
+      {vendor.instagram && signedIn && <Button variant="secondary" social="instagram" onPress={() => openUrl(instagramUrl(vendor.instagram!))}>@{vendor.instagram}</Button>}
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={marketProfileStyles.tabs}>
+        {([{ id: 'info', label: 'Informações' }, { id: 'dates', label: 'Agenda' }, { id: 'gallery', label: 'Galeria' }, { id: 'reviews', label: 'Avaliações' }] as const).map(item =>
+          <Pressable key={item.id} accessibilityRole="tab" accessibilityState={{ selected: marketTab === item.id }} onPress={() => setMarketTab(item.id)}
+            style={[marketProfileStyles.tab, marketTab === item.id && marketProfileStyles.tabActive]}><Text style={[marketProfileStyles.tabText, marketTab === item.id && marketProfileStyles.tabTextActive]}>{item.label}</Text></Pressable>)}
+      </ScrollView>
+      <View style={marketProfileStyles.tabContent}>
+        {marketTab === 'info' && <View style={marketProfileStyles.flatSection}><Text style={ui.label}>Sobre o expositor</Text><Text style={ui.body}>{profile.description || 'Este expositor ainda não adicionou uma descrição.'}</Text></View>}
+        {marketTab === 'gallery' && (profile.photos?.length ? <PhotoStrip photos={profile.photos} /> : <Empty title="Nenhuma foto publicada" body="As fotos dos produtos aparecerão aqui." />)}
+        {marketTab === 'dates' && <>
+          {!!canceledAppearance && <Text accessibilityLiveRegion="polite" style={ui.body}>{canceledAppearance}</Text>}
+          {vendor.appearances?.length ? vendor.appearances.slice(0, showAllAppearances ? undefined : 3).map(item => <VendorDate key={item.occurrence_id} item={item}
+            vendorId={vendor.owned ? vendor.id : undefined} open={() => open('market', item.market_id)} canceled={() => { setCanceledAppearance('Participação cancelada.'); result.reload(); }} />) : <Empty title="Nenhuma participação futura" body="As próximas feiras aparecerão aqui." />}
+          {(vendor.appearances?.length ?? 0) > 3 && <Button variant="secondary" onPress={() => setShowAllAppearances(value => !value)}>{showAllAppearances ? 'Ver menos' : 'Ver mais'}</Button>}
+        </>}
+        {marketTab === 'reviews' && (profile.owned ? <View style={marketProfileStyles.flatSection}><RatingSummary value={profile.rating} /><Text style={ui.body}>Avaliações recebidas pelo expositor.</Text></View> : <Feedback profile={profile} kind="vendor" signedIn={signedIn} login={login} reload={result.reload} />)}
+      </View>
+    </View>
+  </View>;
 
   return <>
 
@@ -562,89 +726,65 @@ export function EntityDetail({ kind, id, signedIn, revision, login, open, edit, 
 
 }
 
-type MarketProfileSection = 'profile' | 'about' | 'gallery' | 'agenda' | 'reviews';
-
-const marketProfileMenu: { id: MarketProfileSection; label: string; title: string; icon: IconName }[] = [
-  { id: 'profile', label: 'Perfil', title: 'Perfil da feira', icon: 'storefront-outline' },
-  { id: 'about', label: 'Sobre', title: 'Informações', icon: 'information-outline' },
-  { id: 'gallery', label: 'Fotos', title: 'Galeria', icon: 'image-multiple-outline' },
-  { id: 'agenda', label: 'Agenda', title: 'Datas e expositores', icon: 'calendar-month-outline' },
-  { id: 'reviews', label: 'Avaliar', title: 'Avaliações', icon: 'star-outline' },
-];
-
-function MarketProfileLayout({ overview, about, gallery, agenda, reviews }: {
-  overview: ReactNode; about: ReactNode; gallery: ReactNode; agenda: ReactNode; reviews: ReactNode;
-}) {
-  const { height } = useWindowDimensions();
-  const content = useRef<ComponentRef<typeof ScrollView>>(null);
-  const offsets = useRef<Partial<Record<MarketProfileSection, number>>>({});
-  const [active, setActive] = useState<MarketProfileSection>('profile');
-  const sections: Record<MarketProfileSection, ReactNode> = { profile: overview, about, gallery, agenda, reviews };
-  const viewportHeight = Math.max(520, Math.min(height - 115, 820));
-
-  function goTo(id: MarketProfileSection) {
-    setActive(id);
-    content.current?.scrollTo({ y: Math.max(0, (offsets.current[id] ?? 0) - 8), animated: true });
-  }
-
-  return <View style={[marketProfileStyles.layout, { height: viewportHeight }]}>
-    <View style={marketProfileStyles.rail}>
-      {marketProfileMenu.map(item => {
-        const selected = active === item.id;
-        return <Pressable key={item.id} accessibilityRole="button" accessibilityLabel={'Ir para ' + item.title}
-          accessibilityState={{ selected }} onPress={() => goTo(item.id)}
-          style={({ pressed }) => [marketProfileStyles.railItem, selected && marketProfileStyles.railItemActive, pressed && ui.pressed]}>
-          <View style={[marketProfileStyles.railIcon, selected && marketProfileStyles.railIconActive]}>
-            <Icon name={item.icon} size={20} tint={selected ? color.white : color.green} />
-          </View>
-          <Text numberOfLines={1} style={[marketProfileStyles.railLabel, selected && marketProfileStyles.railLabelActive]}>{item.label}</Text>
-        </Pressable>;
-      })}
-    </View>
-    <ScrollView ref={content} style={marketProfileStyles.content} nestedScrollEnabled showsVerticalScrollIndicator={false}
-      contentContainerStyle={marketProfileStyles.sections} scrollEventThrottle={80}
-      onScroll={event => {
-        const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent;
-        const atBottom = contentOffset.y + layoutMeasurement.height >= contentSize.height - 24;
-        const current = contentOffset.y + 90;
-        const visible = atBottom ? 'reviews' : [...marketProfileMenu].reverse()
-          .find(item => (offsets.current[item.id] ?? Number.POSITIVE_INFINITY) <= current)?.id ?? 'profile';
-        setActive(previous => previous === visible ? previous : visible);
-      }}>
-      {marketProfileMenu.map(item => <View key={item.id} onLayout={event => { offsets.current[item.id] = event.nativeEvent.layout.y; }}
-        style={marketProfileStyles.section}>
-        <View style={marketProfileStyles.sectionHeading}>
-          <Icon name={item.icon} size={20} tint={color.green} />
-          <Text accessibilityRole="header" style={ui.sectionTitle}>{item.title}</Text>
-        </View>
-        {sections[item.id]}
-      </View>)}
-    </ScrollView>
-  </View>;
-}
-
 const marketProfileStyles = StyleSheet.create({
-  layout: { flexDirection: 'row', gap: 12, minHeight: 520 },
-  content: { flex: 1, minWidth: 0 },
-  rail: { width: 82, paddingVertical: 8, paddingHorizontal: 5, gap: 6, borderRadius: 22,
-    backgroundColor: color.white, borderWidth: 1, borderColor: color.border, alignSelf: 'stretch',
-    shadowColor: color.ink, shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.06, shadowRadius: 12, elevation: 2 },
-  railItem: { minHeight: 64, alignItems: 'center', justifyContent: 'center', gap: 4, borderRadius: 16, paddingHorizontal: 3 },
-  railItemActive: { backgroundColor: color.light },
-  railIcon: { width: 34, height: 34, borderRadius: 17, alignItems: 'center', justifyContent: 'center', backgroundColor: color.surface },
-  railIconActive: { backgroundColor: color.green },
-  railLabel: { color: color.muted, fontSize: 11, lineHeight: 14, fontWeight: '700', textAlign: 'center' },
-  railLabelActive: { color: color.green, fontWeight: '800' },
-  sections: { paddingRight: 2, paddingBottom: 80, gap: 22 },
-  section: { gap: 12 },
-  sectionHeading: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 2 },
+  page: { marginHorizontal: -2 },
+  hero: { height: 320, borderTopLeftRadius: 30, borderTopRightRadius: 30, overflow: 'hidden', backgroundColor: color.light, position: 'relative' },
+  heroImage: { width: '100%', height: '100%' },
+  heroPlaceholder: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 10, backgroundColor: '#DCE9FF' },
+  heroPlaceholderText: { color: color.green, fontSize: 16, fontWeight: '800' },
+  heroBack: { position: 'absolute', left: 16, top: 16 },
+  heroShare: { position: 'absolute', right: 16, top: 16 },
+  heroIndicator: { position: 'absolute', alignSelf: 'center', bottom: 42, width: 42, height: 5, borderRadius: 3,
+    backgroundColor: 'rgba(255,255,255,0.45)', overflow: 'hidden' },
+  heroIndicatorActive: { width: 25, height: 5, borderRadius: 3, alignSelf: 'center', backgroundColor: color.white },
+  sheet: { marginTop: -30, borderTopLeftRadius: 32, borderTopRightRadius: 32, paddingHorizontal: 20, paddingTop: 28,
+    paddingBottom: 24, gap: 12, backgroundColor: color.paper, zIndex: 2 },
+  categoryEyebrow: { color: color.green, fontSize: 13, lineHeight: 18, fontWeight: '900', letterSpacing: 1 },
+  marketName: { color: color.ink, fontSize: 30, lineHeight: 36, fontWeight: '900', letterSpacing: -0.7 },
+  marketMeta: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 },
+  ratingPill: { flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 5 },
+  ratingValue: { color: color.ink, fontSize: 18, lineHeight: 23, fontWeight: '900' },
+  avatarStack: { flexDirection: 'row', alignItems: 'center', paddingRight: 2 },
+  stackedAvatar: { borderWidth: 2, borderColor: color.paper, borderRadius: 23, backgroundColor: color.paper },
+  locationLine: { flexDirection: 'row', alignItems: 'center', gap: 5 },
   quickActions: { gap: 8 },
+  tabs: { paddingTop: 8, borderBottomWidth: 1, borderBottomColor: color.border, gap: 22 },
+  tab: { paddingVertical: 12, borderBottomWidth: 3, borderBottomColor: 'transparent' },
+  tabActive: { borderBottomColor: color.green },
+  tabText: { color: color.muted, fontSize: 15, lineHeight: 20, fontWeight: '700' },
+  tabTextActive: { color: color.ink, fontWeight: '900' },
+  tabContent: { paddingTop: 4, gap: 12 },
+  flatSection: { gap: 16, paddingVertical: 4 },
   dataRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 11 },
   dataIcon: { width: 38, height: 38, borderRadius: 12, backgroundColor: color.light, alignItems: 'center', justifyContent: 'center' },
   dataContent: { flex: 1, minWidth: 0, gap: 2 },
   dataLabel: { color: color.ink, fontSize: 14, lineHeight: 19, fontWeight: '800' },
+  locationMap: { marginTop: 10 },
+  vendorGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, alignItems: 'flex-start' },
+  vendorGridItem: { width: '48%', minWidth: 0, gap: 8 },
+  vendorCard: { minHeight: 190, padding: 14, borderRadius: 20, borderWidth: 1, borderColor: color.border,
+    backgroundColor: color.white, alignItems: 'center', justifyContent: 'flex-start', gap: 8,
+    shadowColor: color.ink, shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.05, shadowRadius: 10, elevation: 1 },
+  vendorName: { color: color.ink, fontSize: 16, lineHeight: 20, fontWeight: '800', textAlign: 'center' },
+  vendorRating: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 4 },
+  vendorRatingText: { color: color.muted, fontSize: 13, lineHeight: 18, fontWeight: '600' },
   dateHeading: { flexDirection: 'row', alignItems: 'center', gap: 9 },
 });
+
+function VendorGridCard({ item, open }: { item: Profile; open: () => void }) {
+  const rating = item.rating.average == null ? 'Sem avaliações' :
+    item.rating.average.toLocaleString('pt-BR', { minimumFractionDigits: 1 }) + ` · ${item.rating.count}`;
+  return <Pressable accessibilityRole="button" accessibilityLabel={`Ver perfil de ${item.name}`} onPress={open}
+    style={({ pressed }) => [marketProfileStyles.vendorCard, pressed && { opacity: 0.72 }]}>
+    <Avatar name={item.name} photo={item.cover} size={72} />
+    <Text numberOfLines={2} style={marketProfileStyles.vendorName}>{item.name}</Text>
+    <View style={marketProfileStyles.vendorRating}>
+      <Icon name={item.rating.average == null ? 'star-outline' : 'star'} size={16} tint={color.goldInk} />
+      <Text numberOfLines={1} style={marketProfileStyles.vendorRatingText}>{rating}</Text>
+    </View>
+    <CategoryTags values={(item.categories ?? [item.category]).slice(0, 1)} />
+  </Pressable>;
+}
 
 const rosterFilters: { status: DateRosterListing['status']; label: string; empty: string }[] = [
 
@@ -1310,6 +1450,7 @@ export function Dashboard({ vendor, revision, open, listing, add, calendarOnly =
 
   const [expanded, setExpanded] = useState(false);
   const [eventStatus,setEventStatus] = useState<'open'|'canceled'|undefined>('open');
+  const [selectedDay, setSelectedDay] = useState<string>();
 
   const load = useCallback(async () => {
 
@@ -1348,10 +1489,15 @@ export function Dashboard({ vendor, revision, open, listing, add, calendarOnly =
   }, [vendor,calendarOnly,eventStatus]);
 
   const result = useResource(load, revision);
+  const eventDays = [...new Set((result.value?.events ?? []).map(item => item.day))].slice(0, 14);
+  const visibleEvents = calendarOnly && selectedDay ? result.value?.events.filter(item => item.day === selectedDay) : result.value?.events;
+  const calendarMonth = new Intl.DateTimeFormat('pt-BR', { month: 'long', year: 'numeric', timeZone: 'UTC' });
 
   return <>
 
-    <Text style={ui.heading}>{calendarOnly ? 'Meu calendário' : 'Meu painel'}</Text>
+    <Text style={ui.heading}>{calendarOnly ? 'Meu calendário' : 'Olá 👋'}</Text>
+    {!calendarOnly && <Text style={ui.body}>{vendor ? 'Acompanhe seus negócios, próximos eventos e feiras perto de você.' :
+      'Acompanhe suas feiras, agenda e oportunidades para expositores.'}</Text>}
 
     <NetworkState {...result} retry={result.reload} />
 
@@ -1370,9 +1516,20 @@ export function Dashboard({ vendor, revision, open, listing, add, calendarOnly =
       <Chip label="Cancelados" selected={eventStatus==='canceled'} onPress={()=>setEventStatus('canceled')} />
       <Chip label="Todos" selected={!eventStatus} onPress={()=>setEventStatus(undefined)} />
     </View>}
+    {calendarOnly && eventDays.length > 0 && <>
+      <Text style={dashboardStyles.month}>{calendarMonth.format(new Date((selectedDay ?? eventDays[0]) + 'T00:00:00Z'))}</Text>
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={dashboardStyles.dayStrip}>
+        <Chip label="Todos" selected={!selectedDay} onPress={() => setSelectedDay(undefined)} />
+        {eventDays.map(day => {
+          const value = new Date(day + 'T00:00:00Z');
+          const week = new Intl.DateTimeFormat('pt-BR', { weekday: 'short', timeZone: 'UTC' }).format(value).replace('.', '');
+          return <Chip key={day} label={week + ' · ' + value.getUTCDate()} selected={selectedDay === day} onPress={() => setSelectedDay(day)} />;
+        })}
+      </ScrollView>
+    </>}
     <SectionHeading>{calendarOnly ? 'Eventos' : 'Próximos eventos'}</SectionHeading>
 
-    {((calendarOnly || (!vendor && expanded)) ? result.value?.events : result.value?.events.slice(0,3))?.map(event =>
+    {((calendarOnly || (!vendor && expanded)) ? visibleEvents : visibleEvents?.slice(0,3))?.map(event =>
       <Pressable key={event.occurrence_id+event.profile.id} accessibilityRole="button" onPress={() =>
         vendor && event.opening ? listing(event.market_id,event.opening,event.day) : open('market',event.market_id)}
         style={({ pressed }) => [dashboardStyles.event, pressed && ui.pressed]}>
@@ -1384,7 +1541,7 @@ export function Dashboard({ vendor, revision, open, listing, add, calendarOnly =
         <View style={dashboardStyles.eventChevron}><Icon name="chevron-right" size={18} tint={color.green} /></View>
       </Pressable>)}
 
-    {result.value?.events.length === 0 && <Text style={ui.body}>Nenhum evento confirmado.</Text>}
+    {visibleEvents?.length === 0 && <Text style={ui.body}>Nenhum evento confirmado.</Text>}
 
     {!calendarOnly && (result.value?.events.length ?? 0)>3 && <Button variant="secondary" onPress={vendor ? calendar : () => setExpanded(value=>!value)}>
 
@@ -1398,6 +1555,8 @@ export function Dashboard({ vendor, revision, open, listing, add, calendarOnly =
 }
 
 const dashboardStyles = StyleSheet.create({
+  month: { color: color.ink, fontSize: 18, lineHeight: 24, fontWeight: '800', textTransform: 'capitalize' },
+  dayStrip: { gap: 8, paddingVertical: 2 },
   event: { flexDirection: 'row', alignItems: 'center', gap: 12, padding: 14, borderRadius: 18,
     backgroundColor: color.white, borderWidth: 1, borderColor: color.border, shadowColor: color.ink,
     shadowOffset: { width: 0, height: 3 }, shadowOpacity: 0.05, shadowRadius: 10, elevation: 1 },

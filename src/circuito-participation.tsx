@@ -1,21 +1,21 @@
 import { useDefaultCity } from './circuito-preferences';
 import { useCallback, useState } from 'react';
 
-import { Text, View } from 'react-native';
+import { Image, StyleSheet, Text, View } from 'react-native';
 
 import { api, errorMessage, type MarketDate, type Opening, type OpeningCategory, type Participation,
 
   type ParticipationFilter } from './circuito-api';
 
-import { CategoryField, CategoryTags, CityField, dateAndTime, feeLabel, FormActions, NetworkState, openUrl, Panel, ProfileSummary, styles as circuit,
+import { categoryIcons, CategoryField, CategoryTags, CityField, dateAndTime, feeLabel, FormActions, NetworkState, openUrl, Panel, ProfileSummary, styles as circuit,
 
   today, useResource } from './circuito-ui';
 
 import { DateField } from './calendar';
 
-import { cityLabel, displayDate, parsePrice, type City } from './model';
+import { cityLabel, displayDate, parsePrice, photoUri, type City } from './model';
 
-import { Button, Chip, ErrorText, Field, PickerField, SectionHeading, Sheet, color, styles as ui } from './ui';
+import { Button, Chip, ErrorText, Field, Icon, PickerField, SectionHeading, Sheet, color, styles as ui } from './ui';
 
 const statuses: Record<Participation['status'], string> = {
 
@@ -214,6 +214,11 @@ export function ParticipationHub({ marketId, initialSection = 'entries', listing
         const day = opening.matched_day ?? opening.day;
 
         return <Panel key={opening.id}>
+
+        {opening.market_profile.cover ? <Image source={{ uri: photoUri(opening.market_profile.cover) }} resizeMode="cover" style={participationStyles.openingImage} /> :
+          <View style={participationStyles.openingPlaceholder}><View style={participationStyles.openingIcon}>
+            <Icon name={opening.category === 'any' ? 'shape-outline' : categoryIcons[opening.category]} size={34} tint={color.green} />
+          </View></View>}
 
         <Text accessibilityRole="header" style={ui.sectionTitle}>{opening.title || opening.market}</Text>
         <CategoryTags values={[opening.category]} />
@@ -857,4 +862,10 @@ export function OpeningEditor({ date, marketId, marketName, existing, done, canc
   </>;
 
 }
+
+const participationStyles = StyleSheet.create({
+  openingImage: { width: '100%', height: 176, borderRadius: 18, backgroundColor: color.light },
+  openingPlaceholder: { width: '100%', height: 132, borderRadius: 18, alignItems: 'center', justifyContent: 'center', backgroundColor: '#DCE9FF' },
+  openingIcon: { width: 68, height: 68, borderRadius: 24, backgroundColor: 'rgba(255,255,255,0.82)', alignItems: 'center', justifyContent: 'center' },
+});
 

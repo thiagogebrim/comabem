@@ -65,7 +65,7 @@ export function MapPicker({ city, point, onChange, markers }: {
     onPanResponderTerminate: () => setOffset({ x: 0, y: 0 }),
   }), [left, onChange, pixel.x, pixel.y, scale, top]);
   return <View style={styles.group}>
-    {!markers && <Text style={ui.small}>Arraste o mapa e toque no local para marcar o ponto.</Text>}
+    {!markers && onChange && <Text style={ui.small}>Arraste o mapa e toque no local para marcar o ponto.</Text>}
     <View style={styles.map}>
     <View accessibilityLabel={markers ? "Mapa de feiras" : "Mapa para marcar o ponto"} style={StyleSheet.absoluteFill} onLayout={event => setWidth(event.nativeEvent.layout.width)}
       {...responder.panHandlers}>

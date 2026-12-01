@@ -9,10 +9,10 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { categories, categoryLabel, cityLabel, dateLabel, formatPrice, kindLabels, listingTitle, photoUri, priceLabel, statusLabels, type Kind, type Listing } from './model';
 
 export const color = {
-  paper: '#F5F7F4', white: '#FFFFFF', green: '#124C31', ink: '#15251C', muted: '#657269',
-  border: '#E1E7E2', light: '#E8F3EC', orange: '#FFB800', danger: '#B3261E',
-  dangerSurface: '#FFF0ED', goldInk: '#875B05', goldSurface: '#FFF3CE', brandCream: '#FFF8E7',
-  surface: '#F0F4F1', surfaceStrong: '#E8EEEA', focus: '#2F7653',
+  paper: '#FFF9F4', white: '#FFFFFF', green: '#1957D2', ink: '#172033', muted: '#687083',
+  border: '#E8E4E0', light: '#E9F0FF', orange: '#FFB84D', danger: '#C73732',
+  dangerSurface: '#FFF0EF', goldInk: '#9A6200', goldSurface: '#FFF1C9', brandCream: '#FFF4E7',
+  surface: '#F6F5F3', surfaceStrong: '#ECEAE6', focus: '#1957D2',
 };
 
 const socialStyles = {
