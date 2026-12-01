@@ -430,7 +430,8 @@ function ComaBem() {
 
     <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
 
-      <ScrollView ref={scroll} keyboardShouldPersistTaps="handled" style={styles.flex} contentContainerStyle={styles.content}>
+      <ScrollView ref={scroll} keyboardShouldPersistTaps="handled" style={styles.flex}
+        contentContainerStyle={[styles.content, page?.type === 'detail' && { paddingHorizontal: 0, paddingTop: 0 }]}>
 
         {page && !needsRole && page.type !== 'detail' &&
           <IconButton name="arrow-left" label="Voltar" onPress={back} />}

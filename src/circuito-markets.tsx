@@ -742,8 +742,8 @@ export function EntityDetail({ kind, id, signedIn, revision, login, open, edit, 
 }
 
 const marketProfileStyles = StyleSheet.create({
-  page: { marginHorizontal: -2 },
-  hero: { height: 320, borderTopLeftRadius: 30, borderTopRightRadius: 30, overflow: 'hidden', backgroundColor: color.light, position: 'relative' },
+  page: { width: '100%', minWidth: 0 },
+  hero: { height: 320, overflow: 'hidden', backgroundColor: color.light, position: 'relative' },
   heroImage: { width: '100%', height: '100%' },
   heroPlaceholder: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 10, backgroundColor: color.light },
   heroPlaceholderText: { color: color.green, fontSize: 16, fontWeight: '800' },
