@@ -412,4 +412,21 @@ test('Circuito enforces dates, participation privacy, capacity and ratings', asy
   const rosterAfterCancellation = await dateRoster(unselected);
   assert.ok(rosterAfterCancellation.some(item => item.id === ownOpening && item.status === 'open'));
   assert.ok(rosterAfterCancellation.some(item => item.id === ownApplication.id && item.status === 'canceled'));
+  const registrationData = { name: 'Feira com agenda', category: 'food', categories: ['food'], city_id: 3550308,
+    address: 'Rua de teste 100', phone: '5511912345678', published: true };
+  const registerMarket = schedule => value('select public.circuito_register_market($1::jsonb,$2::jsonb) value',
+    [JSON.stringify(registrationData), JSON.stringify(schedule)]);
+  const weeklyRegistration = { mode: 'weekly', first_day: days.start, last_day: days.next,
+    weekdays: [days.weekday], starts: '10:00', ends: '17:00' };
+  const registeredWeekly = await registerMarket(weeklyRegistration);
+  assert.equal((await marketDetails(registeredWeekly)).dates.length, 2);
+  const registeredCustom = await registerMarket({ mode: 'custom', days: [days.start, days.extra], starts: '10:00', ends: '17:00' });
+  assert.deepEqual((await marketDetails(registeredCustom)).dates.map(item => item.day), [days.start, days.extra]);
+  const ownedMarketCount = async () => (await value('select public.circuito_mine() value')).markets.length;
+  const countBeforeInvalidSchedule = await ownedMarketCount();
+  await assert.rejects(registerMarket({ ...weeklyRegistration, starts: '18:00', ends: '10:00' }), /invalid_schedule/);
+  assert.equal(await ownedMarketCount(), countBeforeInvalidSchedule, 'Invalid dates must roll back the market registration');
+  await as(firstVendor);
+  await assert.rejects(registerMarket(weeklyRegistration), /role_required/);
+
 });

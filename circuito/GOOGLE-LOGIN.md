@@ -16,7 +16,9 @@ No Gmail inbox permission is requested. Google accounts can use Gmail or other e
 
 ## Local development
 
-Local Mailpit code login remains available. To test real Google locally, create a separate development Google web OAuth client. Use http://127.0.0.1:4321 as the origin and http://127.0.0.1:56321/auth/v1/callback as the redirect URI. Supabase CLI Google provider configuration must be enabled with its client ID and client secret held in local environment variables, not committed files. Set EXPO_PUBLIC_CIRCUITO_GOOGLE_AUTH=1 and rebuild. Do not reuse development-only URLs in the production OAuth client.
+Google login is enabled for the local database at http://127.0.0.1:56321. Open the local app at http://127.0.0.1:4321. The current Google OAuth client must allow http://127.0.0.1:56321/auth/v1/callback in addition to the hosted callback. A dedicated development OAuth client can also be used with the same local settings.
+
+Credentials are read from circuito/supabase/.env (ignored by Git): COMABEM_GOOGLE_CLIENT_ID and COMABEM_GOOGLE_CLIENT_SECRET. Never put the secret in an EXPO_PUBLIC variable. Restart local Supabase after changing the provider configuration; regular stop/start preserves local data. EXPO_PUBLIC_CIRCUITO_GOOGLE_AUTH=1 in .env.local exposes the Google button alongside local Mailpit code login. Local sign-ins create or link accounts in the local database only; hosted registrations remain separate.
 
 The browser-specific PKCE options and redirects live in src/circuito-oauth.web.ts. Native builds do not launch the web OAuth flow and will need their own integration later.
 

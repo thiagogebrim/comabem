@@ -14,6 +14,7 @@ enabled = false
 enabled = false
 [auth]
 site_url = "http://127.0.0.1:4321"
+additional_redirect_urls = ["http://127.0.0.1:4321/", "http://localhost:4321/"]
 enable_signup = true
 [auth.email]
 enable_confirmations = true
@@ -27,3 +28,11 @@ subject = "Seu código de acesso ao ComaBem"
 content_path = "./supabase/email-otp.html"
 [functions.delete-account]
 verify_jwt = false
+
+# Local OAuth secrets are loaded from ignored supabase/.env.
+[auth.external.google]
+enabled = true
+client_id = "env(COMABEM_GOOGLE_CLIENT_ID)"
+secret = "env(COMABEM_GOOGLE_CLIENT_SECRET)"
+redirect_uri = "http://127.0.0.1:56321/auth/v1/callback"
+skip_nonce_check = false

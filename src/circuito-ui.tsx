@@ -241,17 +241,17 @@ export function ProfileSummary({ item, showCategories = true, showInstagram = tr
 }) {
   const [viewingPhoto, setViewingPhoto] = useState(false);
   const galleryPhotos = [...(item.cover ? [item.cover] : []), ...(item.photos ?? [])];
-  return <View style={{ gap: 8 }}>
-    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 8 }}>
-      <Avatar name={item.name} photo={item.cover} size={56} onPress={photoClickable && galleryPhotos.length ? () => setViewingPhoto(true) : undefined} />
-      <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
-        <Text style={ui.label}>{item.name}</Text>
+  return <View style={styles.profileSummary}>
+    <View style={styles.profileRow}>
+      <Avatar name={item.name} photo={item.cover} size={62} onPress={photoClickable && galleryPhotos.length ? () => setViewingPhoto(true) : undefined} />
+      <View style={styles.profileInfo}>
+        <Text style={styles.profileName}>{item.name}</Text>
         <RatingSummary value={item.rating} />
-        <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8 }}>
-          <Text style={ui.small}>{cityLabel(item.city)}</Text>
+        <View style={styles.profileMeta}>
+          <View style={styles.locationMeta}><Icon name="map-marker-outline" size={15} tint={color.muted} /><Text style={ui.small}>{cityLabel(item.city)}</Text></View>
           {showCategories && <CategoryTags values={item.categories ?? [item.category]} />}
         </View>
-        {showInstagram && !!item.instagram && <Text style={ui.small}>@{item.instagram}</Text>}
+        {showInstagram && !!item.instagram && <View style={styles.instagramMeta}><Icon name="instagram" size={15} tint="#9A2457" /><Text style={ui.small}>@{item.instagram}</Text></View>}
       </View>
     </View>
     {viewingPhoto && <PhotoGallery photos={galleryPhotos} initialIndex={0} close={() => setViewingPhoto(false)} />}
@@ -265,9 +265,9 @@ export function EntityCard({ item, subtitle, showRating, onPress }: {
     style={({ pressed }) => [styles.entity, pressed && { opacity: 0.72 }]}>
     <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
       <ProfileSummary item={item} />
-      {!!subtitle && <Text style={ui.small}>{subtitle}</Text>}
+      {!!subtitle && <View style={styles.entitySubtitle}><Icon name="calendar-blank-outline" size={15} tint={color.muted} /><Text style={ui.small}>{subtitle}</Text></View>}
     </View>
-    <Icon name="chevron-right" size={18} />
+    <View style={styles.entityChevron}><Icon name="chevron-right" size={19} tint={color.green} /></View>
   </Pressable>;
 }
 
@@ -281,7 +281,7 @@ export function RatingSummary({ value }: { value: Rating }) {
 
         const score = (value.average ?? 0) - index;
 
-        return <Icon key={index} name={score >= 1 ? 'star' : score >= 0.5 ? 'star-half-full' : 'star-outline'} tint={color.goldInk} size={18} />;
+        return <Icon key={index} name={score >= 1 ? 'star' : score >= 0.5 ? 'star-half-full' : 'star-outline'} tint={color.goldInk} size={16} />;
 
       })}
 
@@ -315,7 +315,8 @@ export const styles = StyleSheet.create({
 
   categoryTags: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
 
-  categoryTag: { flexDirection: 'row', alignItems: 'center', gap: 4, maxWidth: '100%', flexShrink: 1 },
+  categoryTag: { flexDirection: 'row', alignItems: 'center', gap: 4, maxWidth: '100%', flexShrink: 1,
+    backgroundColor: color.goldSurface, borderRadius: 12, paddingHorizontal: 8, paddingVertical: 4 },
 
   locationMenu: { maxHeight: 310 },
 
@@ -323,13 +324,23 @@ export const styles = StyleSheet.create({
 
   row: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, alignItems: 'center' },
 
-  stars: { flexDirection: 'row' },
+  stars: { flexDirection: 'row', gap: 1 },
 
-  panel: { backgroundColor: color.white, borderWidth: 1, borderColor: color.border, borderRadius: 16, padding: 15, gap: 10 },
+  panel: { backgroundColor: color.white, borderWidth: 1, borderColor: color.border, borderRadius: 22, padding: 18, gap: 12,
+    shadowColor: color.ink, shadowOffset: { width: 0, height: 5 }, shadowOpacity: 0.06, shadowRadius: 14, elevation: 2 },
 
-  entity: { backgroundColor: color.white, borderWidth: 1, borderColor: color.border, borderRadius: 16,
-
-    padding: 14, gap: 12, flexDirection: 'row', alignItems: 'center' },
+  entity: { backgroundColor: color.white, borderWidth: 1, borderColor: color.border, borderRadius: 20,
+    padding: 16, gap: 12, flexDirection: 'row', alignItems: 'center', shadowColor: color.ink,
+    shadowOffset: { width: 0, height: 5 }, shadowOpacity: 0.06, shadowRadius: 14, elevation: 2 },
+  entityChevron: { width: 32, height: 32, borderRadius: 16, backgroundColor: color.light, alignItems: 'center', justifyContent: 'center' },
+  entitySubtitle: { marginLeft: 75, flexDirection: 'row', alignItems: 'center', gap: 5 },
+  profileSummary: { gap: 9 },
+  profileRow: { flexDirection: 'row', alignItems: 'center', gap: 13, paddingVertical: 2 },
+  profileInfo: { flex: 1, minWidth: 0, gap: 5 },
+  profileName: { color: color.ink, fontSize: 18, lineHeight: 23, fontWeight: '800', letterSpacing: -0.25 },
+  profileMeta: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8 },
+  locationMeta: { flexDirection: 'row', alignItems: 'center', gap: 3 },
+  instagramMeta: { flexDirection: 'row', alignItems: 'center', gap: 4 },
 
   cover: { width: 58, height: 58, borderRadius: 12, backgroundColor: color.light, alignItems: 'center', justifyContent: 'center' },
 

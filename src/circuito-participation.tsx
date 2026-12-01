@@ -50,7 +50,7 @@ export function ParticipationHub({ marketId, initialSection = 'entries', listing
 
   const [requestedSection, setSection] = useState(initialSection);
 
-  const [range, setRange] = useState(() => { const start = today(); return { start, end: defaultEndDate(start) }; });
+  const [range, setRange] = useState(() => { const start = marketId ? '' : today(); return { start, end: defaultEndDate(start) }; });
 
   const [statusFilter, setStatusFilter] = useState<ParticipationFilter | undefined>('open');
 
@@ -141,6 +141,8 @@ export function ParticipationHub({ marketId, initialSection = 'entries', listing
   return <>
 
     <Text accessibilityRole="header" style={ui.heading}>{listingId ? 'Vaga' : section === 'openings' ? 'Anúncios' : vendorMode ? 'Participações' : 'Expositores'}</Text>
+
+    {!listingId && marketId && <Text style={ui.body}>{marketOptions.value?.find(item => item.id === marketId)?.name}</Text>}
 
     {vendorMode && canViewOpenings && !vendorMarketView && <View style={circuit.row}>
 
@@ -365,7 +367,13 @@ function OpeningActions({ opening, saved }: { opening: Opening; saved: () => voi
 
 export function StatusTag({ children, warning = false }: { children: string; warning?: boolean }) {
 
-  return <Text style={[circuit.tag, warning && {
+  return <Text style={[circuit.tag, {
+
+    color: color.green, backgroundColor: color.light, alignSelf: 'flex-start', borderRadius: 10,
+
+    paddingHorizontal: 10, paddingVertical: 6,
+
+  }, warning && {
 
     alignSelf: "flex-start", color: color.danger, backgroundColor: color.dangerSurface, borderRadius: 8,
 

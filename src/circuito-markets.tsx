@@ -1,7 +1,9 @@
+import { readDevicePoint } from './circuito-location';
+import { findAddress, reverseAddress } from './circuito-geocoding';
 import { useDefaultCity } from './circuito-preferences';
-import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type ComponentRef, type ReactNode } from 'react';
 
-import { ActivityIndicator, Image, Pressable, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 
 import { api, categories, errorMessage, type Category, type DateRosterListing, type Kind, type Market, type MarketDate, type Profile,
 
@@ -9,19 +11,19 @@ import { api, categories, errorMessage, type Category, type DateRosterListing, t
 
 import { categoryIcons, categoryKeys, CategoryField, CategoryTags, CityField, dateAndTime, EntityCard, feeLabel, FormActions, NetworkState, openUrl, Panel, PhoneField, PhotoStrip,
 
-  ProfileSummary, styles as circuit, time, today, useResource, validTime } from './circuito-ui';
+  ProfileSummary, RatingSummary, styles as circuit, time, today, useResource, validTime } from './circuito-ui';
 
 import { DateField } from './calendar';
 
 import { MapPicker } from './map';
 
-import { instagramUrl, normalizeInstagram, normalizePhone, type City, type Point, mapsUrl } from './model';
+import { instagramUrl, normalizeInstagram, normalizePhone, type City, type Point, validPoint, mapsUrl } from './model';
 
 import { chooseAvatar, PhotoField } from './photos';
 
 import { PendingApprovalTag, StatusTag } from './circuito-participation';
 
-import { Avatar, Button, Chip, color, Empty, ErrorText, Field, Icon, IconButton, PickerField, SectionHeading, Sheet, styles as ui } from './ui';
+import { Avatar, Button, Chip, color, Empty, ErrorText, Field, Icon, IconButton, PickerField, SectionHeading, Sheet, styles as ui, type IconName } from './ui';
 
 type OpenEntity = (kind: Kind, id: string) => void;
 
@@ -84,39 +86,27 @@ export function Explore({ open, filters, change, chooseCity, locate, locating, l
 
   }
 
-  return <>
-
-    {compact ? <View style={{ gap: 8 }}>
-      <Text accessibilityRole="header" style={ui.sectionTitle}>Feiras próximas</Text>
-      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+  const locationControls = <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
         <View style={{ flex: 1, minWidth: 0 }}><CityField city={filters.city} optional onChange={chooseCity} /></View>
         {locating ? <ActivityIndicator accessibilityLabel="Obtendo localização" color={color.green} /> :
           <IconButton name="crosshairs-gps" label="Usar minha localização" onPress={() => void locate()} />}
-      </View>
+      </View>;
+
+  return <>
+
+    {compact ? <View style={brandStyles.compactHeader}>
+      <Text accessibilityRole="header" style={ui.sectionTitle}>Feiras próximas</Text>
+      {locationControls}
       <ErrorText>{locationError}</ErrorText>
     </View> : <Panel>
 
       <View style={brandStyles.hero}>
-
-        <View style={brandStyles.heroText}>
-
-          <Text accessibilityRole="header" style={ui.heading}>Feiras próximas</Text>
-
-          <Text style={ui.body}>Encontre feiras, expositores e atrações no Brasil.</Text>
-
-        </View>
-
-        <Image source={require('../assets/comabem-logo.png')} accessible={false} resizeMode="contain" style={brandStyles.heroLogo} />
-
+        <View style={brandStyles.eyebrow}><Icon name="map-marker-radius-outline" size={16} tint={color.green} /><Text style={brandStyles.eyebrowText}>DESCUBRA PERTO DE VOCÊ</Text></View>
+        <Text accessibilityRole="header" style={ui.heading}>Feiras próximas</Text>
+        <Text style={ui.body}>Encontre feiras, sabores e experiências na sua região.</Text>
       </View>
 
-      <CityField city={filters.city} optional onChange={chooseCity} />
-
-      <Button variant="secondary" icon="crosshairs-gps" busy={locating} onPress={() => void locate()}>
-
-        {filters.point ? 'Atualizar minha localização' : 'Usar minha localização'}
-
-      </Button>
+      {locationControls}
 
       {filters.point && <Text accessibilityLiveRegion="polite" style={ui.small}>Usando sua localização atual.</Text>}
 
@@ -171,15 +161,11 @@ export function Explore({ open, filters, change, chooseCity, locate, locating, l
 }
 
 const brandStyles = StyleSheet.create({
-
-  hero: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between',
-
-    gap: 8, padding: 10, borderRadius: 12, backgroundColor: color.brandCream },
-
-  heroText: { flexGrow: 1, flexShrink: 1, flexBasis: 145, gap: 6 },
-
-  heroLogo: { width: 132, height: 132, borderRadius: 12 },
-
+  hero: { gap: 6, paddingVertical: 6 },
+  eyebrow: { alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', gap: 5, backgroundColor: color.light,
+    borderRadius: 14, paddingHorizontal: 9, paddingVertical: 5 },
+  eyebrowText: { color: color.green, fontSize: 11, fontWeight: '800', letterSpacing: 0.7 },
+  compactHeader: { gap: 10, padding: 16, borderRadius: 20, backgroundColor: color.white, borderWidth: 1, borderColor: color.border },
 });
 
 function ExploreFilters({ filters, apply, onClose }: { filters: VisitFilters; apply: (filters: VisitFilters) => void; onClose: () => void }) {
@@ -271,9 +257,9 @@ export function AdminRoster({ revision, renderRoster, add }: {
 
 type ManageMarket = (action: 'schedule' | 'date' | 'opening', market: Market, date?: MarketDate, specificDateOnly?: boolean) => void;
 
-export function EntityDetail({ kind, id, signedIn, revision, login, open, edit, manage, showParticipations, showListing, rosterOnly, initialDate }: {
+export function EntityDetail({ kind, id, signedIn, revision, login, open, edit, manage, showParticipations, showListing, rosterOnly, initialDate, vendorMode = false }: {
 
-  kind: Kind; id: string; signedIn: boolean; revision: number; login?: () => void;
+  kind: Kind; id: string; signedIn: boolean; revision: number; login?: () => void; vendorMode?: boolean;
 
   open: OpenEntity; edit: (item: Profile) => void; manage: ManageMarket;
 
@@ -378,6 +364,84 @@ export function EntityDetail({ kind, id, signedIn, revision, login, open, edit, 
 
   }
 
+  if (market && !rosterOnly) {
+    const overview = <Panel>
+      <ProfileSummary item={profile} showInstagram={false} photoClickable />
+      <View style={marketProfileStyles.quickActions}>
+        <Button variant="secondary" icon="directions" onPress={() => openUrl(mapsUrl({
+          cityId: market.city.id, address: market.address, point: marketPoint(market),
+        }, [market.city]))}>Como chegar</Button>
+        {profile.owned && <Button variant="secondary" icon="pencil-outline" onPress={() => edit(profile)}>Editar feira</Button>}
+        {signedIn && vendorMode && market.can_view_openings && <Button variant="secondary" icon="bullhorn-outline"
+          onPress={() => showParticipations(market.id, 'openings')}>Ver anúncios para expositores</Button>}
+      </View>
+    </Panel>;
+
+    const about = <Panel>
+      <View style={marketProfileStyles.dataRow}>
+        <View style={marketProfileStyles.dataIcon}><Icon name="map-marker-outline" size={20} tint={color.green} /></View>
+        <View style={marketProfileStyles.dataContent}>
+          <Text style={marketProfileStyles.dataLabel}>Endereço</Text>
+          <Text style={ui.body}>{market.address}</Text>
+        </View>
+      </View>
+      <View style={marketProfileStyles.dataRow}>
+        <View style={marketProfileStyles.dataIcon}><Icon name="text-box-outline" size={20} tint={color.green} /></View>
+        <View style={marketProfileStyles.dataContent}>
+          <Text style={marketProfileStyles.dataLabel}>Sobre a feira</Text>
+          <Text style={ui.body}>{profile.description || 'Esta feira ainda não adicionou uma descrição.'}</Text>
+        </View>
+      </View>
+    </Panel>;
+
+    const gallery = profile.photos?.length ? <Panel><PhotoStrip photos={profile.photos} /></Panel> :
+      <Empty icon="image-multiple-outline" title="Nenhuma foto publicada" body="As fotos da feira aparecerão aqui." />;
+
+    const agenda = <>
+      {market.owned && <View style={circuit.row}>
+        <Button variant="secondary" icon="calendar-sync" onPress={() => manage('schedule', market)}>Configurar agenda semanal</Button>
+        <Button variant="secondary" icon="calendar-plus" onPress={() => manage('date', market)}>Adicionar data</Button>
+      </View>}
+      <View style={circuit.row}>{visibleDates.map(item => <Chip key={item.id} selected={item.id === date?.id}
+        label={dateAndTime(item.day, item.starts, item.ends) + (item.canceled ? ' · Cancelada' : '')} onPress={() => setChosen(item.id)} />)}</View>
+      {dates.length > 4 && <Button variant="secondary" onPress={() => setShowAllDates(value => !value)}>
+        {showAllDates ? 'Ver menos datas' : 'Ver mais datas'}
+      </Button>}
+      {date ? <Panel>
+        <View style={marketProfileStyles.dateHeading}>
+          <View style={marketProfileStyles.dataIcon}><Icon name="calendar-blank-outline" size={20} tint={color.green} /></View>
+          <Text style={ui.label}>{dateAndTime(date.day, date.starts, date.ends)}</Text>
+        </View>
+        {date.canceled && <StatusTag warning>Data cancelada</StatusTag>}
+        {!date.canceled && (date.lineup.length ? date.lineup.map(item =>
+          <View key={item.id} style={{ gap: 8 }}>{lineupVendor(item)}</View>) :
+          <Text style={ui.body}>Nenhum expositor confirmado para esta data.</Text>)}
+        {!date.canceled && market.owned && <>
+          <Button variant="secondary" onPress={() => manage('date', market, date)}>Editar data</Button>
+          <Button variant="secondary" onPress={() => manage('opening', market, date)}>Criar vaga para expositor</Button>
+        </>}
+      </Panel> : <Empty icon="calendar-blank-outline" title="Nenhuma data futura" body="As próximas datas da feira aparecerão aqui." />}
+    </>;
+
+    const reviews = profile.owned ? <Panel>
+      <RatingSummary value={profile.rating} />
+      <Text style={ui.body}>As avaliações recebidas pela feira são exibidas no perfil público.</Text>
+    </Panel> : <Feedback profile={profile} kind="market" signedIn={signedIn} login={login} reload={result.reload} />;
+
+    return <>
+      <MarketProfileLayout overview={overview} about={about} gallery={gallery} agenda={agenda} reviews={reviews} />
+      {replacementDate && <Sheet title="Criar anúncio de substituição?" onClose={() => setReplacementDate(undefined)}>
+        <Text style={ui.body}>Expositor removido somente de {dateAndTime(replacementDate.day, replacementDate.starts, replacementDate.ends)}. Deseja criar um anúncio para encontrar um substituto nesta data?</Text>
+        <Button onPress={() => {
+          const selectedDate = replacementDate;
+          setReplacementDate(undefined);
+          manage('opening', market, selectedDate, true);
+        }}>Criar anúncio para esta data</Button>
+        <Button variant="secondary" onPress={() => setReplacementDate(undefined)}>Agora não</Button>
+      </Sheet>}
+    </>;
+  }
+
   return <>
 
     {!rosterOnly && <Panel>
@@ -409,6 +473,8 @@ export function EntityDetail({ kind, id, signedIn, revision, login, open, edit, 
 
       </Button>}
 
+      {market && signedIn && vendorMode && market.can_view_openings && <Button variant="secondary" icon="bullhorn-outline"
+        onPress={() => showParticipations(market.id, 'openings')}>Ver anúncios para expositores</Button>}
     </Panel>}
 
     {replacementDate && market && <Sheet title="Criar anúncio de substituição?" onClose={() => setReplacementDate(undefined)}>
@@ -469,9 +535,7 @@ export function EntityDetail({ kind, id, signedIn, revision, login, open, edit, 
 
       </Panel> : <Text style={ui.body}>Nenhuma data futura cadastrada.</Text>}
 
-      {!rosterOnly && signedIn && market.can_view_openings && !market.owned && <View style={circuit.row}>
-        <Button variant="secondary" onPress={() => showParticipations(market.id, 'openings')}>Ver anúncios da feira</Button>
-      </View>}
+
 
     </>}
 
@@ -497,6 +561,90 @@ export function EntityDetail({ kind, id, signedIn, revision, login, open, edit, 
   </>;
 
 }
+
+type MarketProfileSection = 'profile' | 'about' | 'gallery' | 'agenda' | 'reviews';
+
+const marketProfileMenu: { id: MarketProfileSection; label: string; title: string; icon: IconName }[] = [
+  { id: 'profile', label: 'Perfil', title: 'Perfil da feira', icon: 'storefront-outline' },
+  { id: 'about', label: 'Sobre', title: 'Informações', icon: 'information-outline' },
+  { id: 'gallery', label: 'Fotos', title: 'Galeria', icon: 'image-multiple-outline' },
+  { id: 'agenda', label: 'Agenda', title: 'Datas e expositores', icon: 'calendar-month-outline' },
+  { id: 'reviews', label: 'Avaliar', title: 'Avaliações', icon: 'star-outline' },
+];
+
+function MarketProfileLayout({ overview, about, gallery, agenda, reviews }: {
+  overview: ReactNode; about: ReactNode; gallery: ReactNode; agenda: ReactNode; reviews: ReactNode;
+}) {
+  const { height } = useWindowDimensions();
+  const content = useRef<ComponentRef<typeof ScrollView>>(null);
+  const offsets = useRef<Partial<Record<MarketProfileSection, number>>>({});
+  const [active, setActive] = useState<MarketProfileSection>('profile');
+  const sections: Record<MarketProfileSection, ReactNode> = { profile: overview, about, gallery, agenda, reviews };
+  const viewportHeight = Math.max(520, Math.min(height - 115, 820));
+
+  function goTo(id: MarketProfileSection) {
+    setActive(id);
+    content.current?.scrollTo({ y: Math.max(0, (offsets.current[id] ?? 0) - 8), animated: true });
+  }
+
+  return <View style={[marketProfileStyles.layout, { height: viewportHeight }]}>
+    <View style={marketProfileStyles.rail}>
+      {marketProfileMenu.map(item => {
+        const selected = active === item.id;
+        return <Pressable key={item.id} accessibilityRole="button" accessibilityLabel={'Ir para ' + item.title}
+          accessibilityState={{ selected }} onPress={() => goTo(item.id)}
+          style={({ pressed }) => [marketProfileStyles.railItem, selected && marketProfileStyles.railItemActive, pressed && ui.pressed]}>
+          <View style={[marketProfileStyles.railIcon, selected && marketProfileStyles.railIconActive]}>
+            <Icon name={item.icon} size={20} tint={selected ? color.white : color.green} />
+          </View>
+          <Text numberOfLines={1} style={[marketProfileStyles.railLabel, selected && marketProfileStyles.railLabelActive]}>{item.label}</Text>
+        </Pressable>;
+      })}
+    </View>
+    <ScrollView ref={content} style={marketProfileStyles.content} nestedScrollEnabled showsVerticalScrollIndicator={false}
+      contentContainerStyle={marketProfileStyles.sections} scrollEventThrottle={80}
+      onScroll={event => {
+        const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent;
+        const atBottom = contentOffset.y + layoutMeasurement.height >= contentSize.height - 24;
+        const current = contentOffset.y + 90;
+        const visible = atBottom ? 'reviews' : [...marketProfileMenu].reverse()
+          .find(item => (offsets.current[item.id] ?? Number.POSITIVE_INFINITY) <= current)?.id ?? 'profile';
+        setActive(previous => previous === visible ? previous : visible);
+      }}>
+      {marketProfileMenu.map(item => <View key={item.id} onLayout={event => { offsets.current[item.id] = event.nativeEvent.layout.y; }}
+        style={marketProfileStyles.section}>
+        <View style={marketProfileStyles.sectionHeading}>
+          <Icon name={item.icon} size={20} tint={color.green} />
+          <Text accessibilityRole="header" style={ui.sectionTitle}>{item.title}</Text>
+        </View>
+        {sections[item.id]}
+      </View>)}
+    </ScrollView>
+  </View>;
+}
+
+const marketProfileStyles = StyleSheet.create({
+  layout: { flexDirection: 'row', gap: 12, minHeight: 520 },
+  content: { flex: 1, minWidth: 0 },
+  rail: { width: 82, paddingVertical: 8, paddingHorizontal: 5, gap: 6, borderRadius: 22,
+    backgroundColor: color.white, borderWidth: 1, borderColor: color.border, alignSelf: 'stretch',
+    shadowColor: color.ink, shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.06, shadowRadius: 12, elevation: 2 },
+  railItem: { minHeight: 64, alignItems: 'center', justifyContent: 'center', gap: 4, borderRadius: 16, paddingHorizontal: 3 },
+  railItemActive: { backgroundColor: color.light },
+  railIcon: { width: 34, height: 34, borderRadius: 17, alignItems: 'center', justifyContent: 'center', backgroundColor: color.surface },
+  railIconActive: { backgroundColor: color.green },
+  railLabel: { color: color.muted, fontSize: 11, lineHeight: 14, fontWeight: '700', textAlign: 'center' },
+  railLabelActive: { color: color.green, fontWeight: '800' },
+  sections: { paddingRight: 2, paddingBottom: 80, gap: 22 },
+  section: { gap: 12 },
+  sectionHeading: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 2 },
+  quickActions: { gap: 8 },
+  dataRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 11 },
+  dataIcon: { width: 38, height: 38, borderRadius: 12, backgroundColor: color.light, alignItems: 'center', justifyContent: 'center' },
+  dataContent: { flex: 1, minWidth: 0, gap: 2 },
+  dataLabel: { color: color.ink, fontSize: 14, lineHeight: 19, fontWeight: '800' },
+  dateHeading: { flexDirection: 'row', alignItems: 'center', gap: 9 },
+});
 
 const rosterFilters: { status: DateRosterListing['status']; label: string; empty: string }[] = [
 
@@ -701,7 +849,79 @@ export function ProfileEditor({ kind, initial, done, deleted, cancel }: {
 
   const [point, setPoint] = useState<Point | null>(base && kind === 'market' ? marketPoint(base) : null);
 
-  const [showMap, setShowMap] = useState(false);
+  const [showMap, setShowMap] = useState(kind === 'market');
+  const [locationBusy, setLocationBusy] = useState(kind === 'market' && !initial);
+  const [locationError, setLocationError] = useState('');
+  const [lookupPoint, setLookupPoint] = useState<Point>();
+  const [addressSearch, setAddressSearch] = useState('');
+  const [mapVersion, setMapVersion] = useState(0);
+  const locationRevision = useRef(0);
+
+  const locateMarket = useCallback(async () => {
+    const revision = ++locationRevision.current;
+    setLocationBusy(true); setLocationError('');
+    try {
+      const found = await readDevicePoint();
+      if (revision !== locationRevision.current) return;
+      if (!validPoint(found)) throw new Error('Sua localização está fora do Brasil. Escolha a cidade e marque o endereço da feira no mapa.');
+      setPoint(found); setLookupPoint(found); setShowMap(true); setMapVersion(value => value + 1);
+    } catch (failure) {
+      if (revision === locationRevision.current) setLocationError(failure instanceof Error ? failure.message : 'Informe o endereço ou marque o ponto no mapa.');
+    } finally { if (revision === locationRevision.current) setLocationBusy(false); }
+  }, []);
+
+  useEffect(() => {
+    if (kind !== 'market' || initial) return;
+    let active = true;
+    const revision = ++locationRevision.current;
+    readDevicePoint().then(found => {
+      if (!active || revision !== locationRevision.current) return;
+      if (!validPoint(found)) throw new Error('Sua localização está fora do Brasil. Escolha a cidade e marque o endereço da feira no mapa.');
+      setPoint(found); setLookupPoint(found); setShowMap(true); setMapVersion(value => value + 1);
+    }).catch(failure => {
+      if (active && revision === locationRevision.current) setLocationError(failure instanceof Error ? failure.message : 'Informe o endereço da feira.');
+    }).finally(() => { if (active && revision === locationRevision.current) setLocationBusy(false); });
+    return () => { active = false; };
+  }, [kind, initial]);
+
+  useEffect(() => {
+    if (!lookupPoint) return;
+    const revision = locationRevision.current;
+    const controller = new AbortController();
+    const timer = setTimeout(() => {
+      reverseAddress(lookupPoint, controller.signal).then(found => {
+        if (revision !== locationRevision.current || controller.signal.aborted) return;
+        if (found.address) setAddress(found.address);
+        else setLocationError('Ponto selecionado. Complete o endereço da feira.');
+        if (found.city) setCity(found.city);
+        else setLocationError('Confira a cidade e o endereço do ponto selecionado.');
+      }).catch(() => {
+        if (!controller.signal.aborted && revision === locationRevision.current)
+          setLocationError('Ponto selecionado. Não foi possível buscar o endereço; preencha-o manualmente.');
+      });
+    }, 700);
+    return () => { clearTimeout(timer); controller.abort(); };
+  }, [lookupPoint]);
+
+  useEffect(() => {
+    if (kind !== 'market' || addressSearch.trim().length < 5) return;
+    const revision = locationRevision.current;
+    const controller = new AbortController();
+    const timer = setTimeout(() => {
+      setLocationBusy(true); setLocationError('');
+      findAddress(addressSearch, city, controller.signal).then(found => {
+        if (revision !== locationRevision.current || controller.signal.aborted) return;
+        setPoint(found.point); setShowMap(true); setMapVersion(value => value + 1);
+        if (found.city) setCity(found.city);
+      }).catch(() => {
+        if (!controller.signal.aborted && revision === locationRevision.current)
+          setLocationError('Endereço não encontrado. Continue digitando ou marque o ponto no mapa.');
+      }).finally(() => {
+        if (!controller.signal.aborted && revision === locationRevision.current) setLocationBusy(false);
+      });
+    }, 850);
+    return () => { clearTimeout(timer); controller.abort(); };
+  }, [addressSearch, city, kind]);
 
   const [phone, setPhone] = useState(initial?.phone ?? '');
 
@@ -734,6 +954,14 @@ export function ProfileEditor({ kind, initial, done, deleted, cancel }: {
   const [busy, setBusy] = useState(false);
 
   const [error, setError] = useState('');
+
+  const [dateMode, setDateMode] = useState<'weekly' | 'custom'>('weekly');
+  const [firstDay, setFirstDay] = useState(today());
+  const [lastDay, setLastDay] = useState('');
+  const [weekdays, setWeekdays] = useState([6]);
+  const [customDays, setCustomDays] = useState([today()]);
+  const [starts, setStarts] = useState('09:00');
+  const [ends, setEnds] = useState('17:00');
 
   const [confirmDelete, setConfirmDelete] = useState(false);
 
@@ -795,6 +1023,14 @@ export function ProfileEditor({ kind, initial, done, deleted, cancel }: {
 
     if (kind === 'vendor' && instagram.trim() && !handle) return setError(errorMessage({ message: 'invalid_instagram' }));
 
+    if (kind === 'market' && !initial) {
+      if (!validTime(starts) || !validTime(ends) || starts >= ends) return setError('Confira os horários da feira.');
+      if (dateMode === 'weekly' && (!firstDay || firstDay < today() || !lastDay || lastDay < firstDay || !weekdays.length))
+        return setError('Informe o período e os dias da semana da feira.');
+      if (dateMode === 'custom' && (!customDays.length || customDays.some(day => !day || day < today()) || new Set(customDays).size !== customDays.length))
+        return setError('Selecione datas futuras, sem repetir a mesma data.');
+    }
+
     setBusy(true); setError('');
 
     const values: ProfileDraft = { name, description, category, city_id: city.id, phone: normalized, photos,
@@ -803,7 +1039,12 @@ export function ProfileEditor({ kind, initial, done, deleted, cancel }: {
 
       avatar, categories: vendorCategories, ...(kind === 'vendor' ? { instagram: handle, owner_name: ownerName.trim() } : {}) };
 
-    try { done(await api.saveProfile(kind, initial?.id ?? null, values)); }
+    try {
+      const id = kind === 'market' && !initial ? await api.registerMarket(values, {
+        mode: dateMode, first_day: firstDay, last_day: lastDay, weekdays, days: customDays, starts, ends,
+      }) : await api.saveProfile(kind, initial?.id ?? null, values);
+      done(id);
+    }
 
     catch (failure) { setError(errorMessage(failure)); }
 
@@ -872,7 +1113,7 @@ export function ProfileEditor({ kind, initial, done, deleted, cancel }: {
     <PhoneField business value={phone} onChange={setPhone} />
 
     <SectionHeading>Localização</SectionHeading>
-    <CityField city={city} onChange={value => { setCity(value); setPoint(null); }} />
+    <CityField city={city} onChange={value => { ++locationRevision.current; setLocationBusy(false); setCity(value); setPoint(null); setLookupPoint(undefined); setShowMap(true); }} />
 
     <SectionHeading>Sobre o perfil</SectionHeading>
     <Field icon="text-box-outline" label="Descrição" value={description} onChangeText={setDescription} multiline maxLength={1500} />
@@ -889,11 +1130,14 @@ export function ProfileEditor({ kind, initial, done, deleted, cancel }: {
 
     {kind === 'market' && <>
 
-      <Field icon="map-marker-outline" label="Endereço da feira" value={address} onChangeText={setAddress} maxLength={160} />
+      <Field icon="map-marker-outline" label="Endereço da feira" value={address} onChangeText={value => {
+        ++locationRevision.current; setLocationBusy(false); setAddress(value); setAddressSearch(value);
+      }} maxLength={160} />
 
-      {city && <Button variant="secondary" onPress={() => setShowMap(value => !value)}>{showMap ? 'Ocultar mapa' : 'Marcar localização no mapa'}</Button>}
-
-      {city && showMap && <MapPicker key={city.id} city={city} point={point} onChange={setPoint} />}
+      <Button variant="secondary" icon="crosshairs-gps" busy={locationBusy} onPress={() => void locateMarket()}>Usar meu endereço atual</Button>
+      <ErrorText>{locationError}</ErrorText>
+      <Text style={ui.small}>Confira o endereço sugerido e ajuste o ponto no mapa, se necessário.</Text>
+      {(city || point) && showMap && <MapPicker key={(city?.id ?? 'gps') + '/' + mapVersion} city={city} point={point} onChange={value => { ++locationRevision.current; setLocationBusy(false); setPoint(value); setLookupPoint(value); setLocationError(''); }} />}
 
     </>}
 
@@ -902,6 +1146,29 @@ export function ProfileEditor({ kind, initial, done, deleted, cancel }: {
       title={kind === 'vendor' ? 'Fotos dos produtos' : undefined}
 
       hint={kind === 'vendor' ? 'Adicione até dez fotos dos produtos do seu negócio.' : undefined} />
+
+    {kind === 'market' && !initial && <>
+      <SectionHeading>Datas e horários da feira</SectionHeading>
+      <View style={circuit.row}>
+        <Chip label="Agenda semanal" icon="calendar-sync" selected={dateMode === 'weekly'} onPress={() => setDateMode('weekly')} />
+        <Chip label="Datas personalizadas" icon="calendar-plus" selected={dateMode === 'custom'} onPress={() => setDateMode('custom')} />
+      </View>
+      {dateMode === 'weekly' ? <>
+        <DateField label="Primeira data" min={today()} value={firstDay} onChange={setFirstDay} />
+        <DateField label="Última data" min={firstDay || today()} value={lastDay} onChange={setLastDay} />
+        <Text style={ui.label}>Dias da semana</Text>
+        <View style={circuit.row}>{['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'].map((label, day) =>
+          <Chip key={day} label={label} selected={weekdays.includes(day)} onPress={() => setWeekdays(current => current.includes(day) ? current.filter(item => item !== day) : [...current, day])} />)}</View>
+      </> : <>
+        {customDays.map((day, index) => <View key={index} style={{ gap: 8 }}>
+          <DateField label={'Data ' + (index + 1)} min={today()} value={day} onChange={value => setCustomDays(current => current.map((item, i) => i === index ? value : item))} />
+          {customDays.length > 1 && <Button variant="danger" onPress={() => setCustomDays(current => current.filter((_, i) => i !== index))}>Remover data</Button>}
+        </View>)}
+        <Button variant="secondary" icon="calendar-plus" disabled={customDays.length >= 60} onPress={() => setCustomDays(current => [...current, ''])}>Adicionar data</Button>
+      </>}
+      <Field icon="clock-outline" label="Início (HH:MM)" value={starts} onChangeText={setStarts} maxLength={5} />
+      <Field icon="clock-outline" label="Fim (HH:MM)" value={ends} onChangeText={setEnds} maxLength={5} />
+    </>}
 
     <FormActions label="Publicar" busy={busy || photoBusy || avatarBusy}
 
@@ -1106,14 +1373,16 @@ export function Dashboard({ vendor, revision, open, listing, add, calendarOnly =
     <SectionHeading>{calendarOnly ? 'Eventos' : 'Próximos eventos'}</SectionHeading>
 
     {((calendarOnly || (!vendor && expanded)) ? result.value?.events : result.value?.events.slice(0,3))?.map(event =>
-
-      <Button key={event.occurrence_id+event.profile.id} variant="secondary" onPress={() =>
-
-        vendor && event.opening ? listing(event.market_id,event.opening,event.day) : open('market',event.market_id)}>
-
-        {event.market + ' · ' + dateAndTime(event.day,event.starts,event.ends)}
-
-      </Button>)}
+      <Pressable key={event.occurrence_id+event.profile.id} accessibilityRole="button" onPress={() =>
+        vendor && event.opening ? listing(event.market_id,event.opening,event.day) : open('market',event.market_id)}
+        style={({ pressed }) => [dashboardStyles.event, pressed && ui.pressed]}>
+        <View style={dashboardStyles.eventIcon}><Icon name="calendar-blank-outline" size={22} tint={color.green} /></View>
+        <View style={dashboardStyles.eventContent}>
+          <Text style={dashboardStyles.eventTitle}>{event.market}</Text>
+          <Text style={ui.small}>{dateAndTime(event.day,event.starts,event.ends)}</Text>
+        </View>
+        <View style={dashboardStyles.eventChevron}><Icon name="chevron-right" size={18} tint={color.green} /></View>
+      </Pressable>)}
 
     {result.value?.events.length === 0 && <Text style={ui.body}>Nenhum evento confirmado.</Text>}
 
@@ -1127,4 +1396,14 @@ export function Dashboard({ vendor, revision, open, listing, add, calendarOnly =
   </>;
 
 }
+
+const dashboardStyles = StyleSheet.create({
+  event: { flexDirection: 'row', alignItems: 'center', gap: 12, padding: 14, borderRadius: 18,
+    backgroundColor: color.white, borderWidth: 1, borderColor: color.border, shadowColor: color.ink,
+    shadowOffset: { width: 0, height: 3 }, shadowOpacity: 0.05, shadowRadius: 10, elevation: 1 },
+  eventIcon: { width: 44, height: 44, borderRadius: 14, backgroundColor: color.light, alignItems: 'center', justifyContent: 'center' },
+  eventContent: { flex: 1, minWidth: 0, gap: 3 },
+  eventTitle: { color: color.ink, fontSize: 16, lineHeight: 21, fontWeight: '800' },
+  eventChevron: { width: 30, height: 30, borderRadius: 15, backgroundColor: color.surface, alignItems: 'center', justifyContent: 'center' },
+});
 

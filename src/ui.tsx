@@ -9,9 +9,10 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { categories, categoryLabel, cityLabel, dateLabel, formatPrice, kindLabels, listingTitle, photoUri, priceLabel, statusLabels, type Kind, type Listing } from './model';
 
 export const color = {
-  paper: '#FBF4E0', white: '#FFFBF0', green: '#173419', ink: '#132712', muted: '#535341',
-  border: '#E3D4AF', light: '#F9E8A9', orange: '#FFBE00', danger: '#A61916',
-  dangerSurface: '#FBE3DC', goldInk: '#775106', goldSurface: '#FCECB7', brandCream: '#FCF5E4',
+  paper: '#F5F7F4', white: '#FFFFFF', green: '#124C31', ink: '#15251C', muted: '#657269',
+  border: '#E1E7E2', light: '#E8F3EC', orange: '#FFB800', danger: '#B3261E',
+  dangerSurface: '#FFF0ED', goldInk: '#875B05', goldSurface: '#FFF3CE', brandCream: '#FFF8E7',
+  surface: '#F0F4F1', surfaceStrong: '#E8EEEA', focus: '#2F7653',
 };
 
 const socialStyles = {
@@ -35,7 +36,8 @@ export function Button({ children, onPress, icon, social, variant = 'primary', d
   return (
     <Pressable accessibilityRole="button" accessibilityState={{ disabled: disabled || busy, busy }}
       disabled={disabled || busy} onPress={onPress}
-      style={({ pressed }) => [styles.button, primary && styles.primary, brand && {
+      style={({ pressed }) => [styles.button, variant === 'secondary' && styles.secondaryButton,
+        variant === 'danger' && styles.dangerButton, primary && styles.primary, brand && {
         backgroundColor: primary ? brand.ink : brand.surface,
         borderColor: primary ? brand.ink : brand.surface,
       }, (pressed || disabled || busy) && styles.pressed]}>
@@ -161,7 +163,7 @@ export function ListingCard({ ad, onPress, onProfilePress, owner = false }: {
         {ad.priceCents != null && <Text style={styles.cardPrice}>{priceLabel(ad.kind)} · {formatPrice(ad.priceCents, ad.priceRate)}</Text>}
         {owner && <Text style={styles.status}>{statusLabels[ad.status]}</Text>}
       </View>
-        <Icon name="chevron-right" size={21} tint={color.muted} />
+        <View style={styles.cardChevron}><Icon name="chevron-right" size={19} tint={color.green} /></View>
       </Pressable>
     </View>
   );
@@ -173,6 +175,7 @@ export function Sheet({ title, children, onClose, footer }: {
   return (
     <Modal visible animationType="slide" onRequestClose={onClose} presentationStyle="pageSheet">
       <SafeAreaView style={styles.sheet}>
+        <View style={styles.sheetHandle} />
         <View style={styles.sheetHeader}>
           <Text accessibilityRole="header" style={[styles.sectionTitle, { flex: 1 }]}>{title}</Text>
           <IconButton name="close" label="Fechar" onPress={onClose} />
@@ -185,49 +188,56 @@ export function Sheet({ title, children, onClose, footer }: {
 }
 
 export function SectionHeading({ children }: { children?: ReactNode }) {
-  return <View style={{ borderTopWidth: 1, borderTopColor: color.border, paddingTop: 16, marginTop: 12, marginBottom: children ? 4 : 0 }}>
+  return <View style={{ borderTopWidth: 1, borderTopColor: color.border, paddingTop: 20, marginTop: 14, marginBottom: children ? 6 : 0 }}>
     {children && <Text accessibilityRole="header" style={styles.sectionTitle}>{children}</Text>}
   </View>;
 }
 
 export const styles = StyleSheet.create({
-  body: { color: color.muted, fontSize: 15, lineHeight: 22 },
-  heading: { color: color.ink, fontSize: 31, lineHeight: 37, letterSpacing: -1, fontWeight: '800' },
-  sectionTitle: { color: color.ink, fontSize: 21, letterSpacing: -0.35, fontWeight: '800' },
+  body: { color: color.muted, fontSize: 16, lineHeight: 24 },
+  heading: { color: color.ink, fontSize: 32, lineHeight: 38, letterSpacing: -1.1, fontWeight: '800' },
+  sectionTitle: { color: color.ink, fontSize: 21, lineHeight: 27, letterSpacing: -0.45, fontWeight: '800' },
   small: { color: color.muted, fontSize: 13, lineHeight: 19 },
-  pressed: { opacity: 0.7 },
-  button: { borderColor: color.border, borderWidth: 1, borderRadius: 14, minHeight: 49, paddingHorizontal: 15, paddingVertical: 11,
+  pressed: { opacity: 0.68 },
+  button: { borderColor: 'transparent', borderWidth: 1, borderRadius: 16, minHeight: 52, paddingHorizontal: 17, paddingVertical: 12,
     flexDirection: 'row', gap: 8, alignItems: 'center', justifyContent: 'center', backgroundColor: color.white },
-  primary: { backgroundColor: color.green, borderColor: color.green },
-  buttonText: { fontSize: 15, fontWeight: '700', flexShrink: 1, textAlign: 'center' },
+  primary: { backgroundColor: color.green, borderColor: color.green, shadowColor: color.green, shadowOffset: { width: 0, height: 5 },
+    shadowOpacity: 0.16, shadowRadius: 10, elevation: 3 },
+  secondaryButton: { backgroundColor: color.surface, borderColor: color.border },
+  dangerButton: { backgroundColor: color.dangerSurface, borderColor: '#F2C8C2' },
+  buttonText: { fontSize: 16, fontWeight: '700', flexShrink: 1, textAlign: 'center', letterSpacing: -0.1 },
   iconButton: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center',
-    borderColor: color.border, borderWidth: 1, borderRadius: 13, backgroundColor: color.white },
+    borderColor: color.border, borderWidth: 1, borderRadius: 15, backgroundColor: color.white,
+    shadowColor: color.ink, shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.05, shadowRadius: 5, elevation: 1 },
   chip: { flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 13, paddingVertical: 8,
-    minHeight: 41, borderRadius: 24, borderWidth: 1, borderColor: color.border, backgroundColor: color.white },
-  selectedChip: { backgroundColor: color.green, borderColor: color.green },
+    minHeight: 40, borderRadius: 20, borderWidth: 1, borderColor: color.border, backgroundColor: color.surface },
+  selectedChip: { backgroundColor: color.green, borderColor: color.green,
+    shadowColor: color.green, shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.12, shadowRadius: 5, elevation: 1 },
   chipText: { color: color.green, fontSize: 13, fontWeight: '700' },
   selectedChipText: { color: color.white },
   field: { gap: 6 },
-  inlineField: { flexDirection: 'row', gap: 10, alignItems: 'center', minHeight: 49, paddingHorizontal: 12,
-    paddingVertical: 5, borderRadius: 12, borderWidth: 1, borderColor: color.border, backgroundColor: color.white },
+  inlineField: { flexDirection: 'row', gap: 11, alignItems: 'center', minHeight: 54, paddingHorizontal: 14,
+    paddingVertical: 7, borderRadius: 16, borderWidth: 1, borderColor: color.border, backgroundColor: color.white },
   inlineTall: { alignItems: 'flex-start', paddingVertical: 9 },
-  inlineFocused: { borderColor: '#99711F' },
-  pickerValue: { flex: 1, color: color.ink, fontSize: 18 },
+  inlineFocused: { borderColor: color.focus, shadowColor: color.focus, shadowOffset: { width: 0, height: 0 }, shadowOpacity: 0.13, shadowRadius: 5 },
+  pickerValue: { flex: 1, color: color.ink, fontSize: 16 },
   inlineContent: { flex: 1, minWidth: 0 },
   fieldWithoutOutline: { ...Platform.select({ web: { outlineWidth: 0, outlineColor: 'transparent' } }) },
-  inlineInput: { color: color.ink, fontSize: 18, lineHeight: 24, minHeight: 26, padding: 0, borderWidth: 0 },
-  inlineMultiline: { minHeight: 58, textAlignVertical: 'top' },
+  inlineInput: { color: color.ink, fontSize: 16, lineHeight: 23, minHeight: 26, padding: 0, borderWidth: 0 },
+  inlineMultiline: { minHeight: 82, textAlignVertical: 'top' },
   label: { color: color.ink, fontSize: 14, fontWeight: '700' },
   input: { backgroundColor: color.white, color: color.ink, borderColor: color.border, borderWidth: 1, borderRadius: 12,
     minHeight: 47, paddingHorizontal: 13, paddingVertical: 10, fontSize: 16 },
   inputError: { borderColor: color.danger },
   error: { color: color.danger, fontSize: 14, lineHeight: 20, fontWeight: '600' },
-  empty: { alignItems: 'center', gap: 8, padding: 24, borderWidth: 1, borderColor: color.border, borderRadius: 18, backgroundColor: color.white },
-  emptyTitle: { color: color.ink, fontWeight: '800', fontSize: 17, textAlign: 'center' },
-  card: { flexDirection: 'row', alignItems: 'flex-start', gap: 12, padding: 14, backgroundColor: color.white,
-    borderWidth: 1, borderColor: color.border, borderRadius: 17 },
+  empty: { alignItems: 'center', gap: 9, padding: 28, borderWidth: 1, borderColor: color.border, borderRadius: 22, backgroundColor: color.white,
+    shadowColor: color.ink, shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.05, shadowRadius: 12, elevation: 1 },
+  emptyTitle: { color: color.ink, fontWeight: '800', fontSize: 18, textAlign: 'center' },
+  card: { flexDirection: 'row', alignItems: 'flex-start', gap: 13, padding: 16, backgroundColor: color.white,
+    borderWidth: 1, borderColor: color.border, borderRadius: 20, shadowColor: color.ink,
+    shadowOffset: { width: 0, height: 5 }, shadowOpacity: 0.06, shadowRadius: 14, elevation: 2 },
   categoryIcon: { width: 43, height: 43, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
-  avatar: { backgroundColor: color.light, alignItems: 'center', justifyContent: 'center' },
+  avatar: { backgroundColor: color.light, alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: color.border },
   adKindRow: { alignItems: 'flex-start' },
   adKindTag: { borderRadius: 8, paddingHorizontal: 8, paddingVertical: 3, fontSize: 12, fontWeight: '700' },
   requestTag: { color: '#78501C', backgroundColor: '#F8E8D0' },
@@ -235,16 +245,19 @@ export const styles = StyleSheet.create({
   cardPrice: { color: color.green, fontSize: 14, fontWeight: '800', marginTop: 2 },
   cardMain: { flex: 1, flexDirection: 'row', alignItems: 'flex-start', gap: 12 },
   cardContent: { flex: 1, gap: 3 },
+  cardChevron: { width: 32, height: 32, borderRadius: 16, backgroundColor: color.light, alignItems: 'center', justifyContent: 'center' },
   categoryLabel: { fontSize: 12, fontWeight: '800' },
-  cardTitle: { color: color.ink, fontSize: 17, lineHeight: 22, fontWeight: '800' },
-  cardName: { color: color.muted, fontSize: 13, lineHeight: 19 },
+  cardTitle: { color: color.ink, fontSize: 18, lineHeight: 23, fontWeight: '800', letterSpacing: -0.25 },
+  cardName: { color: color.muted, fontSize: 14, lineHeight: 20 },
   cardMeta: { flexDirection: 'row', alignItems: 'center', gap: 4 },
-  metaText: { color: color.muted, fontSize: 12, flexShrink: 1 },
-  status: { color: color.green, fontSize: 12, fontWeight: '800', marginTop: 4 },
-  sheet: { flex: 1, backgroundColor: color.paper },
-  sheetHeader: { width: '100%', maxWidth: 580, alignSelf: 'center', flexDirection: 'row', alignItems: 'center', gap: 12, padding: 18, borderBottomWidth: 1, borderColor: color.border },
-  sheetFooter: { width: '100%', maxWidth: 580, alignSelf: 'center', paddingHorizontal: 18, paddingVertical: 12,
+  metaText: { color: color.muted, fontSize: 13, lineHeight: 18, flexShrink: 1 },
+  status: { color: color.green, fontSize: 13, fontWeight: '800', marginTop: 4 },
+  sheet: { flex: 1, backgroundColor: color.white },
+  sheetHandle: { width: 42, height: 5, borderRadius: 3, backgroundColor: color.surfaceStrong, alignSelf: 'center', marginTop: 8 },
+  sheetHeader: { width: '100%', maxWidth: 580, alignSelf: 'center', flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 20,
+    paddingVertical: 14, borderBottomWidth: 1, borderColor: color.border },
+  sheetFooter: { width: '100%', maxWidth: 580, alignSelf: 'center', paddingHorizontal: 20, paddingVertical: 14, backgroundColor: color.white,
     borderTopWidth: 1, borderColor: color.border },
-  sheetBody: { padding: 18, gap: 13, paddingBottom: 35, width: '100%', maxWidth: 580, alignSelf: 'center' },
+  sheetBody: { padding: 20, gap: 14, paddingBottom: 38, width: '100%', maxWidth: 580, alignSelf: 'center' },
 });
 

@@ -307,7 +307,7 @@ function ComaBem() {
 
   else if (page?.type === 'detail' || page?.type === 'roster') screen = <EntityDetail key={page.type + page.kind + page.id}
 
-    kind={page.kind} id={page.id} signedIn={!!account} rosterOnly={page.type === 'roster'}
+    kind={page.kind} id={page.id} signedIn={!!account} vendorMode={role === 'vendor'} rosterOnly={page.type === 'roster'}
 
     initialDate={page.type === 'roster' ? page.dateId : undefined}
 
@@ -436,7 +436,7 @@ function ComaBem() {
 
       accessibilityState={{ selected: tab === item.id }} onPress={() => changeTab(item.id)} style={styles.navItem}>
 
-      <View style={[styles.navIcon, tab === item.id && { backgroundColor: color.light }]}><Icon name={item.icon} size={22} /></View>
+      <View style={[styles.navIcon, tab === item.id && styles.navIconActive]}><Icon name={item.icon} size={23} tint={tab === item.id ? color.green : color.muted} /></View>
 
       <Text style={[styles.navLabel, tab === item.id && { fontWeight: '800', color: color.green }]}>{item.id === 'explore' && canParticipate ? 'Meu painel' : item.label}</Text>
 
@@ -677,19 +677,21 @@ const styles = StyleSheet.create({
 
   brand: { fontSize: 27, fontWeight: '900', color: color.green, letterSpacing: -0.8 },
 
-  content: { width: '100%', maxWidth: 760, alignSelf: 'center', paddingHorizontal: 14, paddingBottom: 26, gap: 12 },
+  content: { width: '100%', maxWidth: 760, alignSelf: 'center', paddingHorizontal: 16, paddingTop: 10, paddingBottom: 30, gap: 14 },
 
   nav: { borderTopWidth: 1, borderColor: color.border, backgroundColor: color.white, alignSelf: 'center', width: '100%',
 
-    maxWidth: 760, flexDirection: 'row', paddingVertical: 6 },
+    maxWidth: 760, flexDirection: 'row', paddingTop: 7, paddingBottom: 9, shadowColor: color.ink,
+    shadowOffset: { width: 0, height: -4 }, shadowOpacity: 0.07, shadowRadius: 12, elevation: 8 },
 
-  navItem: { flex: 1, alignItems: 'center', justifyContent: 'center', minHeight: 54, paddingHorizontal: 2 },
+  navItem: { flex: 1, alignItems: 'center', justifyContent: 'center', minHeight: 58, paddingHorizontal: 2, gap: 2 },
 
-  navIcon: { paddingHorizontal: 11, paddingVertical: 4, borderRadius: 18 },
+  navIcon: { minWidth: 42, minHeight: 30, alignItems: 'center', justifyContent: 'center', borderRadius: 16 },
+  navIconActive: { backgroundColor: color.light },
 
-  navLabel: { color: color.muted, textAlign: 'center', fontSize: 11 },
+  navLabel: { color: color.muted, textAlign: 'center', fontSize: 12, lineHeight: 15, fontWeight: '600' },
 
-  notice: { backgroundColor: color.light, color: color.green, padding: 12, borderRadius: 12, fontWeight: '700' },
+  notice: { backgroundColor: color.light, color: color.green, padding: 14, borderRadius: 16, fontWeight: '700', borderWidth: 1, borderColor: '#D6E8DC' },
 
 });
 

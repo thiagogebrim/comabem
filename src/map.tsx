@@ -27,10 +27,10 @@ function unproject(x: number, y: number, scale: number): Point {
 
 type MapMarker = { id: string; name: string; point: Point; onPress: () => void };
 export function MapPicker({ city, point, onChange, markers }: {
-  city: City; point: Point | null; onChange?: (point: Point) => void; markers?: MapMarker[];
+  city?: City; point: Point | null; onChange?: (point: Point) => void; markers?: MapMarker[];
 }) {
-  const [center, setCenter] = useState(() => point ?? cityCenter(city));
-  const [zoom, setZoom] = useState(() => markers ? 9 : point || hasCityCenter(city) ? initialZoom : 8);
+  const [center, setCenter] = useState(() => point ?? (city ? cityCenter(city) : { lat: -14.2, lng: -51.9 }));
+  const [zoom, setZoom] = useState(() => markers ? 9 : point || (city && hasCityCenter(city)) ? initialZoom : 8);
   const [width, setWidth] = useState(0);
   const [offset, setOffset] = useState({ x: 0, y: 0 });
   const height = 246;
@@ -93,7 +93,7 @@ export function MapPicker({ city, point, onChange, markers }: {
       <IconButton name="minus" label="Diminuir zoom" onPress={() => setZoom(value => Math.max(5, value - 1))} />
       <IconButton name="plus" label="Aumentar zoom" onPress={() => setZoom(value => Math.min(19, value + 1))} />
       <IconButton name="crosshairs-gps" label="Centralizar na cidade" onPress={() => {
-        setCenter(point ?? cityCenter(city)); setZoom(markers ? 9 : hasCityCenter(city) ? initialZoom : 8);
+        setCenter(point ?? (city ? cityCenter(city) : { lat: -14.2, lng: -51.9 })); setZoom(markers ? 9 : city && hasCityCenter(city) ? initialZoom : 8);
       }} />
       <Text accessibilityRole="link" onPress={() => void Linking.openURL(attributionUrl).catch(() => undefined)}
         style={[ui.small, styles.attribution]}>{attribution}</Text>

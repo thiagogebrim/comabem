@@ -196,6 +196,9 @@ export const api = {
     return rpc<Vendor | null>('vendor', { p_id: id });
   },
   mine() { return rpc<{ markets: Market[]; vendors: Vendor[] }>('mine'); },
+  registerMarket(values: ProfileDraft, dates: { mode: 'weekly' | 'custom'; first_day: string; last_day: string; weekdays: number[]; days: string[]; starts: string; ends: string }) {
+    return rpc<string>('register_market', { p_data: values, p_dates: dates });
+  },
   saveProfile(kind: Kind, id: string | null, values: ProfileDraft) {
     return rpc<string>('save_profile', { p_kind: kind, p_id: id, p_data: values });
   },
