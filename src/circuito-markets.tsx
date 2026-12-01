@@ -1,7 +1,7 @@
 import { readDevicePoint } from './circuito-location';
 import { findAddress, reverseAddress } from './circuito-geocoding';
 import { useDefaultCity } from './circuito-preferences';
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type ComponentRef, type ReactNode } from 'react';
 
 import { ActivityIndicator, Image, Pressable, ScrollView, Share, StyleSheet, Text, View } from 'react-native';
 
@@ -196,7 +196,7 @@ const brandStyles = StyleSheet.create({
     borderWidth: 1, borderColor: color.border, alignItems: 'center', shadowColor: color.ink,
     shadowOffset: { width: 0, height: 5 }, shadowOpacity: 0.06, shadowRadius: 14, elevation: 2 },
   discoveryImage: { width: 112, height: 118, borderRadius: 18, backgroundColor: color.light },
-  discoveryPlaceholder: { width: 112, height: 118, borderRadius: 18, backgroundColor: '#DCE9FF', alignItems: 'center', justifyContent: 'center' },
+  discoveryPlaceholder: { width: 112, height: 118, borderRadius: 18, backgroundColor: color.light, alignItems: 'center', justifyContent: 'center' },
   discoveryContent: { flex: 1, minWidth: 0, gap: 4 },
   discoveryTitle: { color: color.ink, fontSize: 18, lineHeight: 22, fontWeight: '800' },
   discoveryMeta: { flexDirection: 'row', alignItems: 'center', gap: 3 },
@@ -516,20 +516,19 @@ export function EntityDetail({ kind, id, signedIn, revision, login, open, edit, 
     </View> : <Feedback profile={profile} kind="market" signedIn={signedIn} login={login} reload={result.reload} />;
 
     const tabs: { id: typeof marketTab; label: string }[] = [
-      { id: 'info', label: 'Informações' }, { id: 'dates', label: 'Datas' },
+      { id: 'info', label: 'Informações' }, { id: 'dates', label: 'Expositores' },
       { id: 'gallery', label: 'Galeria' }, { id: 'reviews', label: 'Avaliações' },
     ];
 
     return <View style={marketProfileStyles.page}>
       <View style={marketProfileStyles.hero}>
-        {profile.cover ? <Image source={{ uri: photoUri(profile.cover) }} resizeMode="cover" style={marketProfileStyles.heroImage} /> :
+        {profile.cover || profile.photos?.length ? <MarketHeroGallery photos={[...new Set([profile.cover, ...(profile.photos ?? [])].filter((photo): photo is string => !!photo))]} /> :
           <View style={marketProfileStyles.heroPlaceholder}><Icon name={categoryIcons[profile.category]} size={64} tint={color.green} />
             <Text style={marketProfileStyles.heroPlaceholderText}>{categories[profile.category]}</Text></View>}
         {!!back && <View style={marketProfileStyles.heroBack}><IconButton name="arrow-left" label="Voltar" onPress={back} /></View>}
         <View style={marketProfileStyles.heroShare}><IconButton name="share-variant-outline" label="Compartilhar" onPress={() => void Share.share({
           title: profile.name, message: `${profile.name} — ${market.city.name}, ${market.city.state}`,
         }).catch(() => undefined)} /></View>
-        <View style={marketProfileStyles.heroIndicator}><View style={marketProfileStyles.heroIndicatorActive} /></View>
       </View>
       <View style={marketProfileStyles.sheet}>
         <Text style={marketProfileStyles.categoryEyebrow}>{categories[profile.category].toUpperCase()}</Text>
@@ -553,7 +552,23 @@ export function EntityDetail({ kind, id, signedIn, revision, login, open, edit, 
           </Pressable>)}
         </ScrollView>
         <View style={marketProfileStyles.tabContent}>
-          {marketTab === 'info' && about}
+          {marketTab === 'info' && <>
+            {about}
+            {date && <Text style={ui.small}>{dateAndTime(date.day, date.starts, date.ends)}</Text>}
+            {date && !date.canceled && date.lineup.length ?
+              (['music', 'food', 'retail', 'crafts', 'entertainment', 'other'] as Category[]).map(category => {
+                const vendors = date.lineup.filter(item => (item.categories ?? [item.category]).includes(category));
+                if (!vendors.length) return null;
+                return <View key={category}>
+                  <SectionHeading>{categories[category]}</SectionHeading>
+                  <ScrollView nestedScrollEnabled style={{ maxHeight: 420 }} contentContainerStyle={{ gap: 10, paddingVertical: 4 }}
+                    accessibilityLabel={`Expositores confirmados: ${categories[category]}`}>
+                    <View style={marketProfileStyles.vendorGrid}>{vendors.map(item =>
+                      <View key={item.id} style={marketProfileStyles.vendorGridItem}><VendorGridCard item={item} open={() => open('vendor', item.id)} /></View>)}</View>
+                  </ScrollView>
+                </View>;
+              }) : <Text style={ui.body}>Nenhum expositor confirmado para esta data.</Text>}
+          </>}
           {marketTab === 'dates' && agenda}
           {marketTab === 'gallery' && gallery}
           {marketTab === 'reviews' && reviews}
@@ -730,7 +745,7 @@ const marketProfileStyles = StyleSheet.create({
   page: { marginHorizontal: -2 },
   hero: { height: 320, borderTopLeftRadius: 30, borderTopRightRadius: 30, overflow: 'hidden', backgroundColor: color.light, position: 'relative' },
   heroImage: { width: '100%', height: '100%' },
-  heroPlaceholder: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 10, backgroundColor: '#DCE9FF' },
+  heroPlaceholder: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 10, backgroundColor: color.light },
   heroPlaceholderText: { color: color.green, fontSize: 16, fontWeight: '800' },
   heroBack: { position: 'absolute', left: 16, top: 16 },
   heroShare: { position: 'absolute', right: 16, top: 16 },
@@ -762,7 +777,7 @@ const marketProfileStyles = StyleSheet.create({
   locationMap: { marginTop: 10 },
   vendorGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, alignItems: 'flex-start' },
   vendorGridItem: { width: '48%', minWidth: 0, gap: 8 },
-  vendorCard: { minHeight: 190, padding: 14, borderRadius: 20, borderWidth: 1, borderColor: color.border,
+  vendorCard: { minHeight: 190, padding: 14, borderRadius: 20, borderWidth: 1, borderColor: color.border, overflow: 'hidden', position: 'relative',
     backgroundColor: color.white, alignItems: 'center', justifyContent: 'flex-start', gap: 8,
     shadowColor: color.ink, shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.05, shadowRadius: 10, elevation: 1 },
   vendorName: { color: color.ink, fontSize: 16, lineHeight: 20, fontWeight: '800', textAlign: 'center' },
@@ -771,16 +786,39 @@ const marketProfileStyles = StyleSheet.create({
   dateHeading: { flexDirection: 'row', alignItems: 'center', gap: 9 },
 });
 
+function MarketHeroGallery({ photos }: { photos: string[] }) {
+  const [width, setWidth] = useState(0);
+  const [selected, setSelected] = useState(0);
+  const gallery = useRef<ComponentRef<typeof ScrollView>>(null);
+  return <View style={{ flex: 1 }} onLayout={event => setWidth(event.nativeEvent.layout.width)}>
+    <ScrollView ref={gallery} horizontal pagingEnabled showsHorizontalScrollIndicator={false}
+      onMomentumScrollEnd={event => { if (width) setSelected(Math.round(event.nativeEvent.contentOffset.x / width)); }}>
+      {width > 0 && photos.map((photo, index) => <Image key={photo} accessibilityLabel={`Foto da feira ${index + 1} de ${photos.length}`}
+        source={{ uri: photoUri(photo) }} resizeMode="cover" style={{ width, height: 320 }} />)}
+    </ScrollView>
+    {photos.length > 1 && <View style={{ position: 'absolute', bottom: 42, alignSelf: 'center', flexDirection: 'row', gap: 7 }}>
+      {photos.map((photo, index) => <Pressable key={photo} accessibilityRole="button" accessibilityLabel={`Ver foto ${index + 1}`}
+        accessibilityState={{ selected: selected === index }} onPress={() => { setSelected(index); gallery.current?.scrollTo({ x: index * width, animated: true }); }}
+        style={{ width: selected === index ? 24 : 10, height: 10, borderRadius: 5, backgroundColor: selected === index ? '#FFFFFF' : 'rgba(255,255,255,0.5)' }} />)}
+    </View>}
+  </View>;
+}
+
 function VendorGridCard({ item, open }: { item: Profile; open: () => void }) {
+  const background = item.photos?.[0];
   const rating = item.rating.average == null ? 'Sem avaliações' :
     item.rating.average.toLocaleString('pt-BR', { minimumFractionDigits: 1 }) + ` · ${item.rating.count}`;
   return <Pressable accessibilityRole="button" accessibilityLabel={`Ver perfil de ${item.name}`} onPress={open}
     style={({ pressed }) => [marketProfileStyles.vendorCard, pressed && { opacity: 0.72 }]}>
+    {!!background && <>
+      <Image source={{ uri: photoUri(background) }} resizeMode="cover" style={StyleSheet.absoluteFill} />
+      <View style={[StyleSheet.absoluteFill, { backgroundColor: 'rgba(0,0,0,0.58)' }]} />
+    </>}
     <Avatar name={item.name} photo={item.cover} size={72} />
-    <Text numberOfLines={2} style={marketProfileStyles.vendorName}>{item.name}</Text>
+    <Text numberOfLines={2} style={[marketProfileStyles.vendorName, !!background && { color: color.white }]}>{item.name}</Text>
     <View style={marketProfileStyles.vendorRating}>
       <Icon name={item.rating.average == null ? 'star-outline' : 'star'} size={16} tint={color.goldInk} />
-      <Text numberOfLines={1} style={marketProfileStyles.vendorRatingText}>{rating}</Text>
+      <Text numberOfLines={1} style={[marketProfileStyles.vendorRatingText, !!background && { color: color.white }]}>{rating}</Text>
     </View>
     <CategoryTags values={(item.categories ?? [item.category]).slice(0, 1)} />
   </Pressable>;

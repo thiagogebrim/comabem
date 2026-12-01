@@ -9,10 +9,10 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { categories, categoryLabel, cityLabel, dateLabel, formatPrice, kindLabels, listingTitle, photoUri, priceLabel, statusLabels, type Kind, type Listing } from './model';
 
 export const color = {
-  paper: '#FFF9F4', white: '#FFFFFF', green: '#1957D2', ink: '#172033', muted: '#687083',
-  border: '#E8E4E0', light: '#E9F0FF', orange: '#FFB84D', danger: '#C73732',
-  dangerSurface: '#FFF0EF', goldInk: '#9A6200', goldSurface: '#FFF1C9', brandCream: '#FFF4E7',
-  surface: '#F6F5F3', surfaceStrong: '#ECEAE6', focus: '#1957D2',
+  paper: '#F7F7F7', white: '#FFFFFF', green: '#D94312', ink: '#171717', muted: '#737373',
+  border: '#E8E8E8', light: '#FFF0E8', orange: '#FF5A1F', danger: '#C73732',
+  dangerSurface: '#FFF0EF', goldInk: '#966500', goldSurface: '#FFF5D8', brandCream: '#FFF0E8',
+  surface: '#FAFAFA', surfaceStrong: '#EFEFEF', focus: '#D94312',
 };
 
 const socialStyles = {
@@ -199,15 +199,15 @@ export const styles = StyleSheet.create({
   sectionTitle: { color: color.ink, fontSize: 21, lineHeight: 27, letterSpacing: -0.45, fontWeight: '800' },
   small: { color: color.muted, fontSize: 13, lineHeight: 19 },
   pressed: { opacity: 0.68 },
-  button: { borderColor: 'transparent', borderWidth: 1, borderRadius: 16, minHeight: 52, paddingHorizontal: 17, paddingVertical: 12,
+  button: { borderColor: 'transparent', borderWidth: 1, borderRadius: 26, minHeight: 50, paddingHorizontal: 17, paddingVertical: 11,
     flexDirection: 'row', gap: 8, alignItems: 'center', justifyContent: 'center', backgroundColor: color.white },
-  primary: { backgroundColor: color.green, borderColor: color.green, shadowColor: color.green, shadowOffset: { width: 0, height: 5 },
-    shadowOpacity: 0.16, shadowRadius: 10, elevation: 3 },
-  secondaryButton: { backgroundColor: color.surface, borderColor: color.border },
+  primary: { backgroundColor: color.green, borderColor: color.green, shadowColor: color.green, shadowOffset: { width: 0, height: 3 },
+    shadowOpacity: 0.1, shadowRadius: 7, elevation: 2 },
+  secondaryButton: { backgroundColor: color.white, borderColor: color.border },
   dangerButton: { backgroundColor: color.dangerSurface, borderColor: '#F2C8C2' },
   buttonText: { fontSize: 16, fontWeight: '700', flexShrink: 1, textAlign: 'center', letterSpacing: -0.1 },
   iconButton: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center',
-    borderColor: color.border, borderWidth: 1, borderRadius: 15, backgroundColor: color.white,
+    borderColor: color.border, borderWidth: 0, borderRadius: 22, backgroundColor: color.white,
     shadowColor: color.ink, shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.05, shadowRadius: 5, elevation: 1 },
   chip: { flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 13, paddingVertical: 8,
     minHeight: 40, borderRadius: 20, borderWidth: 1, borderColor: color.border, backgroundColor: color.surface },
