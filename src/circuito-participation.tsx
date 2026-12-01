@@ -789,7 +789,7 @@ export function OpeningEditor({ date, marketId, marketName, existing, done, canc
 
   return <>
 
-    <Text accessibilityRole="header" style={ui.heading}>{existing ? 'Editar vaga' : 'Nova vaga'}</Text>
+    <Text accessibilityRole="header" style={ui.heading}>{existing ? 'Editar vaga' : 'Criar vaga para expositor'}</Text>
 
     <Text style={ui.sectionTitle}>{marketName}</Text>
 

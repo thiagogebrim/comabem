@@ -463,7 +463,7 @@ export function EntityDetail({ kind, id, signedIn, revision, login, open, edit, 
 
           <Button variant="secondary" onPress={() => manage('date', market, date)}>Editar data</Button>
 
-          <Button variant="secondary" onPress={() => manage('opening', market, date)}>Criar vaga</Button>
+          <Button variant="secondary" onPress={() => manage('opening', market, date)}>Criar vaga para expositor</Button>
 
         </>}
 
