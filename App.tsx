@@ -421,6 +421,9 @@ function ComaBem() {
 
   return <DefaultCityContext.Provider value={defaultCity}><SafeAreaView style={styles.safe}>
 
+    <Image source={require('./assets/comabem-background.png')} resizeMode="stretch" pointerEvents="none"
+      accessible={false} style={[StyleSheet.absoluteFill, { width: '100%', height: '100%' }]} />
+
     <StatusBar style="dark" />
 
 
@@ -474,7 +477,7 @@ function SplashScreen() {
   return <View style={styles.splash}>
     <View style={styles.splashBlue} />
     <View style={styles.splashOrange} />
-    <Image source={require('./assets/comabem-logo.png')} resizeMode="contain" accessibilityLabel="ComaBem" style={styles.splashLogo} />
+    <Image source={require('./assets/comabem-artwork.png')} resizeMode="contain" accessibilityLabel="ComaBem" style={styles.splashLogo} />
     <Text style={styles.splashTitle}>Descubra o melhor das feiras perto de você</Text>
     <ActivityIndicator color={color.green} size="large" />
   </View>;
@@ -545,7 +548,7 @@ function RolePicker({ current, selected, cityChanged }: { current?: AccountRole;
   return <>
 
     {!current && <View style={styles.authHero}>
-      <View style={styles.authLogoWrap}><Image source={require('./assets/comabem-logo.png')} resizeMode="contain" style={styles.authLogo} /></View>
+      <View style={styles.authLogoWrap}><Image source={require('./assets/comabem-artwork.png')} resizeMode="contain" accessibilityLabel="ComaBem" style={styles.authLogo} /></View>
       <Text accessibilityRole="header" style={[ui.heading, { textAlign: 'center' }]}>Como você quer usar o ComaBem?</Text>
       <Text style={[ui.body, { textAlign: 'center' }]}>Feiras, sabores e oportunidades em um só lugar.</Text>
     </View>}
@@ -623,7 +626,7 @@ function Login({ close }: { close: () => void }) {
   return <Sheet title="Entrar no ComaBem" onClose={() => { if (!busy) close(); }}>
 
     <View style={styles.loginBrand}>
-      <Image source={require('./assets/comabem-logo.png')} resizeMode="contain" style={styles.loginLogo} />
+      <Image source={require('./assets/comabem-artwork.png')} resizeMode="contain" accessibilityLabel="ComaBem" style={styles.loginLogo} />
       <Text style={ui.body}>Descubra o que está acontecendo nas feiras perto de você.</Text>
     </View>
 
