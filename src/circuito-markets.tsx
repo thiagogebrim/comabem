@@ -799,8 +799,8 @@ function MarketHeroGallery({ photos }: { photos: string[] }) {
   const [selected, setSelected] = useState(0);
   const gallery = useRef<ComponentRef<typeof ScrollView>>(null);
   return <View style={{ flex: 1 }} onLayout={event => setWidth(event.nativeEvent.layout.width)}>
-    <ScrollView ref={gallery} horizontal pagingEnabled showsHorizontalScrollIndicator={false}
-      onMomentumScrollEnd={event => { if (width) setSelected(Math.round(event.nativeEvent.contentOffset.x / width)); }}>
+    <ScrollView ref={gallery} horizontal pagingEnabled showsHorizontalScrollIndicator={false} scrollEventThrottle={16}
+      onScroll={event => { if (width) setSelected(Math.max(0, Math.min(photos.length - 1, Math.round(event.nativeEvent.contentOffset.x / width)))); }}>
       {width > 0 && photos.map((photo, index) => <Image key={photo} accessibilityLabel={`Foto da feira ${index + 1} de ${photos.length}`}
         source={{ uri: photoUri(photo) }} resizeMode="cover" style={{ width, height: 320 }} />)}
     </ScrollView>
