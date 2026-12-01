@@ -1,0 +1,289 @@
+import { oauthAuthOptions, oauthRedirectTo, consumeOAuthError } from './circuito-oauth';
+import 'react-native-url-polyfill/auto';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { createClient, type Session } from '@supabase/supabase-js';
+import { AppState, Platform } from 'react-native';
+import { cityCenter } from './locations';
+import type { Account, City, Point } from './model';
+
+export const categories = {
+  food: 'Comidas e bebidas', retail: 'Lojas e expositores', crafts: 'Artesanato',
+  music: 'Música ao vivo', entertainment: 'Eventos e atrações', other: 'Outros',
+} as const;
+export type Category = keyof typeof categories;
+export type OpeningCategory = Category | 'any';
+export type Kind = 'market' | 'vendor';
+export type AccountRole = 'vendor' | 'admin' | 'consumer';
+export type AccountProfile = { role: AccountRole | null; name: string | null; phone: string | null; city?: City | null };
+export type Rating = { average: number | null; count: number; mine: number | null };
+export type Profile = {
+  id: string; name: string; city: City; category: Category; description: string;
+  categories?: Category[];
+  published: boolean; owned: boolean; cover: string | null; rating: Rating;
+  photos?: string[]; phone?: string;
+  instagram?: string | null;
+  owner_name?: string | null;
+  available_from?: string | null; available_until?: string | null;
+};
+export type Market = Profile & {
+  address: string; lat: number | null; lng: number | null;
+  can_view_openings?: boolean;
+  next_day?: string; starts?: string; ends?: string; distance?: number;
+  pin_lat?: number | null; pin_lng?: number | null;
+  dates?: MarketDate[]; schedule?: Schedule | null;
+};
+export type MarketDate = { id: string; day: string; starts: string; ends: string; canceled: boolean; lineup: Profile[] };
+export type DateRosterListing = {
+  id: string; opening_id: string; category: OpeningCategory; fee_cents: number | null;
+  title: string | null; fee_frequency?: string;
+  status: 'open' | 'confirmed' | 'canceled' | 'applied'; label: string; note: string; vendor: Profile | null;
+  pending_approvals: number;
+};
+export type VendorAppearance = { occurrence_id: string; market_id: string; market: string; day: string; starts: string; ends: string };
+export type Vendor = Profile & { appearances?: VendorAppearance[] };
+export type Schedule = { weekdays: number[]; first_day: string; last_day: string; starts: string; ends: string };
+export type Opening = {
+  market_profile: Profile;
+  id: string; city_id: number; occurrence_id: string; market_id: string; market: string; day: string; starts: string; ends: string;
+  title: string | null; fee_frequency?: string;
+  category: OpeningCategory; spots: number; confirmed: number; fee_cents: number | null; selected_dates: string[] | null;
+  selected_days: string[];
+  matched_day: string | null; matched_starts: string | null; matched_ends: string | null;
+  state: 'open' | 'filled' | 'closed';
+  removed: boolean; ended?: boolean;
+  can_apply: boolean;
+  application_pending: boolean;
+  pending_approvals: number;
+  eligible_vendor_ids: string[];
+  note: string; owned: boolean; canceled: boolean; closed: boolean; recurring: boolean;
+};
+export type Participation = {
+  id: string; status: 'applied' | 'invited' | 'confirmed' | 'declined' | 'withdrawn' | 'canceled';
+  opening_id: string; vendor_id: string; market_id: string; market: string; vendor: string; day: string;
+  opening_title: string | null; fee_frequency?: string;
+  vendor_profile: Profile;
+  series_id: string; recurring: boolean; scope_days: string[];
+  date_change: 'added' | 'updated' | null;
+  starts: string; ends: string;
+  note: string; decision_note: string; organizer: boolean; applicant: boolean; ended: boolean; canceled: boolean;
+  contact_phone: string; fee_cents: number | null;
+};
+export type VisitFilters = { city?: City; point?: Point; radius: number; day?: string; category?: Category };
+export type ProfileDraft = {
+  name: string; description: string; category: Category; city_id: number; phone: string; photos: string[];
+  published: boolean; address?: string; lat?: number; lng?: number; owner_name?: string;
+  avatar?: string | null; instagram?: string | null;
+  categories?: Category[];
+};
+export type Dashboard = { can_view_openings: boolean; can_manage_openings: boolean; openings: Opening[]; entries: Participation[] };
+export type ParticipationFilter = 'open' | 'canceled';
+
+const backendUrl = process.env.EXPO_PUBLIC_CIRCUITO_SUPABASE_URL;
+const backendKey = process.env.EXPO_PUBLIC_CIRCUITO_SUPABASE_PUBLISHABLE_KEY;
+export const guestPreview = process.env.EXPO_PUBLIC_CIRCUITO_GUEST_PREVIEW === '1';
+export const configured = guestPreview || Boolean(backendUrl && backendKey);
+export const inbox = Platform.OS === 'web' && /^http:\/\/(localhost|127\.0\.0\.1):56321\/?$/.test(backendUrl ?? '')
+  ? 'http://127.0.0.1:56324' : undefined;
+const instance = !guestPreview && backendUrl && backendKey ? createClient(backendUrl, backendKey, {
+  auth: { storage: AsyncStorage, persistSession: true, ...oauthAuthOptions, autoRefreshToken: true },
+}) : undefined;
+type GuestSnapshot = { markets: Market[]; vendors: Record<string, Vendor | null> };
+let guestData: Promise<GuestSnapshot> | undefined;
+
+function snapshot() {
+  guestData ??= fetch('/guest-preview.json', { cache: 'no-cache' }).then(async response => {
+    if (!response.ok) throw new Error('preview_unavailable');
+    return await response.json() as GuestSnapshot;
+  }).catch(error => { guestData = undefined; throw error; });
+  return guestData;
+}
+
+function distanceKm(from: Point, to: Point) {
+  const radians = Math.PI / 180;
+  const lat = (to.lat - from.lat) * radians;
+  const lng = (to.lng - from.lng) * radians;
+  const a = Math.sin(lat / 2) ** 2 + Math.cos(from.lat * radians) * Math.cos(to.lat * radians) * Math.sin(lng / 2) ** 2;
+  return 6371 * 2 * Math.asin(Math.sqrt(Math.min(1, a)));
+}
+
+async function findGuestMarkets(filters: VisitFilters, offset: number) {
+  const { markets } = await snapshot();
+  const center = filters.point ?? (filters.city ? cityCenter(filters.city) : undefined);
+  const today = new Intl.DateTimeFormat('sv-SE', { timeZone: 'America/Sao_Paulo' }).format(new Date());
+  const { category } = filters;
+  const matches = markets.flatMap(market => {
+    const date = market.dates?.find(item => !item.canceled && item.day >= today &&
+      (!filters.day || item.day === filters.day) &&
+      (!category || market.category === category ||
+        item.lineup.some(vendor => (vendor.categories ?? [vendor.category]).includes(category))));
+    if (!date) return [];
+    const point = market.pin_lat != null && market.pin_lng != null ? { lat: market.pin_lat, lng: market.pin_lng } : undefined;
+    const distance = center && point ? distanceKm(center, point) : undefined;
+    if (distance != null && distance > filters.radius) return [];
+    if (center && distance == null && market.city.id !== filters.city?.id) return [];
+    return [{ ...market, next_day: date.day, starts: date.starts, ends: date.ends, distance }];
+  });
+  return matches.sort((a, b) => (a.distance ?? Infinity) - (b.distance ?? Infinity) || a.next_day.localeCompare(b.next_day))
+    .slice(offset, offset + 30);
+}
+function client() {
+  if (!instance) throw new Error('missing_config');
+  return instance;
+}
+function asAccount(session: Session | null): Account | null {
+  return session?.user.email ? { id: session.user.id, email: session.user.email } : null;
+}
+async function rpc<T>(operation: string, args: Record<string, unknown> = {}) {
+  const { data, error } = await client().rpc('circuito_' + operation, args);
+  if (error) throw error;
+  return data as T;
+}
+
+export const googleLoginEnabled = Platform.OS === 'web' && (process.env.EXPO_PUBLIC_CIRCUITO_GOOGLE_AUTH === '1' ||
+  (!inbox && process.env.EXPO_PUBLIC_CIRCUITO_GOOGLE_AUTH !== '0'));
+
+export const api = {
+  consumeOAuthError,
+  async signInWithGoogle() {
+    const { error } = await client().auth.signInWithOAuth({ provider: 'google', options: {
+      redirectTo: oauthRedirectTo(), queryParams: { prompt: 'select_account' },
+    } });
+    if (error) throw error;
+  },
+  cancelSeries(series: string, vendor: string) { return rpc<void>('cancel_series', {p_series:series,p_vendor:vendor}); },
+  saveDefaultCity(city?: City) { return rpc<AccountProfile>('save_default_city', { p_city: city?.id ?? null }); },
+  accountProfile() { return rpc<AccountProfile>('account_profile'); },
+  async clearSession() { await client().auth.signOut({ scope: 'local' }); },
+  saveAccountProfile(role: AccountRole, name: string, phone: string, city?: City) {
+    return rpc<AccountProfile>('save_account_profile', { p_role: role, p_name: name, p_phone: phone, p_city: city?.id ?? null });
+  },
+  subscribe(callback: (account: Account | null) => void) {
+    if (!instance || guestPreview) { callback(null); return () => {}; }
+    const { data } = instance.auth.onAuthStateChange((_event, session) => callback(asAccount(session)));
+    const app = Platform.OS === 'web' ? undefined : AppState.addEventListener('change', state => {
+      if (state === 'active') void instance.auth.startAutoRefresh();
+      else void instance.auth.stopAutoRefresh();
+    });
+    return () => { data.subscription.unsubscribe(); app?.remove(); };
+  },
+  async sendCode(email: string) {
+    const { error } = await client().auth.signInWithOtp({ email });
+    if (error) throw error;
+  },
+  async verify(email: string, token: string) {
+    const { error } = await client().auth.verifyOtp({ email, token, type: 'email' });
+    if (error) throw error;
+  },
+  async signOut() { const { error } = await client().auth.signOut(); if (error) throw error; },
+  async deleteAccount() {
+    const { error } = await client().functions.invoke('delete-account', { body: { confirm: true } });
+    if (error) throw error;
+    await client().auth.signOut({ scope: 'local' });
+  },
+  markets(filters: VisitFilters, offset = 0) {
+    if (guestPreview) return findGuestMarkets(filters, offset);
+    return rpc<Market[]>('markets', { p_city: filters.city?.id ?? null, p_lat: filters.point?.lat ?? null,
+      p_lng: filters.point?.lng ?? null, p_radius: filters.radius, p_day: filters.day || null,
+      p_category: filters.category || null, p_offset: offset });
+  },
+  async market(id: string) {
+    if (guestPreview) return (await snapshot()).markets.find(market => market.id === id) ?? null;
+    return rpc<Market | null>('market', { p_id: id });
+  },
+  dateRoster(id: string) { return rpc<DateRosterListing[]>('date_roster', { p_date: id }); },
+  async vendor(id: string) {
+    if (guestPreview) return (await snapshot()).vendors[id] ?? null;
+    return rpc<Vendor | null>('vendor', { p_id: id });
+  },
+  mine() { return rpc<{ markets: Market[]; vendors: Vendor[] }>('mine'); },
+  saveProfile(kind: Kind, id: string | null, values: ProfileDraft) {
+    return rpc<string>('save_profile', { p_kind: kind, p_id: id, p_data: values });
+  },
+  deleteVendor(id: string) { return rpc<void>('delete_vendor', { p_id: id }); },
+  deleteMarket(id: string) { return rpc<void>('delete_market', { p_id: id }); },
+  cancelVendorDate(date: string, vendor: string) {
+    return rpc<void>('cancel_vendor_date', { p_date: date, p_vendor: vendor });
+  },
+  schedule(market: string, values: Schedule) {
+    return rpc<void>('save_schedule', { p_market: market, p_days: values.weekdays,
+      p_first: values.first_day, p_last: values.last_day, p_start: values.starts, p_end: values.ends });
+  },
+  saveDate(market: string, id: string | null, date: MarketDate | { day: string; starts: string; ends: string }, cancel = false) {
+    return rpc<string>('save_date', { p_market: market, p_id: id, p_day: date.day,
+      p_start: date.starts, p_end: date.ends, p_cancel: cancel });
+  },
+  saveOpening(date: string, id: string | null, title: string, category: OpeningCategory, fee: number | null, note: string, closed: boolean,
+    recurring: boolean, dates: string[] | null, frequency: string) {
+    return rpc<string>('save_titled_opening', { p_date: date, p_id: id, p_title: title, p_category: category,
+      p_fee: fee, p_note: note, p_closed: closed, p_recurring: recurring, p_dates: dates, p_frequency: frequency });
+  },
+  removeMarketVendor(date: string, vendor: string, all: boolean) {
+    return rpc<void>('remove_market_vendor', { p_date: date, p_vendor: vendor, p_all: all });
+  },
+  dashboard(offset = 0, marketId?: string, status?: ParticipationFilter, openingId?: string,
+    openingStatus: 'open' | 'closed' = 'open', openingDay?: string, openingEnd?: string, cityId?: number) {
+    return rpc<Dashboard>('dashboard', { p_offset: offset, p_market: marketId ?? null,
+      p_entry_status: status ?? null, p_opening: openingId ?? null, p_opening_status: openingStatus,
+      p_opening_day: openingDay || null, p_opening_end: openingEnd || null, p_city: cityId ?? null });
+  },
+  listingMarkets() { return rpc<{ id: string; name: string; city_id: number }[]>('listing_markets'); },
+  setOpeningState(id: string, action: 'open' | 'close' | 'remove') {
+    return rpc<void>('set_opening_state', { p_id: id, p_action: action });
+  },
+  directory(date: string, category: OpeningCategory, city?: City, search = '') {
+    return rpc<Vendor[]>('vendor_directory', { p_date: date, p_category: category, p_city: city?.id ?? null, p_search: search });
+  },
+  send(openings: string[], vendor: string, invite: boolean, note: string) {
+    return rpc<void>('participation_send', { p_openings: openings, p_vendor: vendor, p_invite: invite, p_note: note });
+  },
+  decide(id: string, action: 'confirm' | 'decline' | 'withdraw', note: string) {
+    return rpc<void>('participation_decide', { p_id: id, p_action: action, p_note: note });
+  },
+  rate(kind: Kind, id: string, stars: number) { return rpc<void>('rate', { p_kind: kind, p_target: id, p_stars: stars }); },
+  report(kind: Kind, id: string, reason: string) {
+    return rpc<void>('report', { p_kind: kind, p_target: id, p_reason: reason });
+  },
+};
+
+export function errorMessage(error: unknown) {
+  const details = typeof error === 'object' && error ? error as { message?: string; code?: string } : {};
+  const messages: Record<string, string> = {
+    google_web_only: 'Abra a versão web do ComaBem para entrar com Google.',
+    provider_disabled: 'O acesso com Google ainda precisa ser ativado.',
+    'Unsupported provider: provider is not enabled': 'O acesso com Google ainda precisa ser ativado.',
+    missing_config: 'A conexão com o ComaBem ainda precisa ser configurada.',
+    preview_unavailable: 'Não foi possível carregar a prévia pública.',
+    account_unavailable: 'Entre com um e-mail verificado.',
+    role_required: 'O modo selecionado não permite esta ação. Troque de perfil em Minha conta.',
+    profile_unavailable: 'Este cadastro está indisponível.',
+    invalid_schedule: 'Confira as datas, os dias da semana e os horários.',
+    date_has_openings: 'Esta data tem vagas. Para mudar o dia, cancele a data e crie outra.',
+    opening_unavailable: 'Uma das vagas selecionadas não está disponível para este expositor.',
+    opening_state_unavailable: 'Esta vaga já foi preenchida ou não pode mais ser alterada.',
+    opening_scope_locked: 'As datas da vaga não podem ser alteradas enquanto houver inscrições, convites ou confirmações ativos.',
+    legacy_opening_has_participants: 'Esta vaga antiga tem várias vagas e participações ativas. Crie uma nova vaga para oferecer várias datas a um expositor.',
+    single_store_opening: 'Cada nova vaga é para um expositor.',
+    invalid_opening_dates: 'Selecione datas disponíveis no calendário desta feira.',
+    invalid_opening_title: 'Informe um título de 2 a 100 caracteres para a vaga.',
+    recurring_store_unavailable: 'O expositor precisa estar disponível em todas as datas da vaga recorrente.',
+    invalid_opening: 'Confira a quantidade de vagas e o prazo.',
+    opening_full: 'Todas as vagas foram preenchidas ou a nova quantidade é menor que a já confirmada.',
+    invalid_selection: 'Selecione até 30 vagas diferentes.',
+    participation_exists: 'Já existe uma participação para este expositor em uma das vagas.',
+    vendor_already_booked: 'Este negócio já está confirmado em outra feira no mesmo horário.',
+    participation_unavailable: 'Esta participação já foi alterada ou não permite essa ação.',
+    invalid_rating: 'Escolha entre 1 e 5 estrelas.',
+    own_rating: 'Você não pode avaliar o próprio cadastro.',
+    rating_exists: 'Você já avaliou este perfil.',
+    invalid_photos: 'Escolha até três fotos válidas.',
+    invalid_instagram: 'Informe um nome de usuário válido do Instagram.',
+    invalid_owner_name: 'Informe o nome do responsável pela loja.',
+    invalid_account_name: 'Informe seu nome.',
+    invalid_phone: 'Informe um número brasileiro com DDD. Ex.: (11) 91234-5678.',
+    invalid_vendor_categories: 'Selecione pelo menos uma categoria válida para o seu negócio.',
+    '23505': 'Já existe uma data para esta feira nesse dia.',
+    otp_expired: 'Código inválido ou expirado. Solicite outro código.',
+    over_email_send_rate_limit: 'Aguarde um momento antes de pedir outro código.',
+  };
+  return messages[details.message ?? ''] ?? messages[details.code ?? ''] ?? 'Não foi possível concluir. Confira os dados e tente novamente.';
+}

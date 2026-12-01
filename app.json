@@ -1,0 +1,45 @@
+{
+  "expo": {
+    "name": "ComaBem",
+    "slug": "comabem",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/comabem-icon.png",
+    "userInterfaceStyle": "light",
+    "ios": {
+      "supportsTablet": false,
+      "bundleIdentifier": "app.circuito.feiras",
+      "config": {
+        "usesNonExemptEncryption": false
+      }
+    },
+    "android": {
+      "adaptiveIcon": {
+        "backgroundColor": "#FBF4E0",
+        "foregroundImage": "./assets/comabem-adaptive.png"
+      },
+      "predictiveBackGestureEnabled": false,
+      "package": "app.circuito.feiras"
+    },
+    "web": {
+      "favicon": "./assets/comabem-favicon.png"
+    },
+    "plugins": [
+      "expo-font",
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "O ComaBem usa as fotos que você escolhe para mostrar feiras e negócios expositores.",
+          "cameraPermission": false,
+          "microphonePermission": false
+        }
+      ],
+      [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "Use sua localização para encontrar feiras próximas."
+        }
+      ]
+    ]
+  }
+}

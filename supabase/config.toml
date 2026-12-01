@@ -1,0 +1,25 @@
+project_id = "eventos"
+
+[auth]
+enable_signup = true
+
+[auth.email]
+enable_signup = true
+enable_confirmations = true
+otp_length = 6
+otp_expiry = 600
+
+[auth.email.template.magic_link]
+subject = "Seu código de acesso ao Eventos"
+content_path = "./supabase/email-otp.html"
+
+[auth.email.template.confirmation]
+subject = "Confirme seu e-mail no Eventos"
+content_path = "./supabase/email-otp.html"
+
+[functions.delete-account]
+verify_jwt = false
+
+
+[functions.instagram-avatar]
+verify_jwt = false

@@ -1,0 +1,415 @@
+import assert from 'node:assert/strict';
+import { readdir, readFile } from 'node:fs/promises';
+import { test } from 'node:test';
+import { PGlite } from '@electric-sql/pglite';
+
+const project = new URL('../circuito/supabase/migrations/', import.meta.url);
+const [owner, firstVendor, secondVendor, outsider, unverified] = [11, 12, 13, 14, 15]
+  .map(value => '00000000-0000-4000-8000-0000000000' + value);
+
+test('Circuito enforces dates, participation privacy, capacity and ratings', async () => {
+  await using db = await PGlite.create();
+  await db.exec(`
+    create role anon;
+    create role authenticated;
+    create schema auth;
+    create table auth.users (id uuid primary key, email_confirmed_at timestamptz, created_at timestamptz default now());
+    create function auth.uid() returns uuid language sql stable as $$
+      select nullif(current_setting('request.jwt.claim.sub', true),'')::uuid
+    $$;
+  `);
+  await db.query('insert into auth.users values ($1,now()),($2,now()),($3,now()),($4,now()),($5,null)',
+    [owner, firstVendor, secondVendor, outsider, unverified]);
+  for (const name of (await readdir(project)).filter(name => name.endsWith('.sql')).sort()) {
+    await db.exec(await readFile(new URL(name, project), 'utf8'));
+  }
+  const value = async (sql, args) => (await db.query(sql, args)).rows[0]?.value;
+  async function as(id = null, mode = id === owner ? 'admin' : id === outsider ? 'consumer' : 'vendor') {
+    await db.exec('reset role; set role ' + (id ? 'authenticated' : 'anon'));
+    await value("select set_config('request.jwt.claim.sub',$1,false) value", [id ?? '']);
+    if (id && id !== unverified && mode) await value('select public.circuito_select_role($1) value', [mode]);
+  }
+  const profile = (kind, fields) => value('select public.circuito_save_profile($1,null,$2::jsonb) value', [
+    kind, JSON.stringify({ category: 'food', city_id: 3550308, phone: '5511912345678', published: true, owner_name: 'Pessoa Responsável', ...fields }),
+  ]);
+  const marketDetails = id => value('select public.circuito_market($1) value', [id]);
+  const vendorDetails = id => value('select public.circuito_vendor($1) value', [id]);
+  const dashboard = market => value('select public.circuito_dashboard(0,$1) value', [market]);
+  const dateEdit = (market, id, day, cancel = false) =>
+    value("select public.circuito_save_date($1,$2,$3::date,'10:00','17:00',$4) value", [market, id, day, cancel]);
+  const vacancy = (date, category = 'food') =>
+    value("select public.circuito_save_opening($1,null,$2,1,5000,null,'Chegar antes de abrir',false) value", [date, category]);
+  const openingsOn = (market, date, status = 'open') =>
+    value('select public.circuito_dashboard(0,$1,null,null,$2,$3::date) value', [market, status, date]);
+  const openingsBetween = (market, start, end) =>
+    value("select public.circuito_dashboard(0,$1,null,null,'open',$2::date,$3::date) value", [market, start, end]);
+  const filterDates = market => value('select public.circuito_opening_filter_dates($1)::text[] value', [market]);
+  const send = (openings, vendor, invite) =>
+    value("select public.circuito_participation_send($1::uuid[],$2,$3,'Nota privada') value", [openings, vendor, invite]);
+  const decide = (id, action) =>
+    value("select public.circuito_participation_decide($1,$2,'Confirmação privada') value", [id, action]);
+  const rate = (kind, id, stars) => value('select public.circuito_rate($1,$2,$3) value', [kind, id, stars]);
+  const days = await value(`select jsonb_build_object(
+    'start',((now() at time zone 'America/Sao_Paulo')::date+2)::text,
+    'next',((now() at time zone 'America/Sao_Paulo')::date+9)::text,
+    'extra',((now() at time zone 'America/Sao_Paulo')::date+3)::text,
+    'skipped',((now() at time zone 'America/Sao_Paulo')::date+4)::text,
+    'weekday',extract(dow from (now() at time zone 'America/Sao_Paulo')::date+2)::integer) value`);
+
+  await as(unverified);
+  await assert.rejects(profile('market', { name: 'Sem confirmação' }), /account_unavailable/);
+  await as(owner);
+  const market = await profile('market', { name: 'Feira de Teste', address: 'Rua da Feira 100', lat: -23.55, lng: -46.63 });
+  await assert.rejects(profile('vendor', { name: 'Modo incorreto' }), /role_required/);
+  await as(owner, 'vendor');
+  const ownVendor = await profile('vendor', { name: 'Expositor do Organizador' });
+  assert.equal((await value('select public.circuito_mine() value')).vendors[0].id, ownVendor);
+  await as(owner);
+  await value("select public.circuito_save_schedule($1,$2::integer[],$3::date,$4::date,'09:00','18:00') value",
+    [market, [days.weekday], days.start, days.next]);
+  const initialMarket = await marketDetails(market);
+  assert.equal(initialMarket.dates.length, 2);
+  const [first, second] = initialMarket.dates;
+  const extra = await dateEdit(market, null, days.extra);
+  await dateEdit(market, second.id, second.day, true);
+  assert.deepEqual(await filterDates(market), [days.start, days.extra, days.next]);
+  const openingA = await vacancy(first.id);
+  const openingB = await vacancy(extra);
+  const musicOpening = await vacancy(extra, 'music');
+  const directory = () => value("select public.circuito_vendor_directory($1,'food',3550308,'') value", [first.id]);
+  await as(firstVendor);
+  const vendorA = await profile('vendor', { name: 'Comida do Bairro' });
+  assert.deepEqual(await filterDates(market), [days.start, days.extra]);
+  const vendorListings = (await dashboard(market)).openings;
+  assert.equal(vendorListings.find(row => row.id === musicOpening).can_apply, false);
+  assert.equal(vendorListings.find(row => row.id === openingA).can_apply, true);
+  await send([openingA, openingB], vendorA, false);
+  assert.equal((await dashboard(market)).openings.find(item => item.id === openingA).application_pending, true);
+  await assert.rejects(send([openingA], vendorA, false), /participation_exists/);
+  await as(secondVendor);
+  const vendorB = await profile('vendor', { name: 'Café da Praça' });
+  await send([openingA], vendorB, false);
+  await as(outsider);
+  assert.deepEqual(await filterDates(market), []);
+  assert.equal((await marketDetails(market)).can_view_openings, false);
+  assert.equal((await dashboard(market)).can_view_openings, false);
+  assert.deepEqual((await dashboard(market)).openings, []);
+  await assert.rejects(send([openingB], vendorB, null), /invalid_selection/);
+  await assert.rejects(send([openingB], vendorB, false), /role_required/);
+  await assert.rejects(directory(), /role_required/);
+  assert.equal((await dashboard(market)).entries.length, 0);
+  await as(owner);
+  assert.equal((await marketDetails(market)).can_view_openings, true);
+  assert.equal((await directory()).find(item => item.id === vendorB).phone, undefined);
+  const pending = (await dashboard(market)).entries;
+  const application = (opening, vendor) => pending.find(row => row.opening_id === opening && row.vendor_id === vendor).id;
+  await decide(application(openingA, vendorA), 'confirm');
+  await assert.rejects(decide(application(openingA, vendorB), 'confirm'), /participation_unavailable/);
+  assert.equal((await dashboard(market)).entries.find(item => item.id === application(openingA, vendorB)).status, 'canceled');
+  await decide(application(openingB, vendorA), 'decline');
+  await assert.rejects(send([openingB], vendorB, true), /manual_invitations_disabled/);
+  await as(secondVendor);
+  await send([openingB], vendorB, false);
+  const applied = (await dashboard(market)).entries.find(row => row.opening_id === openingB);
+  await as(owner);
+  await decide(applied.id, 'confirm');
+
+  await as();
+  const publicMarket = await marketDetails(market);
+  assert.equal(publicMarket.can_view_openings, false);
+  assert.equal(publicMarket.phone, undefined);
+  assert.equal(publicMarket.dates.find(date => date.id === first.id).lineup[0].id, vendorA);
+  assert.equal(publicMarket.dates.find(date => date.id === extra).lineup[0].id, vendorB);
+  assert.equal(publicMarket.dates.find(date => date.id === second.id).canceled, true);
+  assert.equal((await vendorDetails(vendorA)).phone, undefined);
+  assert.equal(await vendorDetails(ownVendor), null);
+  assert.deepEqual((await value('select public.circuito_markets(3550308) value')).map(item => item.id), [market]);
+  assert.deepEqual(await value('select public.circuito_markets(5300108) value'), []);
+  assert.equal((await value("select public.circuito_markets(p_category=>'music') value"))[0].next_day, days.extra);
+  await assert.rejects(rate('market', market, 5), /permission denied/);
+
+  await as(outsider);
+  await rate('market', market, 4);
+  await assert.rejects(rate('market', market, 5), /rating_exists/);
+  await rate('vendor', vendorA, 5);
+  await value("select public.circuito_report('market',$1,'Informações incorretas') value", [market]);
+  assert.deepEqual((await marketDetails(market)).rating, { average: 4, count: 1, mine: 4 });
+  assert.equal((await vendorDetails(vendorA)).rating.average, 5);
+  await as(owner);
+  await assert.rejects(rate('market', market, 5), /own_rating/);
+  await assert.rejects(
+    value("select public.circuito_save_opening($1,null,'food',2,null,null,'',false) value", [first.id]),
+    /single_store_opening/,
+  );
+  const recurring = await value(
+    "select public.circuito_save_store_opening($1,null,'food',null,null,'',false,true) value", [first.id],
+  );
+  const recurringMatch = (await openingsOn(market, days.extra)).openings.find(item => item.id === recurring);
+  assert.equal(recurringMatch.matched_day, days.extra);
+  assert.equal(recurringMatch.day, days.start);
+  assert.ok(!(await openingsOn(market, days.next)).openings.some(item => item.id === recurring));
+  await as(firstVendor);
+  assert.equal((await openingsBetween(market, days.extra, days.next)).openings.find(item => item.id === recurring).matched_day, days.extra);
+  assert.ok(!(await openingsBetween(market, days.next, days.next)).openings.some(item => item.id === recurring));
+  const cover = Buffer.from('ffd8ffe0ffd9', 'hex').toString('base64');
+  const secondStore = await profile('vendor', { name: 'A Segunda Loja', photos: [cover] });
+  assert.equal((await marketDetails(market)).can_view_openings, true);
+  assert.equal((await dashboard(market)).can_view_openings, true);
+  await send([recurring], secondStore, false);
+  await as(owner);
+  assert.equal((await dashboard(market)).openings.find(row => row.id === recurring).recurring, true);
+  const request = (await dashboard(market)).entries.find(row => row.opening_id === recurring);
+  assert.equal(request.vendor, 'A Segunda Loja');
+  assert.equal(request.vendor_profile.name, request.vendor);
+  assert.equal(request.vendor_profile.cover, cover);
+  assert.equal(request.vendor_profile.rating.count, 0);
+  assert.equal(request.vendor_profile.phone, undefined);
+  assert.equal(request.vendor_profile.owner_name, undefined);
+  assert.deepEqual(request.scope_days, [days.start, days.extra]);
+  await assert.rejects(
+    value("select public.circuito_save_store_opening($1,$2,'food',null,null,'',false,false) value", [first.id, recurring]),
+    /opening_scope_locked/,
+  );
+  await decide(request.id, 'confirm');
+  const acceptedSeries = (await dashboard(market)).entries.filter(row => row.series_id === recurring);
+  assert.deepEqual(acceptedSeries.map(row => [row.day, row.status]), [[days.start, 'confirmed'], [days.extra, 'confirmed']]);
+  assert.ok(acceptedSeries.every(row => row.recurring && row.vendor_id === secondStore));
+  assert.equal((await dashboard(market)).openings.some(row => row.id === recurring), false);
+  const series = (await marketDetails(market)).dates;
+  assert.ok(series.find(date => date.id === first.id).lineup.some(item => item.id === secondStore));
+  assert.deepEqual(series.find(date => date.id === first.id).lineup.map(item => item.id), [vendorA, secondStore]);
+  await as(outsider);
+  await rate('vendor', secondStore, 5);
+  assert.deepEqual((await marketDetails(market)).dates.find(date => date.id === first.id).lineup.map(item => item.id), [vendorA, secondStore]);
+  await as(owner);
+  assert.ok(series.find(date => date.id === extra).lineup.some(item => item.id === secondStore));
+  assert.equal(series.find(date => date.id === second.id).lineup.length, 0);
+  const unselected = await dateEdit(market, null, days.skipped);
+  const dated = await value(
+    "select public.circuito_save_dated_opening($1,null,'food',null,'',false,false,$2::uuid[]) value",
+    [first.id, [first.id, extra]],
+  );
+  assert.deepEqual((await dashboard(market)).openings.find(row => row.id === dated).selected_days, [days.start, days.extra]);
+  assert.ok((await openingsOn(market, days.extra)).openings.some(item => item.id === dated));
+  assert.ok(!(await openingsOn(market, days.skipped)).openings.some(item => item.id === dated));
+  await as(secondVendor);
+  await send([dated], vendorB, false);
+  await assert.rejects(value('select public.circuito_remove_market_vendor($1,$2,false) value', [extra, vendorB]),
+    /role_required/);
+  await as(owner);
+  await decide((await dashboard(market)).entries.find(row => row.opening_id === dated).id, 'confirm');
+  assert.ok((await marketDetails(market)).dates.find(date => date.id === first.id).lineup.some(item => item.id === vendorB));
+  assert.equal((await marketDetails(market)).dates.find(date => date.id === unselected).lineup.length, 0);
+  const addedInvite = (await dashboard(market)).entries.find(row => row.series_id === recurring && row.day === days.skipped);
+  assert.equal(addedInvite.status, 'invited');
+  const invitedRoster = await value('select public.circuito_date_roster($1) value', [unselected]);
+  assert.ok(!invitedRoster.some(item => item.id === addedInvite.id));
+  assert.equal(addedInvite.date_change, 'added');
+  assert.deepEqual(addedInvite.scope_days, []);
+  await as(firstVendor);
+  await decide(addedInvite.id, 'confirm');
+  assert.ok((await marketDetails(market)).dates.find(date => date.id === unselected).lineup.some(item => item.id === secondStore));
+  await as(owner);
+  await value("select public.circuito_save_date($1,$2,$3::date,'11:00','17:00',false) value", [market, unselected, days.skipped]);
+  const changedInvite = (await dashboard(market)).entries.find(row => row.id === addedInvite.id);
+  assert.equal(changedInvite.status, 'invited');
+  assert.equal(changedInvite.date_change, 'updated');
+  assert.equal(changedInvite.starts, '11:00:00');
+  assert.equal((await marketDetails(market)).dates.find(date => date.id === unselected).lineup.length, 0);
+  await as(firstVendor);
+  await decide(changedInvite.id, 'decline');
+  await as(owner);
+  await value('select public.circuito_remove_market_vendor($1,$2,false) value', [extra, vendorB]);
+  assert.equal((await marketDetails(market)).dates.find(date => date.id === extra).lineup.some(item => item.id === vendorB), false);
+  assert.ok((await marketDetails(market)).dates.find(date => date.id === first.id).lineup.some(item => item.id === vendorB));
+  await value('select public.circuito_remove_market_vendor($1,$2,true) value', [extra, vendorB]);
+  assert.equal((await marketDetails(market)).dates.find(date => date.id === first.id).lineup.some(item => item.id === vendorB), false);
+  const legacy = await vacancy(first.id);
+  await db.exec('reset role; alter table circuito.openings disable trigger single_store_opening');
+  await db.query('update circuito.openings set spots=2 where id=$1', [legacy]);
+  await db.exec('alter table circuito.openings enable trigger single_store_opening');
+  await db.query("insert into circuito.participations(opening_id,vendor_id,status) values($1,$2,'canceled')", [legacy, vendorA]);
+  await as(owner);
+  await value("select public.circuito_save_dated_opening($1,$2,'food',3000,'Editada',false,true,null) value", [first.id, legacy]);
+  const converted = (await dashboard(market)).openings.find(row => row.id === legacy);
+  assert.equal(converted.recurring, true);
+  assert.equal(converted.spots, 1);
+  assert.equal(converted.fee_cents, 3000);
+  assert.equal((await dashboard(market)).entries.find(row => row.opening_id === legacy).status, 'canceled');
+  await dateEdit(market, first.id, first.day, true);
+  assert.equal((await marketDetails(market)).dates.find(date => date.id === first.id).lineup.length, 0);
+  assert.ok((await marketDetails(market)).dates.find(date => date.id === extra).lineup.some(item => item.id === secondStore));
+  assert.equal((await dashboard(market)).entries.find(row => row.id === application(openingA, vendorA)).status, 'canceled');
+  const filtered = (status, opening = null) =>
+    value('select public.circuito_dashboard(0,$1,$2,$3) value', [market, status, opening]);
+  await as(firstVendor);
+  const upcoming = (await filtered('open')).entries.find(row => row.vendor_id === secondStore && row.day === days.extra);
+  assert.ok(upcoming);
+  assert.deepEqual((await filtered('open', upcoming.opening_id)).entries.map(row => row.id), [upcoming.id]);
+  await as(outsider);
+  assert.deepEqual((await filtered('open', upcoming.opening_id)).entries, []);
+  await assert.rejects(decide(upcoming.id, 'withdraw'), /participation_unavailable/);
+  await as(firstVendor);
+  await decide(upcoming.id, 'withdraw');
+  assert.equal((await filtered('open')).entries.some(row => row.id === upcoming.id), false);
+  assert.equal((await filtered('canceled')).entries.find(row => row.id === upcoming.id).status, 'canceled');
+  await as();
+  assert.equal((await marketDetails(market)).dates.find(date => date.id === extra).lineup.some(item => item.id === secondStore), false);
+  const vacancies = (status = 'open') =>
+    value('select public.circuito_dashboard(0,$1,null,null,$2) value', [market, status]);
+  const setState = (id, action) => value('select public.circuito_set_opening_state($1,$2) value', [id, action]);
+  await as(owner);
+  const reopenable = await vacancy(unselected);
+  await setState(reopenable, 'close');
+  assert.equal((await vacancies('closed')).openings.find(row => row.id === reopenable).state, 'closed');
+  assert.ok((await openingsOn(market, days.skipped, 'closed')).openings.some(item => item.id === reopenable));
+  assert.ok(!(await openingsOn(market, days.extra, 'closed')).openings.some(item => item.id === reopenable));
+  assert.ok(!(await vacancies()).openings.some(row => row.id === reopenable));
+  await as(secondVendor);
+  assert.deepEqual((await vacancies('closed')).openings, []);
+  await assert.rejects(setState(reopenable, 'open'), /role_required/);
+  await assert.rejects(send([reopenable], vendorB, false), /opening_unavailable/);
+  await as(owner);
+  await setState(reopenable, 'open');
+  await as(secondVendor);
+  await send([reopenable], vendorB, false);
+  const booked = (await dashboard(market)).entries.find(row => row.opening_id === reopenable);
+  await as(owner);
+  await decide(booked.id, 'confirm');
+  assert.ok(!(await vacancies()).openings.some(row => row.id === reopenable));
+  assert.deepEqual((await filtered('roster', reopenable)).entries.map(row => row.id), [booked.id]);
+  await assert.rejects(setState(reopenable, 'remove'), /opening_state_unavailable/);
+  await as(secondVendor);
+  await decide(booked.id, 'withdraw');
+  assert.equal((await vacancies()).openings.find(row => row.id === reopenable).state, 'open');
+  await send([reopenable], vendorB, false);
+  await as(owner);
+  await setState(reopenable, 'remove');
+  assert.ok(!(await vacancies()).openings.some(row => row.id === reopenable));
+  assert.ok(!(await vacancies('closed')).openings.some(row => row.id === reopenable));
+  assert.equal((await filtered('canceled', reopenable)).entries[0].status, 'canceled');
+  await as(firstVendor);
+  const productPhoto = Buffer.from('ffd8ffe1ffd9', 'hex').toString('base64');
+  const removable = await profile('vendor', {
+    name: 'Loja com produtos', avatar: cover, photos: [productPhoto], instagram: 'Minha.Loja',
+    categories: ['retail', 'music'],
+  });
+  const savedStore = await vendorDetails(removable);
+  assert.equal(savedStore.owner_name, 'Pessoa Responsável');
+  await assert.rejects(profile('vendor', { name: 'Loja sem responsável', owner_name: '' }), /invalid_owner_name/);
+  assert.equal(savedStore.cover, cover);
+  assert.deepEqual(savedStore.photos, [productPhoto]);
+  assert.equal(savedStore.instagram, 'minha.loja');
+  assert.deepEqual(savedStore.categories, ['retail', 'music']);
+  await assert.rejects(profile('vendor', { name: 'Sem categorias', categories: [] }), /invalid_vendor_categories/);
+  await assert.rejects(profile('vendor', { name: 'Loja inválida', instagram: 'https://example.com/' }), /invalid_instagram/);
+  await as(owner);
+  const anyOpening = await value("select public.circuito_save_dated_opening($1,null,'any',null,'',false,false,array[$1::uuid]) value", [unselected]);
+  const musicOnly = await vacancy(unselected, 'music');
+  const musicDirectory = await value("select public.circuito_vendor_directory($1,'music',null,'') value", [unselected]);
+  assert.ok(musicDirectory.some(item => item.id === removable));
+  await as(firstVendor);
+  const eligibleOpenings = (await dashboard(market)).openings;
+  assert.equal(eligibleOpenings.find(item => item.id === musicOnly).can_apply, true);
+  assert.equal(eligibleOpenings.find(item => item.id === anyOpening).can_apply, true);
+  await send([musicOnly, anyOpening], removable, false);
+  assert.equal((await dashboard(market)).openings.find(item => item.id === anyOpening).application_pending, true);
+  assert.equal((await dashboard(market)).entries.filter(item =>
+    item.vendor_id === removable && [musicOnly, anyOpening].includes(item.opening_id) && item.status === 'applied').length, 2);
+  await as(outsider, 'admin');
+  const competingMarket = await profile('market', { name: 'Feira simultânea', address: 'Rua Central 1' });
+  const competingDate = await dateEdit(competingMarket, null, days.skipped);
+  const competingOpening = await vacancy(competingDate, 'music');
+  await as(firstVendor);
+  await send([competingOpening], removable, false);
+  await as(outsider, 'admin');
+  const competingEntry = (await dashboard(competingMarket)).entries.find(item => item.opening_id === competingOpening);
+  await decide(competingEntry.id, 'confirm');
+  await as(firstVendor);
+  const afterBooking = await dashboard(market);
+  assert.equal(afterBooking.entries.find(item => item.opening_id === anyOpening && item.vendor_id === removable).status, 'canceled');
+  assert.equal(afterBooking.openings.find(item => item.id === anyOpening).application_pending, false);
+  assert.ok(!afterBooking.openings.find(item => item.id === anyOpening).eligible_vendor_ids.includes(removable));
+  await assert.rejects(send([anyOpening], removable, false), /vendor_already_booked/);
+  await as(outsider, 'vendor');
+  await assert.rejects(value('select public.circuito_delete_vendor($1) value', [removable]), /profile_unavailable/);
+  await as(firstVendor);
+  await value('select public.circuito_delete_vendor($1) value', [removable]);
+  assert.equal(await vendorDetails(removable), null);
+  assert.ok((await value('select public.circuito_mine() value')).vendors.some(item => item.id === secondStore));
+  await as(owner);
+  const titledOpening = title => value(
+    "select public.circuito_save_titled_opening($1,null,$2,'food',null,'',false,false,array[$1::uuid]) value",
+    [unselected, title],
+  );
+  await assert.rejects(titledOpening('  '), /invalid_opening_title/);
+  const ownOpening = await titledOpening('  Barraca de comida  ');
+  assert.equal((await dashboard(market)).openings.find(item => item.id === ownOpening).title, 'Barraca de comida');
+  await assert.rejects(send([ownOpening], ownVendor, false), /role_required/);
+  await as(owner, 'consumer');
+  assert.deepEqual((await dashboard(market)).openings, []);
+  assert.equal((await marketDetails(market)).owned, false);
+  await as(owner, 'vendor');
+  assert.equal((await value('select public.circuito_account_role() value')), 'vendor');
+  const ownMarketInVendorMode = await marketDetails(market);
+  assert.equal(ownMarketInVendorMode.owned, false);
+  assert.equal(ownMarketInVendorMode.can_view_openings, true);
+  assert.equal((await dashboard(market)).openings.find(item => item.id === ownOpening).owned, false);
+  await send([ownOpening], ownVendor, false);
+  const ownApplication = (await dashboard(market)).entries.find(item => item.opening_id === ownOpening);
+  assert.equal(ownApplication.opening_title, 'Barraca de comida');
+  assert.equal(ownApplication.organizer, false);
+  await assert.rejects(decide(ownApplication.id, 'confirm'), /participation_unavailable/);
+  await as(owner);
+  const inAdminMode = (await dashboard(market)).entries.find(item => item.id === ownApplication.id);
+  assert.equal(inAdminMode.organizer, true);
+  assert.equal(inAdminMode.applicant, false);
+  const dateRoster = date => value('select public.circuito_date_roster($1) value', [date]);
+  assert.ok((await dateRoster(unselected)).some(item =>
+    item.id === ownApplication.id && item.status === 'applied' && item.opening_id === ownOpening));
+  assert.equal((await dashboard(market)).openings.find(item => item.id === ownOpening).pending_approvals, 1);
+  await decide(ownApplication.id, 'confirm');
+  assert.ok((await dateRoster(unselected)).some(item =>
+    item.id === ownApplication.id && item.status === 'confirmed' && item.opening_id === ownOpening && item.title === 'Barraca de comida'));
+  const focusedListing = () => value('select public.circuito_dashboard(0,$1,null,$2) value', [market, ownOpening]);
+  await value("select public.circuito_save_account_profile('admin','Organizador','5511912345678',3550308) value");
+  const savedPreference = await value('select public.circuito_account_profile() value');
+  assert.equal(savedPreference.city.id, 3550308);
+  assert.equal(savedPreference.city.state, 'SP');
+  await value('select public.circuito_save_default_city(null) value');
+  assert.equal((await value('select public.circuito_account_profile() value')).city, null);
+  await value('select public.circuito_save_default_city(3550308) value');
+  assert.equal((await value('select public.circuito_account_profile() value')).city.id, 3550308);
+  const listingMarkets = await value('select public.circuito_listing_markets() value');
+  assert.ok(listingMarkets.some(item => item.id === market));
+  assert.ok(!listingMarkets.some(item => item.id === competingMarket));
+  const cityListings = city => value("select public.circuito_dashboard(0,$1,null,null,'open',null,null,$2) value", [market, city]);
+  assert.deepEqual((await cityListings(9999999)).openings, []);
+  assert.ok((await cityListings(3550308)).openings.every(item => item.city_id === 3550308));
+
+  assert.deepEqual((await focusedListing()).openings.map(item => [item.id,item.state]), [[ownOpening,'filled']]);
+  assert.ok(!(await dateRoster(extra)).some(item => item.id === ownApplication.id));
+  const cancelVendorDate = vendor => value('select public.circuito_cancel_vendor_date($1,$2) value', [unselected, vendor]);
+  await assert.rejects(cancelVendorDate(ownVendor), /role_required/);
+  await as(secondVendor);
+  assert.deepEqual((await focusedListing()).openings, []);
+  await assert.rejects(dateRoster(unselected), /role_required/);
+  await assert.rejects(cancelVendorDate(ownVendor), /participation_unavailable/);
+  await as(owner, 'vendor');
+  assert.deepEqual((await focusedListing()).openings.map(item => [item.id,item.state]), [[ownOpening,'filled']]);
+  assert.ok((await focusedListing()).entries.every(item => item.vendor_id === ownVendor));
+  assert.ok((await vendorDetails(ownVendor)).appearances.some(item => item.occurrence_id === unselected));
+  await cancelVendorDate(ownVendor);
+  assert.equal((await vendorDetails(ownVendor)).appearances.some(item => item.occurrence_id === unselected), false);
+  assert.equal((await dashboard(market)).entries.find(item => item.id === ownApplication.id).status, 'canceled');
+  const dateAfterVendorCancellation = (await marketDetails(market)).dates.find(item => item.id === unselected);
+  assert.equal(dateAfterVendorCancellation.canceled, false);
+  assert.equal(dateAfterVendorCancellation.lineup.some(item => item.id === ownVendor), false);
+  assert.equal((await dashboard(market)).openings.find(item => item.id === ownOpening).state, 'open');
+  await as(outsider, 'admin');
+  await assert.rejects(dateRoster(unselected), /profile_unavailable/);
+  await as(owner);
+  const rosterAfterCancellation = await dateRoster(unselected);
+  assert.ok(rosterAfterCancellation.some(item => item.id === ownOpening && item.status === 'open'));
+  assert.ok(rosterAfterCancellation.some(item => item.id === ownApplication.id && item.status === 'canceled'));
+});

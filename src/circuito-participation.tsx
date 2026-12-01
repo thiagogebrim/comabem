@@ -1,0 +1,852 @@
+import { useDefaultCity } from './circuito-preferences';
+import { useCallback, useState } from 'react';
+
+import { Text, View } from 'react-native';
+
+import { api, errorMessage, type MarketDate, type Opening, type OpeningCategory, type Participation,
+
+  type ParticipationFilter } from './circuito-api';
+
+import { CategoryField, CategoryTags, CityField, dateAndTime, feeLabel, FormActions, NetworkState, openUrl, Panel, ProfileSummary, styles as circuit,
+
+  today, useResource } from './circuito-ui';
+
+import { DateField } from './calendar';
+
+import { cityLabel, displayDate, parsePrice, type City } from './model';
+
+import { Button, Chip, ErrorText, Field, PickerField, SectionHeading, Sheet, color, styles as ui } from './ui';
+
+const statuses: Record<Participation['status'], string> = {
+
+  applied: 'Inscrição pendente', invited: 'Convite pendente', confirmed: 'Confirmada',
+
+  declined: 'Recusada', canceled: 'Cancelada', withdrawn: 'Retirada',
+
+};
+
+const weekday = new Intl.DateTimeFormat('pt-BR', { weekday: 'long', timeZone: 'UTC' });
+
+function defaultEndDate(start: string) {
+  if (!start) return '';
+  const date = new Date(start + 'T00:00:00Z');
+  date.setUTCDate(date.getUTCDate() + 30);
+  return date.toISOString().slice(0, 10);
+}
+
+export function ParticipationHub({ marketId, initialSection = 'entries', listingId, listingDay, vendorMode, revision, editOpening, openVendor, openMarket, onChange }: {
+
+  marketId?: string; initialSection?: 'openings' | 'entries'; revision: number;
+
+  listingId?: string; listingDay?: string;
+
+  openMarket: (id: string) => void; vendorMode: boolean; openVendor: (id: string) => void;
+
+  editOpening: (opening: Opening) => void; onChange: () => void;
+
+}) {
+
+  const [page, setPage] = useState(0);
+
+  const [requestedSection, setSection] = useState(initialSection);
+
+  const [range, setRange] = useState(() => { const start = today(); return { start, end: defaultEndDate(start) }; });
+
+  const [statusFilter, setStatusFilter] = useState<ParticipationFilter | undefined>('open');
+
+  const [selected, setSelected] = useState<{ opening: Opening }>();
+
+  const defaultCity = useDefaultCity();
+  const [cityOverride, setCityOverride] = useState<{ city?: City; defaultId?: number }>();
+  const filterCity = cityOverride && cityOverride.defaultId === defaultCity?.id ? cityOverride.city : defaultCity;
+  function setFilterCity(city?: City) { setCityOverride({ city, defaultId: defaultCity?.id }); }
+  const [filterMarket, setFilterMarket] = useState<string | null>();
+  const [choosingMarket, setChoosingMarket] = useState(false);
+  const loadMarkets = useCallback(() => api.listingMarkets(), []);
+  const marketOptions = useResource(loadMarkets, revision);
+  const defaultAdminMarket = !vendorMode && requestedSection === 'openings' ? marketOptions.value?.[0]?.id : undefined;
+  const effectiveMarket = marketId ?? (filterMarket === undefined ? defaultAdminMarket : filterMarket ?? undefined);
+  const [openingStatus, setOpeningStatus] = useState<'open' | 'closed'>('open');
+  const allMarketsLabel = vendorMode && requestedSection === 'openings' && filterCity ? `Todas as feiras em ${filterCity.name}` : 'Todas as feiras';
+  const visibleMarkets = (marketOptions.value ?? []).filter(item => !vendorMode || !filterCity || item.city_id === filterCity.id);
+
+  const entryStatus = !listingId && requestedSection === 'entries' ? statusFilter : undefined;
+
+  const rangeReady = !!range.start && !!range.end;
+
+  const searchByRange = requestedSection === 'openings' && vendorMode && rangeReady;
+
+  const openingDay = listingDay ?? (searchByRange ? range.start : undefined);
+
+  const openingEnd = searchByRange ? range.end : undefined;
+
+  const load = useCallback(() => api.dashboard(page * 60, effectiveMarket, entryStatus, listingId, openingStatus, openingDay, openingEnd, !listingId && !marketId && vendorMode && requestedSection === 'openings' ? filterCity?.id : undefined),
+
+    [effectiveMarket, listingId, page, entryStatus, openingDay, openingEnd, filterCity?.id, marketId, vendorMode, requestedSection, openingStatus]);
+
+  const result = useResource(load, revision);
+
+  if (selected) return <BatchForm selected={selected} cancel={() => setSelected(undefined)} done={() => {
+
+    setSelected(undefined); result.reload(); onChange();
+
+  }} />;
+
+  const openings = result.value?.openings ?? [];
+
+  const entries = result.value?.entries ?? [];
+
+  const groups = new Map<string, Participation[]>();
+
+  for (const item of entries) {
+
+    const key = item.series_id + '/' + item.vendor_id;
+
+    const group = groups.get(key);
+
+    if (group) group.push(item);
+
+    else groups.set(key, [item]);
+
+  }
+
+  const canViewOpenings = result.value?.can_view_openings === true;
+
+  const vendorMarketView = !!marketId && vendorMode && canViewOpenings;
+
+  const section = canViewOpenings || !vendorMode ? requestedSection : 'entries';
+
+  const showOpeningResults = !vendorMode || !!marketId || rangeReady;
+
+  const refresh = () => { result.reload(); onChange(); };
+
+  function switchSection(next: typeof section) {
+
+    setSection(next);
+
+    setStatusFilter('open');
+
+    setPage(0);
+
+  }
+
+  function filterEntries(status?: ParticipationFilter) {
+
+    setStatusFilter(status);
+
+    setPage(0);
+
+  }
+
+  return <>
+
+    <Text accessibilityRole="header" style={ui.heading}>{listingId ? 'Vaga' : section === 'openings' ? 'Anúncios' : vendorMode ? 'Participações' : 'Expositores'}</Text>
+
+    {vendorMode && canViewOpenings && !vendorMarketView && <View style={circuit.row}>
+
+      <Chip label="Anúncios" selected={section === 'openings'} onPress={() => switchSection('openings')} />
+
+      <Chip label="Participações" selected={section === 'entries'} onPress={() => switchSection('entries')} />
+
+    </View>}
+
+    {!listingId && !marketId && <>
+      <SectionHeading>Filtros</SectionHeading>
+      {vendorMode && requestedSection === 'openings' && <CityField city={filterCity} optional onChange={city => { setFilterCity(city); setFilterMarket(undefined); setPage(0); }} />}
+      <PickerField icon="storefront-outline" value={(marketOptions.value ?? []).find(item => item.id === effectiveMarket)?.name ?? allMarketsLabel}
+        expanded={choosingMarket} onPress={() => setChoosingMarket(true)} />
+      <NetworkState {...marketOptions} retry={marketOptions.reload} />
+      {choosingMarket && <Sheet title="Filtrar por feira" onClose={() => setChoosingMarket(false)}>
+        <Button variant="secondary" onPress={() => { setFilterMarket(null); setChoosingMarket(false); setPage(0); }}>{allMarketsLabel}</Button>
+        {visibleMarkets.map(item => <Button key={item.id} variant="secondary" onPress={() => { setFilterMarket(item.id); setChoosingMarket(false); setPage(0); }}>{item.name}</Button>)}
+      </Sheet>}
+    </>}
+
+    <NetworkState {...result} retry={result.reload} />
+
+    {!listingId && !vendorMode && section === 'openings' && <View style={circuit.row}>
+      <Chip label="Abertos" selected={openingStatus === 'open'} onPress={() => { setOpeningStatus('open'); setPage(0); }} />
+      <Chip label="Fechados" selected={openingStatus === 'closed'} onPress={() => { setOpeningStatus('closed'); setPage(0); }} />
+    </View>}
+
+    {result.value && (listingId || section === 'openings') && <>
+
+      {!listingId && vendorMode && <>
+
+        <Text style={ui.body}>{marketId ? 'Selecione as duas datas para filtrar os anúncios desta feira.' :
+
+          'Selecione a data inicial e a data final para ver os anúncios.'}</Text>
+
+        <DateField label="Data inicial" value={range.start} min={today()} onChange={start => {
+
+          setRange(current => ({ start, end: !current.end || !current.start || current.end === defaultEndDate(current.start) || current.end < start ? defaultEndDate(start) : current.end }));
+
+          setPage(0);
+
+        }} />
+
+        <DateField label="Data final" value={range.end} min={range.start || today()}
+
+          onChange={end => { setRange(current => ({ ...current, end })); setPage(0); }} />
+
+        {marketId && (range.start || range.end) && <Button variant="secondary" onPress={() => {
+
+          setRange({ start: '', end: '' });
+
+          setPage(0);
+
+        }}>Limpar filtro de datas</Button>}
+
+      </>}
+
+      {showOpeningResults && openings.length === 0 && <Text style={ui.body}>{listingId ? 'Vaga indisponível.' :
+
+        rangeReady ? 'Nenhum anúncio aberto no período selecionado.' :
+
+        'Esta feira não está recebendo inscrições para novas vagas.'}</Text>}
+
+      {showOpeningResults && openings.map(opening => {
+
+        const canManage = opening.owned && !opening.removed && !opening.ended && opening.state !== 'filled';
+
+        const day = opening.matched_day ?? opening.day;
+
+        return <Panel key={opening.id}>
+
+        <Text accessibilityRole="header" style={ui.sectionTitle}>{opening.title || opening.market}</Text>
+        <CategoryTags values={[opening.category]} />
+
+        <ProfileSummary item={opening.market_profile} showCategories={false} showInstagram={false} />
+        <Button variant="secondary" icon="storefront-outline" onPress={() => openMarket(opening.market_id)}>Visitar feira</Button>
+
+        <Text style={ui.body}>{weekday.format(new Date(day + 'T00:00:00Z'))} · {dateAndTime(day,
+
+          opening.matched_starts ?? opening.starts, opening.matched_ends ?? opening.ends)}</Text>
+
+        <Text style={ui.body}>{feeLabel(opening.fee_cents, opening.fee_frequency)}</Text>
+
+        {opening.note ? <Text style={ui.body}>{opening.note}</Text> : null}
+
+        {opening.recurring && <Text style={circuit.tag}>Todas as datas a partir desta</Text>}
+
+        {opening.selected_days.length > 1 && <Text style={ui.body}>{opening.selected_days.map(displayDate).join(' · ')}</Text>}
+
+        <StatusTag warning={opening.canceled || opening.removed}>{opening.removed ? 'Removida' :
+
+          opening.state === 'filled' ? 'Preenchida' : opening.ended ? 'Encerrada' : opening.state === 'open' ? 'Aberta' : 'Fechada'}</StatusTag>
+
+        <PendingApprovalTag count={opening.pending_approvals} />
+
+        {opening.canceled && <Text style={ui.small}>Data da feira cancelada</Text>}
+
+        <View style={circuit.row}>
+
+          {canManage && !opening.canceled && <Button variant="secondary" onPress={() => editOpening(opening)}>Editar vaga</Button>}
+
+          {opening.state === 'open' && !opening.ended && !opening.removed &&
+
+            !opening.owned && opening.can_apply && !opening.application_pending &&
+
+            <Button onPress={() => setSelected({ opening })}>
+
+              Inscrever meu negócio
+
+            </Button>}
+
+        </View>
+
+        {!opening.owned && opening.application_pending && <StatusTag>Aguardando aprovação</StatusTag>}
+
+        {!opening.owned && !opening.application_pending && !opening.can_apply &&
+
+          <Text style={ui.small}>Seus negócios não têm disponibilidade ou não atendem à categoria desta vaga.</Text>}
+
+        {canManage && <OpeningActions opening={opening} saved={refresh} />}
+
+      </Panel>;
+
+      })}
+
+    </>}
+
+    {result.value && (listingId ? openings.length > 0 : section === 'entries') && <>
+
+      <Text accessibilityRole="header" style={ui.sectionTitle}>Inscrições e convites</Text>
+
+      {!listingId && <View style={circuit.row}>
+
+        <Chip label="Ativas" selected={statusFilter === 'open'} onPress={() => filterEntries('open')} />
+
+        <Chip label="Canceladas" selected={statusFilter === 'canceled'} onPress={() => filterEntries('canceled')} />
+
+        <Chip label="Todas" selected={!statusFilter} onPress={() => filterEntries()} />
+
+      </View>}
+
+      {entries.length === 0 && <Text style={ui.body}>Nenhuma participação para este filtro.</Text>}
+
+      {[...groups].map(([key, items]) => <ParticipationCard key={key} items={items} saved={refresh} openVendor={openVendor}
+
+        allowApproval={!listingId || (openings[0].state === 'open' && !openings[0].ended && !openings[0].removed)} />)}
+
+    </>}
+
+    {result.value && (section !== 'openings' || showOpeningResults) && <>
+
+      <View style={circuit.row}>
+
+        {page > 0 && <Button variant="secondary" onPress={() => setPage(value => value - 1)}>Página anterior</Button>}
+
+        {(!listingId && section === 'openings' ? openings.length : groups.size) === 60 &&
+
+          <Button variant="secondary" onPress={() => setPage(value => value + 1)}>Próxima página</Button>}
+
+      </View>
+
+    </>}
+
+  </>;
+
+}
+
+function OpeningActions({ opening, saved }: { opening: Opening; saved: () => void }) {
+
+  const [confirmRemove, setConfirmRemove] = useState(false);
+
+  const [busy, setBusy] = useState(false);
+
+  const [error, setError] = useState('');
+
+  async function update(action: 'open' | 'close' | 'remove') {
+
+    if (busy) return;
+
+    setBusy(true);
+
+    setError('');
+
+    try { await api.setOpeningState(opening.id, action); saved(); }
+
+    catch (failure) { setError(errorMessage(failure)); }
+
+    finally { setBusy(false); }
+
+  }
+
+  return <>
+
+    <ErrorText>{error}</ErrorText>
+
+    {confirmRemove ? <>
+
+      <Text style={ui.body}>Remover esta vaga também cancela as inscrições e os convites pendentes.</Text>
+
+      <Button variant="danger" busy={busy} onPress={() => void update('remove')}>Confirmar remoção da vaga</Button>
+
+      <Button variant="secondary" disabled={busy} onPress={() => setConfirmRemove(false)}>Voltar</Button>
+
+    </> : <View style={circuit.row}>
+
+      {!opening.canceled && <Button variant="secondary" disabled={busy}
+
+        onPress={() => void update(opening.state === 'open' ? 'close' : 'open')}>
+
+        {opening.state === 'open' ? 'Fechar vaga' : 'Reabrir vaga'}
+
+      </Button>}
+
+      <Button variant="danger" disabled={busy} onPress={() => setConfirmRemove(true)}>Remover vaga</Button>
+
+    </View>}
+
+  </>;
+
+}
+
+export function StatusTag({ children, warning = false }: { children: string; warning?: boolean }) {
+
+  return <Text style={[circuit.tag, warning && {
+
+    alignSelf: "flex-start", color: color.danger, backgroundColor: color.dangerSurface, borderRadius: 8,
+
+    paddingHorizontal: 10, paddingVertical: 6, textTransform: "uppercase",
+
+  }]}>{children}</Text>;
+
+}
+
+export function PendingApprovalTag({ count }: { count: number }) {
+
+  return count > 0 ? <Text style={[circuit.tag, {
+
+    alignSelf: 'flex-start', backgroundColor: color.goldSurface, borderRadius: 8, paddingHorizontal: 10, paddingVertical: 6,
+
+  }]}>{count === 1 ? '1 aprovação pendente' : count + ' aprovações pendentes'}</Text> : null;
+
+}
+
+function ParticipationCard({ items, saved, allowApproval, openVendor }: {
+
+  items: Participation[]; saved: () => void; allowApproval: boolean; openVendor: (id: string) => void;
+
+}) {
+
+  const [manageDates, setManageDates] = useState(false);
+
+  const [showHistory, setShowHistory] = useState(false);
+
+  const [cancelAll, setCancelAll] = useState(false);
+
+  const [cancelBusy, setCancelBusy] = useState(false);
+
+  const [cancelError, setCancelError] = useState('');
+
+  async function cancelSeries() {
+
+    setCancelBusy(true);
+
+    try { await api.cancelSeries(items[0].series_id, items[0].vendor_id); saved(); }
+
+    catch(error) { setCancelError(errorMessage(error)); }
+
+    finally { setCancelBusy(false); }
+
+  }
+
+  const item = items[0];
+
+  const pending = items.filter(date => date.status === 'applied' || date.status === 'invited');
+
+  const confirmed = items.filter(date => date.status === 'confirmed');
+
+  const history = items.filter(date => date.status === 'canceled' || date.status === 'withdrawn' || date.status === 'declined');
+
+  const singleHistory = history.length === 1 && items.length === 1;
+
+  return <Panel>
+
+    <ProfileSummary item={item.vendor_profile} />
+    <Button variant="secondary" onPress={() => openVendor(item.vendor_id)}>Ver expositor</Button>
+
+    {item.opening_title && item.opening_title !== item.market && <Text style={ui.label}>{item.opening_title}</Text>}
+
+    <Text style={ui.body}>{item.market}</Text>
+
+    {(item.recurring || items.length > 1 || item.scope_days.length > 1) &&
+
+      <Text style={ui.label}>{item.recurring ? 'Participação recorrente' : 'Participação em várias datas'}</Text>}
+
+    {pending.map(date => <Panel key={date.id}>
+
+      <StatusTag>{date.date_change === 'added' ? 'Convite para nova data' :
+
+        date.date_change === 'updated' ? 'Data alterada · nova confirmação' : statuses[date.status]}</StatusTag>
+
+      <Text style={ui.body}>{dateAndTime(date.day, date.starts, date.ends)}</Text>
+
+      {date.scope_days.length > 1 && <>
+
+        <Text style={ui.label}>{date.scope_days.length} datas incluídas nesta confirmação</Text>
+
+        <DatesSummary dates={date.scope_days} />
+
+      </>}
+
+      {!!date.note && <Text style={ui.body}>{date.note}</Text>}
+
+      <EntryActions item={date} saved={saved} allowApproval={allowApproval} />
+
+    </Panel>)}
+
+    <Button variant="secondary" social="whatsapp" onPress={() => openUrl('https://wa.me/' + item.contact_phone)}>Falar no WhatsApp</Button>
+
+    {confirmed.length > 0 && <StatusTag>{confirmed.length === 1 ? 'Confirmada' : confirmed.length + ' datas confirmadas'}</StatusTag>}
+
+    {confirmed.length > 1 && <>
+
+      <Button variant="danger" onPress={() => setCancelAll(true)}>Cancelar todas as participações</Button>
+
+      {cancelAll && <>
+
+        <Text style={ui.body}>Cancelar todas as próximas datas deste negócio nesta vaga?</Text>
+
+        <ErrorText>{cancelError}</ErrorText>
+
+        <Button variant="danger" busy={cancelBusy} onPress={() => void cancelSeries()}>Confirmar cancelamento de todas</Button>
+
+        <Button variant="secondary" onPress={() => setCancelAll(false)}>Voltar</Button>
+
+      </>}
+
+    </>}
+
+    {confirmed.length > 1 && <DatesSummary dates={confirmed.map(date => date.day)} />}
+
+    {confirmed.length > 1 && <Button variant="secondary" onPress={() => setManageDates(value => !value)}>
+
+      {manageDates ? 'Ocultar detalhes das datas' : 'Gerenciar datas'}
+
+    </Button>}
+
+    {(confirmed.length === 1 || manageDates) && confirmed.map(date => <Panel key={date.id}>
+
+      <Text style={ui.label}>{displayDate(date.day)}</Text>
+
+      {!!date.decision_note && <Text style={ui.body}>{date.decision_note}</Text>}
+
+      <EntryActions item={date} saved={saved} allowApproval={allowApproval} />
+
+    </Panel>)}
+
+    {history.length > 0 && !singleHistory && <Button variant="secondary" onPress={() => setShowHistory(value => !value)}>
+
+      {showHistory ? 'Ocultar histórico' : 'Ver histórico (' + history.length + ')'}
+
+    </Button>}
+
+    {(singleHistory || showHistory) && history.map(date => <View key={date.id} style={circuit.row}>
+
+      <Text style={ui.small}>{displayDate(date.day)}</Text>
+
+      <StatusTag warning={date.status === 'canceled' || date.status === 'withdrawn' || date.canceled}>{statuses[date.status]}</StatusTag>
+
+      {!!date.decision_note && <Text style={ui.small}>{date.decision_note}</Text>}
+
+    </View>)}
+
+  </Panel>;
+
+}
+
+function DatesSummary({ dates }: { dates: string[] }) {
+
+  const [expanded, setExpanded] = useState(false);
+
+  return <>
+
+    <Text style={ui.body}>{(expanded ? dates : dates.slice(0, 4)).map(displayDate).join(' · ')}</Text>
+
+    {dates.length > 4 && <Button variant="secondary" onPress={() => setExpanded(value => !value)}>
+
+      {expanded ? 'Ver menos datas' : 'Ver todas as datas'}
+
+    </Button>}
+
+  </>;
+
+}
+
+function EntryActions({ item, saved, allowApproval }: { item: Participation; saved: () => void; allowApproval: boolean }) {
+
+  const [decision, setDecision] = useState<'confirm' | 'decline' | 'withdraw'>();
+
+  const [note, setNote] = useState('');
+
+  const [busy, setBusy] = useState(false);
+
+  const [error, setError] = useState('');
+
+  const review = !item.canceled && !item.ended &&
+
+    ((item.status === 'applied' && item.organizer) || (item.status === 'invited' && item.applicant));
+
+  const withdraw = !item.canceled && !item.ended &&
+
+    ((item.status === 'invited' && item.organizer) || (item.status === 'applied' && item.applicant) || item.status === 'confirmed');
+
+  async function submit() {
+
+    if (!decision) return;
+
+    setBusy(true); setError('');
+
+    try { await api.decide(item.id, decision, note.trim()); setDecision(undefined); saved(); }
+
+    catch (failure) { setError(errorMessage(failure)); }
+
+    finally { setBusy(false); }
+
+  }
+
+  return <>
+
+    {item.status === 'invited' && item.date_change && <Text style={ui.small}>
+
+      {item.applicant ? 'Aceite o convite para confirmar esta data no seu calendário.' : 'Aguardando a confirmação do expositor.'}
+
+    </Text>}
+
+    {!decision && (review || withdraw) && <View style={circuit.row}>
+
+      {review && <>
+
+        {allowApproval && <Button onPress={() => setDecision('confirm')}>{item.status === 'invited' ? 'Aceitar convite' : 'Aprovar inscrição'}</Button>}
+
+        <Button variant="secondary" onPress={() => setDecision('decline')}>Recusar</Button>
+
+      </>}
+
+      {withdraw && <Button variant="danger" onPress={() => setDecision('withdraw')}>
+
+        {item.status === 'confirmed' ? (item.applicant ? 'Cancelar minha participação' : 'Cancelar participação') :
+
+          item.applicant ? 'Retirar minha inscrição' : 'Retirar convite'}
+
+      </Button>}
+
+    </View>}
+
+    {decision && <>
+
+      {decision === 'confirm' && item.scope_days.length > 1 &&
+
+        <Text style={ui.body}>A confirmação inclui {item.scope_days.length} datas desta feira.</Text>}
+
+      {decision === 'withdraw' && item.applicant && <Text style={ui.body}>{item.status === 'confirmed'
+
+        ? 'Seu negócio sairá da lista pública de expositores desta data.'
+
+        : 'Sua inscrição será retirada desta vaga.'}</Text>}
+
+      <Field icon="note-text-outline" label="Observação da decisão (opcional)" value={note} maxLength={600} onChangeText={setNote} />
+
+      <FormActions busy={busy} error={error} label={
+
+        decision === 'confirm' ? 'Confirmar participação' : decision === 'decline' ? 'Confirmar recusa' :
+
+          item.status === 'confirmed' ? 'Confirmar cancelamento' : 'Confirmar retirada'
+
+      } onSave={() => void submit()} onCancel={() => setDecision(undefined)} />
+
+    </>}
+
+  </>;
+
+}
+
+function BatchForm({ selected, cancel, done }: {
+
+  selected: { opening: Opening }; cancel: () => void; done: () => void;
+
+}) {
+
+  const { opening } = selected;
+
+  const [chosenVendor, setChosenVendor] = useState('');
+
+  const [chosen, setChosen] = useState([opening.id]);
+
+  const [note, setNote] = useState('');
+
+  const [busy, setBusy] = useState(false);
+
+  const [error, setError] = useState('');
+
+  const loadVendors = useCallback(async () => (await api.mine()).vendors.filter(item => opening.eligible_vendor_ids.includes(item.id)),
+    [opening.eligible_vendor_ids]);
+
+  const vendors = useResource(loadVendors);
+
+  const matches = vendors.value ?? [];
+
+  const vendor = matches.some(item => item.id === chosenVendor) ? chosenVendor :
+
+    matches.length === 1 ? matches[0].id : '';
+
+  const loadDates = useCallback(() => api.dashboard(0, opening.market_id), [opening.market_id]);
+
+  const dates = useResource(loadDates);
+
+  const related = (dates.value?.openings ?? []).filter(item => item.market_id === opening.market_id &&
+
+    item.category === opening.category && (
+
+      !item.application_pending && (vendor ? item.eligible_vendor_ids.includes(vendor) : item.can_apply)) && item.state === 'open');
+
+  async function submit() {
+
+    if (!vendor || !chosen.length || busy) return;
+
+    setBusy(true); setError('');
+
+    try { await api.send(chosen, vendor, false, note.trim()); done(); }
+
+    catch (failure) { setError(errorMessage(failure)); }
+
+    finally { setBusy(false); }
+
+  }
+
+  return <>
+
+    <Text accessibilityRole="header" style={ui.heading}>Inscrever negócio</Text>
+
+    <Text style={ui.label}>Feira</Text>
+
+    <Text style={ui.sectionTitle}>{opening.market}</Text>
+
+    {opening.title && opening.title !== opening.market && <Text style={ui.label}>{opening.title}</Text>}
+
+    <CategoryTags values={[opening.category]} />
+
+    <NetworkState {...vendors} retry={vendors.reload} />
+
+    {vendors.value?.map(item => <Chip key={item.id} label={item.name + ' · ' + cityLabel(item.city)}
+
+      selected={vendor === item.id} onPress={() => setChosenVendor(item.id)} />)}
+
+    {vendors.value?.length === 0 && <Text style={ui.body}>Nenhum expositor disponível nesta categoria e data.</Text>}
+
+    {opening.recurring && <Text style={ui.label}>Esta vaga inclui todas as datas já cadastradas a partir de {displayDate(opening.day)}.</Text>}
+
+    <SectionHeading>Selecione as vagas</SectionHeading>
+
+    <NetworkState {...dates} retry={dates.reload} />
+
+    <View style={circuit.row}>{(related.some(item => item.id === opening.id) ? related : [opening, ...related]).map(item =>
+
+      <Chip key={item.id} label={(item.title ? item.title + ' · ' : '') + (item.selected_days.length > 1 ? item.selected_days.map(displayDate).join(' · ')
+
+        : dateAndTime(item.day, item.starts, item.ends)) + ' · ' + feeLabel(item.fee_cents, item.fee_frequency) + (item.recurring ? ' · Recorrente' : '')}
+
+        selected={chosen.includes(item.id)} onPress={() => setChosen(value =>
+
+          value.includes(item.id) ? value.filter(id => id !== item.id) : value.length < 30 ? [...value, item.id] : value)} />)}
+
+    </View>
+
+    <Field icon="note-text-outline" label="Observação (opcional)" value={note} onChangeText={setNote} maxLength={600} multiline />
+
+    <ErrorText>{error}</ErrorText>
+
+    <Button busy={busy} disabled={!vendor || !chosen.length} onPress={() => void submit()}>Enviar inscrição</Button>
+
+    <Button variant="secondary" disabled={busy} onPress={cancel}>Cancelar</Button>
+
+  </>;
+
+}
+
+export function OpeningEditor({ date, marketId, marketName, existing, done, cancel, specificDateOnly = false }: {
+
+  date: Pick<MarketDate, 'id' | 'day'>; marketId: string; marketName: string; existing?: Opening; done: () => void; cancel: () => void; specificDateOnly?: boolean;
+
+}) {
+
+  const [title, setTitle] = useState(existing?.title ?? existing?.market ?? '');
+
+  const [category, setCategory] = useState<OpeningCategory>(existing?.category ?? 'food');
+
+  const [recurring, setRecurring] = useState(existing?.recurring ?? !specificDateOnly);
+
+  const [selected, setSelected] = useState(existing?.selected_dates ?? [date.id]);
+
+  const [fee, setFee] = useState(existing?.fee_cents != null ? (existing.fee_cents / 100).toFixed(2).replace('.', ',') : '');
+
+  const [note, setNote] = useState(existing?.note ?? '');
+
+  const [frequency,setFrequency] = useState(existing?.fee_frequency ?? 'na');
+
+  const [busy, setBusy] = useState(false);
+
+  const [error, setError] = useState('');
+
+  const load = useCallback(() => api.market(marketId), [marketId]);
+
+  const market = useResource(load);
+
+  const available = (market.value?.dates ?? []).filter(item => !item.canceled && (!existing || item.day >= date.day));
+
+  const dates = available.filter(item => selected.includes(item.id));
+
+  async function save() {
+
+    if (title.trim().length < 2) return setError(errorMessage({ message: 'invalid_opening_title' }));
+
+    const parsed = fee.trim() ? parsePrice(fee) : null;
+
+    if (fee.trim() && parsed == null) return setError('Informe uma taxa válida em reais.');
+
+    setBusy(true); setError('');
+
+    try {
+
+      if (!recurring && !dates.length) { setError('Selecione pelo menos uma data da feira.'); return; }
+
+      await api.saveOpening(recurring ? date.id : dates[0].id, existing?.id ?? null, title.trim(), category,
+
+        parsed, note, existing?.closed ?? false, recurring, recurring ? null : dates.map(item => item.id), frequency);
+
+      done();
+
+    }
+
+    catch (failure) { setError(errorMessage(failure)); }
+
+    finally { setBusy(false); }
+
+  }
+
+  return <>
+
+    <Text accessibilityRole="header" style={ui.heading}>{existing ? 'Editar vaga' : 'Nova vaga'}</Text>
+
+    <Text style={ui.sectionTitle}>{marketName}</Text>
+
+    {market.value && <Text style={ui.body}>{cityLabel(market.value.city)}</Text>}
+
+    <Field icon="format-title" label="Título da vaga" value={title} onChangeText={setTitle} maxLength={100}
+
+      placeholder="Ex.: Barraca de comidas para a feira de sábado" />
+
+    <CategoryField optional allLabel="Qualquer categoria" value={category === 'any' ? undefined : category}
+
+      onChange={value => setCategory(value ?? 'any')} />
+
+    <SectionHeading>Datas</SectionHeading>
+    <View style={circuit.row}>
+
+      <Chip label="Recorrente" selected={recurring} onPress={() => setRecurring(true)} />
+
+      <Chip label="Datas específicas" selected={!recurring} onPress={() => setRecurring(false)} />
+
+    </View>
+
+    {recurring ? <Text style={ui.body}>O expositor se compromete com todas as datas já cadastradas a partir de {displayDate(date.day)}.</Text> :
+
+      <>
+
+        <NetworkState {...market} retry={market.reload} />
+
+        <View style={circuit.row}>{available.map(item => <Chip key={item.id}
+
+          label={dateAndTime(item.day, item.starts, item.ends)} selected={selected.includes(item.id)}
+
+          onPress={() => {
+
+            if (existing && item.id === date.id) return;
+
+            setSelected(value => value.includes(item.id) ? value.filter(id => id !== item.id) : [...value, item.id]);
+
+          }} />)}</View>
+
+      </>}
+
+    <SectionHeading>Taxa de participação</SectionHeading>
+    <Text style={ui.label}>Frequência da taxa</Text>
+
+    <View style={circuit.row}>{[{id:'occurrence',name:'Por ocorrência'},{id:'monthly',name:'Mensal'},{id:'na',name:'Não se aplica'}].map(option =>
+
+      <Chip key={option.id} label={option.name} selected={frequency===option.id} onPress={() => setFrequency(option.id)} />)}</View>
+
+    <Field icon="cash" label="Taxa de participação (R$, opcional)" value={fee} onChangeText={setFee} inputMode="decimal" />
+
+    <SectionHeading>Informações adicionais</SectionHeading>
+    <Field icon="note-text-outline" label="Observação (opcional)" value={note} onChangeText={setNote} maxLength={600} multiline />
+
+    <FormActions busy={busy} error={error} onSave={() => void save()} onCancel={cancel} />
+
+  </>;
+
+}
+
