@@ -33,6 +33,14 @@ const marketPoint = (market: Market): Point | null => market.lat != null && mark
 
     ? { lat: market.pin_lat, lng: market.pin_lng } : null;
 
+function upcomingLineupLabel(date: MarketDate) {
+  const weekday = new Intl.DateTimeFormat('pt-BR', { weekday: 'long' }).format(new Date(date.day + 'T12:00:00'));
+  const [hour, minute] = date.starts.split(':');
+  const clock = `${Number(hour)}h${minute && minute !== '00' ? minute : ''}`;
+  const feminine = weekday === 'quarta-feira' || weekday === 'quinta-feira' || weekday === 'sexta-feira' || weekday === 'segunda-feira' || weekday === 'terça-feira';
+  return `${feminine ? 'Nesta próxima' : 'Neste próximo'} ${weekday}, a partir das ${clock}`;
+}
+
 export function Explore({ open, openCategories, filters, change, chooseCity, locate, locating, locationError, revision, compact = false }: {
 
   open: OpenEntity; filters: VisitFilters; change: (update: (current: VisitFilters) => VisitFilters) => void;
@@ -554,7 +562,7 @@ export function EntityDetail({ kind, id, signedIn, revision, login, open, edit, 
         <View style={marketProfileStyles.tabContent}>
           {marketTab === 'info' && <>
             {about}
-            {date && <Text style={ui.small}>{dateAndTime(date.day, date.starts, date.ends)}</Text>}
+            {date && <Text style={ui.label}>{upcomingLineupLabel(date)}</Text>}
             {date && !date.canceled && date.lineup.length ?
               (['music', 'food', 'retail', 'crafts', 'entertainment', 'other'] as Category[]).map(category => {
                 const vendors = date.lineup.filter(item => (item.categories ?? [item.category]).includes(category));
