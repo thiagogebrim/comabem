@@ -3,7 +3,7 @@ import { StatusBar } from 'expo-status-bar';
 
 import { useCallback, useEffect, useRef, useState, type ComponentRef } from 'react';
 
-import { ActivityIndicator, BackHandler, Image, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, BackHandler, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 
@@ -414,11 +414,7 @@ function ComaBem() {
 
     <StatusBar style="dark" />
 
-    <View style={styles.top}>
 
-      <Image source={require('./assets/comabem-wordmark.png')} accessibilityLabel="ComaBem" resizeMode="contain" style={{width:190,height:82}} />
-
-    </View>
 
     <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
 
@@ -676,7 +672,6 @@ const styles = StyleSheet.create({
 
   flex: { flex: 1 },
 
-  top: { width: '100%', maxWidth: 760, alignSelf: 'center', padding: 14, gap: 10, flexDirection: 'row', alignItems: 'center' },
 
   brandIcon: { width: 42, height: 42, borderRadius: 13 },
 
