@@ -64,6 +64,15 @@ const roles: { id: AccountRole; label: string; description: string; icon: IconNa
 
 ];
 
+function initialProfilePages(): Page[] {
+  if (!configured || typeof window === 'undefined') return [];
+  const params = new URLSearchParams(window.location.search);
+  const kind = params.get('profile');
+  const id = params.get('id');
+  return (kind === 'market' || kind === 'vendor') && id && /^[0-9a-f-]{36}$/i.test(id)
+    ? [{ type: 'detail', kind, id }] : [];
+}
+
 export default function App() {
 
   return <SafeAreaProvider><ComaBem /></SafeAreaProvider>;
@@ -78,7 +87,7 @@ function ComaBem() {
 
   const [tab, setTab] = useState<Tab>('explore');
 
-  const [stack, setStack] = useState<Page[]>([]);
+  const [stack, setStack] = useState<Page[]>(initialProfilePages);
 
   const [modal, setModal] = useState<'login' | 'delete' | 'role'>();
 
@@ -256,8 +265,10 @@ function ComaBem() {
     const kind = params.get('profile');
     const id = params.get('id');
     if ((kind === 'market' || kind === 'vendor') && id && /^[0-9a-f-]{36}$/i.test(id)) {
-      setStack([{ type: 'detail', kind, id }]);
-      window.history.replaceState(null, '', window.location.pathname);
+      const url = new URL(window.location.href);
+      url.searchParams.delete('profile');
+      url.searchParams.delete('id');
+      window.history.replaceState(null, '', url.pathname + url.search + url.hash);
     }
   }, [ready]);
 
