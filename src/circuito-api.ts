@@ -60,7 +60,7 @@ export type Opening = {
 export type Participation = {
   id: string; status: 'applied' | 'invited' | 'confirmed' | 'declined' | 'withdrawn' | 'canceled';
   opening_id: string; vendor_id: string; market_id: string; market: string; vendor: string; day: string;
-  opening_title: string | null; fee_frequency?: string;
+  opening_title: string | null; fee_frequency?: string; category: OpeningCategory;
   vendor_profile: Profile;
   series_id: string; recurring: boolean; scope_days: string[];
   date_change: 'added' | 'updated' | null;
@@ -76,7 +76,7 @@ export type ProfileDraft = {
   categories?: Category[];
 };
 export type Dashboard = { can_view_openings: boolean; can_manage_openings: boolean; openings: Opening[]; entries: Participation[] };
-export type ParticipationFilter = 'open' | 'canceled' | 'pending' | 'rejected';
+export type ParticipationFilter = 'open' | 'canceled' | 'pending' | 'rejected' | 'roster';
 
 const backendUrl = process.env.EXPO_PUBLIC_CIRCUITO_SUPABASE_URL;
 const backendKey = process.env.EXPO_PUBLIC_CIRCUITO_SUPABASE_PUBLISHABLE_KEY;
@@ -247,7 +247,7 @@ export function errorMessage(error: unknown) {
     missing_config: 'A conexão com o ComaBem ainda precisa ser configurada.',
     preview_unavailable: 'Não foi possível carregar a prévia pública.',
     account_unavailable: 'Entre com um e-mail verificado.',
-    role_required: 'O modo selecionado não permite esta ação. Troque de perfil em Minha conta.',
+    role_required: 'Troque para o perfil que permite esta ação no seletor de perfil.',
     profile_unavailable: 'Este cadastro está indisponível.',
     invalid_schedule: 'Confira as datas, os dias da semana e os horários.',
     date_has_openings: 'Esta data tem vagas. Para mudar o dia, cancele a data e crie outra.',

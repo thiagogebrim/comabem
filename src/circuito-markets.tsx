@@ -4,15 +4,15 @@ import { addAdDays } from './ad-dates';
 import { useDefaultCity } from './circuito-preferences';
 import { useCallback, useEffect, useRef, useState, type ComponentRef, type ReactNode } from 'react';
 
-import { ActivityIndicator, BackHandler, Image, Keyboard, Platform, Pressable, ScrollView, Share, StyleSheet, Text, View, useWindowDimensions, type KeyDownEvent } from 'react-native';
+import { ActivityIndicator, BackHandler, Image, Keyboard, Platform, Pressable, ScrollView, Share, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 
 import { api, categories, errorMessage, type Category, type DateRosterListing, type Kind, type Market, type MarketDate, type Profile,
 
   type OpeningCategory, type ProfileDraft, type Vendor, type VendorAppearance, type VisitFilters } from './circuito-api';
 
-import { categoryIcons, categoryKeys, CategoryField, CategoryTags, CityField, dateAndTime, EntityCard, feeLabel, FormActions, NetworkState, openUrl, Panel, PhoneField, PhotoStrip,
+import { categoryIcons, categoryKeys, CategoryField, CategoryTags, CityField, dateAndTime, EntityCard, feeLabel, FormActions, NetworkState, openUrl, Panel, PhoneField, PhotoStrip, ProfileSummary,
 
-  RatingSummary, styles as circuit, time, today, useResource, validTime } from './circuito-ui';
+  RatingSummary, styles as circuit, time, today, useResource, validTime, type RenderPage } from './circuito-ui';
 
 import { DateField } from './calendar';
 
@@ -22,9 +22,9 @@ import { cityLabel, displayBrazilianPhone, displayDate, instagramUrl, normalizeI
 
 import { chooseAvatar, PhotoField } from './photos';
 
-import { PendingApprovalTag, StatusTag } from './circuito-participation';
+import { OrganizerApprovals, PendingApprovalTag, StatusTag, loadOrganizerApplications } from './circuito-participation';
 
-import { Avatar, Button, Chip, color, Empty, ErrorText, Field, Icon, IconButton, PickerField, SectionHeading, Sheet, styles as ui, type IconName } from './ui';
+import { Avatar, Button, Chip, color, Empty, ErrorText, Field, Icon, IconButton, PickerField, SectionHeading, Sheet, styles as ui } from './ui';
 
 type OpenEntity = (kind: Kind, id: string) => void;
 
@@ -47,11 +47,11 @@ function profileShareLink(kind: Kind, id: string) {
   return `${origin}/?profile=${kind}&id=${encodeURIComponent(id)}`;
 }
 
-export function Explore({ open, openCategories, filters, change, chooseCity, locate, locating, locationError, revision, compact = false }: {
+export function Explore({ open, openCategories, filters, change, chooseCity, locate, locating, locationError, revision }: {
 
   open: OpenEntity; filters: VisitFilters; change: (update: (current: VisitFilters) => VisitFilters) => void;
 
-  compact?: boolean; openCategories: () => void;
+  openCategories: () => void;
   chooseCity: (city?: City) => void; locate: () => Promise<void>; locating: boolean; locationError: string; revision: number;
 
 }) {
@@ -117,17 +117,11 @@ export function Explore({ open, openCategories, filters, change, chooseCity, loc
 
   return <>
 
-    {compact ? <View style={brandStyles.compactHeader}>
-      <Text accessibilityRole="header" style={ui.sectionTitle}>Feiras próximas</Text>
-      {locationControls}
-      <Field icon="magnify" label="Buscar feiras" value={search} onChangeText={setSearch} />
-      <ErrorText>{locationError}</ErrorText>
-    </View> : <Panel>
+    <Panel>
 
       <View style={brandStyles.exploreBrandRow}>
       <View style={[brandStyles.hero, { flex: 1, minWidth: 0 }]}>
         <View style={brandStyles.eyebrow}><Icon name="map-marker-radius-outline" size={16} tint={color.green} /><Text style={brandStyles.eyebrowText}>DESCUBRA PERTO DE VOCÊ</Text></View>
-        <Text accessibilityRole="header" style={ui.heading}>Feiras próximas</Text>
         <Text style={ui.body}>Encontre feiras, sabores e experiências na sua região.</Text>
       </View>
       <Image source={require('../assets/comabem-artwork.png')} resizeMode="contain" accessibilityLabel="ComaBem"
@@ -141,7 +135,7 @@ export function Explore({ open, openCategories, filters, change, chooseCity, loc
 
       <ErrorText>{locationError}</ErrorText>
 
-    </Panel>}
+    </Panel>
 
     <Pressable accessibilityRole="button" onPress={openCategories}
       style={({ pressed }) => [brandStyles.categoryShortcut, pressed && ui.pressed]}>
@@ -203,7 +197,6 @@ const brandStyles = StyleSheet.create({
   eyebrow: { alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', gap: 5, backgroundColor: color.light,
     borderRadius: 14, paddingHorizontal: 9, paddingVertical: 5 },
   eyebrowText: { color: color.green, fontSize: 11, fontWeight: '800', letterSpacing: 0.7 },
-  compactHeader: { gap: 10, padding: 16, borderRadius: 20, backgroundColor: color.white, borderWidth: 1, borderColor: color.border },
   categoryShortcut: { flexDirection: 'row', alignItems: 'center', gap: 12, padding: 14, borderRadius: 20,
     backgroundColor: '#FFF0CC', borderWidth: 1, borderColor: '#F6DFA4' },
   categoryShortcutIcon: { width: 48, height: 48, borderRadius: 16, backgroundColor: color.white, alignItems: 'center', justifyContent: 'center' },
@@ -228,7 +221,6 @@ const categorySurfaces = ['#FADDE3', '#DCE9FF', '#FFE2C6', '#E9DDF5', '#E1EBCF',
 
 export function CategoryBrowser({ choose }: { choose: (category: Category) => void }) {
   return <>
-    <Text accessibilityRole="header" style={ui.heading}>Categorias</Text>
     <Text style={ui.body}>Encontre feiras pelo tipo de experiência que você procura.</Text>
     <View style={brandStyles.categoryGrid}>{categoryKeys.map((key, index) => <Pressable key={key}
       accessibilityRole="button" onPress={() => choose(key)} style={({ pressed }) => [brandStyles.categoryTile,
@@ -282,76 +274,64 @@ function ExploreFilters({ filters, apply, onClose }: { filters: VisitFilters; ap
 
 }
 
-export function OwnedProfiles({ revision, open, edit, kind }: {
-
-  revision: number; open: OpenEntity; edit: (kind: Kind) => void; kind: Kind;
-
-}) {
-
+export function MyBusinesses({ revision, open, add }: { revision: number; open: (id: string) => void; add: () => void }) {
   const load = useCallback(() => api.mine(), []);
-
   const result = useResource(load, revision);
-
   return <>
-
-    <Text accessibilityRole="header" style={ui.heading}>Meu perfil</Text>
-
     <NetworkState {...result} retry={result.reload} />
-
-    {result.value && kind === 'market' && <>
-
-      <SectionHeading>Minhas feiras</SectionHeading>
-
-      {result.value.markets.map(market => <EntityCard key={market.id} item={market} subtitle={market.published ? 'Publicada' : 'Rascunho'}
-
-        onPress={() => open('market', market.id)} />)}
-
-      <Button variant="secondary" icon="plus" onPress={() => edit('market')}>Cadastrar feira</Button>
-
-    </>}
-
-    {result.value && kind === 'vendor' && <>
-
-      <SectionHeading>Meus negócios expositores</SectionHeading>
-
+    {result.value && <>
+      {result.value.vendors.length === 0 && <Text style={ui.body}>Cadastre um negócio para se inscrever nas feiras.</Text>}
       {result.value.vendors.map(vendor => <EntityCard key={vendor.id} item={vendor} subtitle={vendor.published ? 'Disponível' : 'Rascunho'}
-
-        onPress={() => open('vendor', vendor.id)} />)}
-
-      <Button variant="secondary" icon="plus" onPress={() => edit('vendor')}>Cadastrar expositor</Button>
-
+        onPress={() => open(vendor.id)} />)}
+      <Button icon="plus" onPress={add}>Cadastrar expositor</Button>
     </>}
-
   </>;
-
 }
 
-export function AdminRoster({ revision, selected, select, renderRoster, add }: {
-  revision: number; selected?: string; select: (id: string) => void; renderRoster: (id: string) => ReactNode; add: () => void;
+export function MyMarkets({ revision, manage, add }: {
+  revision: number; manage: (id: string, pendingDay?: string) => void; add: () => void;
 }) {
   const load = useCallback(() => api.mine(), []);
+  const loadPending = useCallback(() => loadOrganizerApplications(), []);
   const result = useResource(load, revision);
-  const [choosing, setChoosing] = useState(false);
-  const markets = result.value?.markets ?? [];
-  const market = markets.find(item => item.id === selected) ?? markets[0];
+  const applications = useResource(loadPending, revision);
+  const pendingByMarket = new Map<string, { day: string; count: number }>();
+  for (const item of applications.value ?? []) {
+    const pending = pendingByMarket.get(item.market_id);
+    if (!pending || item.day < pending.day) pendingByMarket.set(item.market_id, { day: item.day, count: 1 });
+    else if (item.day === pending.day) pending.count += 1;
+  }
+
   return <>
-    <Text accessibilityRole="header" style={ui.heading}>Elenco</Text>
     <NetworkState {...result} retry={result.reload} />
-    {market && (markets.length > 1
-      ? <PickerField icon="storefront-outline" value={market.name} expanded={choosing} onPress={() => setChoosing(true)} />
-      : <Text style={ui.label}>{market.name}</Text>)}
-    {choosing && <Sheet title="Escolher feira" onClose={() => setChoosing(false)}>
-      {markets.map(item => <Button key={item.id} variant="secondary" onPress={() => { select(item.id); setChoosing(false); }}>{item.name}</Button>)}
-    </Sheet>}
-    {market ? renderRoster(market.id) : result.value && <><Empty title="Nenhuma feira cadastrada" body="Cadastre uma feira para gerenciar seu elenco." /><Button onPress={add}>Cadastrar feira</Button></>}
+    {result.value && <>
+      {result.value.markets.length === 0 &&
+        <Empty title="Nenhuma feira cadastrada" body="Cadastre uma feira para publicar datas e receber expositores." />}
+      {result.value.markets.map(market => {
+        const pending = pendingByMarket.get(market.id);
+        return <Panel key={market.id}>
+          <ProfileSummary item={market} />
+          {pending && <Text style={ui.small}>Aprovações de {displayDate(pending.day)}</Text>}
+          <View style={circuit.row}>
+            <Button variant="secondary" onPress={() => manage(market.id)}>Gerenciar</Button>
+            {pending && <Button onPress={() => manage(market.id, pending.day)}>
+              {pending.count === 1 ? '1 pendente' : pending.count + ' pendentes'}
+            </Button>}
+          </View>
+        </Panel>;
+      })}
+      {result.value.markets.length > 0 && <NetworkState {...applications} retry={applications.reload} />}
+      <Button icon="plus" onPress={add}>Cadastrar feira</Button>
+    </>}
   </>;
 }
 
 export type ManageMarket = (action: 'schedule' | 'date' | 'opening', market: Market, date?: MarketDate, specificDateOnly?: boolean, category?: OpeningCategory) => void;
 export type RosterFilter = { status: DateRosterListing['status']; category?: OpeningCategory };
+export type RosterSection = 'overview' | 'dates' | 'exhibitors';
 type RosterDetails = { filter: RosterFilter; changeFilter: (filter: RosterFilter) => void };
 
-export function EntityDetail({ kind, id, signedIn, revision, login, open, edit, manage, showParticipations, showListing, showRoster, roster, vendorMode = false, adminMode = false, back }: {
+export function EntityDetail({ kind, id, signedIn, revision, login, open, edit, manage, showParticipations, showListing, showRoster, roster, vendorMode = false, adminMode = false, changed }: {
 
   kind: Kind; id: string; signedIn: boolean; revision: number; login?: () => void; vendorMode?: boolean;
 
@@ -360,11 +340,12 @@ export function EntityDetail({ kind, id, signedIn, revision, login, open, edit, 
   showParticipations: (id: string, section: 'openings' | 'entries') => void;
 
   showRoster: (id: string, dateId?: string, filter?: RosterFilter) => void;
-  roster?: { showHeader?: boolean; dateId?: string; chooseDate: (dateId: string) => void; details?: RosterDetails };
+  roster?: { section: RosterSection; dateId?: string; day?: string; chooseDate: (dateId: string) => void;
+    openSection: (section: RosterSection) => void; details?: RosterDetails };
+  changed: () => void;
 
   showListing: (marketId: string, openingId: string, day: string) => void;
 
-  back?: () => void;
   adminMode?: boolean;
 
 }) {
@@ -406,7 +387,7 @@ export function EntityDetail({ kind, id, signedIn, revision, login, open, edit, 
 
       setRemoving(undefined);
 
-      result.reload();
+      changed();
 
     } catch (failure) { setRemoveError(errorMessage(failure)); }
 
@@ -419,7 +400,8 @@ export function EntityDetail({ kind, id, signedIn, revision, login, open, edit, 
   const market = kind === 'market' ? profile as Market | null | undefined : undefined;
   const dates = market?.dates ?? [];
   const dateId = roster ? roster.dateId : chosen;
-  const date = dates.find(item => item.id === dateId) ?? dates[0];
+  const date = dates.find(item => item.id === dateId || item.day === roster?.day) ??
+    (roster ? dates.find(item => !item.canceled) : undefined) ?? dates[0];
 
   if (!profile) return <><NetworkState {...result} retry={result.reload} />
 
@@ -469,12 +451,38 @@ export function EntityDetail({ kind, id, signedIn, revision, login, open, edit, 
   </Sheet>;
 
   if (roster) {
-    if (!market?.owned || !adminMode) return <Empty title="Elenco indisponível" body="O elenco é gerenciado pelo organizador da feira." />;
+    if (!market?.owned || !adminMode) return <Empty title="Gestão indisponível" body="O organizador pode editar a feira e administrar seus expositores." />;
+    if (roster.section === 'overview') return <>
+      <SectionHeading>{market.name}</SectionHeading>
+      <Text style={ui.body}>{cityLabel(market.city)}</Text>
+      <Panel>
+        <SectionHeading>Datas da feira</SectionHeading>
+        {date && <Text style={ui.body}>{dateAndTime(date.day, date.starts, date.ends)}{date.canceled ? ' · Cancelada' : ''}</Text>}
+        <Button variant="secondary" icon="calendar-month-outline" onPress={() => roster.openSection('dates')}>Ver datas</Button>
+      </Panel>
+      <Panel>
+        <SectionHeading>Expositores</SectionHeading>
+        <Button icon="account-group-outline" onPress={() => roster.openSection('exhibitors')}>Administrar expositores</Button>
+      </Panel>
+      <View style={circuit.row}>
+        <Button variant="secondary" icon="pencil-outline" onPress={() => edit(market)}>Editar feira</Button>
+        <Button variant="secondary" icon="storefront-outline" onPress={() => open('market', market.id)}>Ver perfil da feira</Button>
+      </View>
+    </>;
+    if (roster.section === 'dates') return <>
+      <Text style={ui.label}>{market.name}</Text>
+      <View style={circuit.row}>
+        <Button variant="secondary" icon="calendar-sync" onPress={() => manage('schedule', market)}>Configurar agenda semanal</Button>
+        <Button icon="calendar-plus" onPress={() => manage('date', market)}>Adicionar data</Button>
+      </View>
+      {date ? <Panel>
+        <RosterDatePicker dates={dates} date={date} chooseDate={roster.chooseDate} />
+        {date.canceled ? <StatusTag warning>Data cancelada</StatusTag> :
+          <Button variant="secondary" onPress={() => manage('date', market, date)}>Editar data</Button>}
+      </Panel> : <Text style={ui.body}>Nenhuma data futura cadastrada.</Text>}
+    </>;
     return <>
-      {roster.showHeader && <>
-        <Text accessibilityRole="header" style={ui.heading}>Elenco</Text>
-        <Text style={ui.label}>{market.name}</Text>
-      </>}
+      <Text style={ui.label}>{market.name}</Text>
       {date ? <>
         <RosterDatePicker dates={dates} date={date} chooseDate={roster.chooseDate} />
         {date.canceled && <StatusTag warning>Data cancelada</StatusTag>}
@@ -482,12 +490,16 @@ export function EntityDetail({ kind, id, signedIn, revision, login, open, edit, 
           show={filter => showRoster(market.id, date.id, filter)}
           create={category => manage('opening', market, date, false, category)}
           openListing={openingId => showListing(market.id, openingId, date.day)}
+          renderApprovals={category => date.canceled ? <Text style={ui.body}>Nenhuma inscrição aguardando aprovação para esta data.</Text> :
+            <OrganizerApprovals marketId={market.id} day={date.day} category={category} revision={revision} onChange={changed}
+              openVendor={vendorId => open('vendor', vendorId)} openListing={openingId => showListing(market.id, openingId, date.day)} />}
           renderVendor={(item, listing) => <>
             <EntityCard item={item} showRating onPress={() => open('vendor', item.id)} />
             {listing.status === 'confirmed' && lineupVendorActions(item, listing.category)}
           </>} />
       </> : <Empty icon="calendar-blank-outline" title="Nenhuma data cadastrada"
-        body="Adicione uma data no perfil da feira para gerenciar o elenco." />}
+        body="Adicione uma data para cadastrar vagas e receber expositores." />}
+      {!date && <Button icon="calendar-plus" onPress={() => manage('date', market)}>Adicionar data</Button>}
       {replacementPrompt}
     </>;
   }
@@ -570,7 +582,6 @@ export function EntityDetail({ kind, id, signedIn, revision, login, open, edit, 
         {profile.hero_photos?.length ? <MarketHeroGallery photos={profile.hero_photos} /> : profile.cover || profile.photos?.length ? <MarketHeroGallery photos={[...new Set([profile.cover, ...(profile.photos ?? [])].filter((photo): photo is string => !!photo))]} /> :
           <View style={marketProfileStyles.heroPlaceholder}><Icon name={categoryIcons[profile.category]} size={64} tint={color.green} />
             <Text style={marketProfileStyles.heroPlaceholderText}>{categories[profile.category]}</Text></View>}
-        {!!back && <View style={marketProfileStyles.heroBack}><IconButton name="arrow-left" label="Voltar" onPress={back} /></View>}
         <View style={marketProfileStyles.heroShare}><IconButton name="share-variant-outline" label="Compartilhar" onPress={() => void Share.share({
           title: profile.name, message: `${profile.name} — ${market.city.name}, ${market.city.state}\n${profileShareLink('market', profile.id)}`,
         }).catch(() => undefined)} /></View>
@@ -627,7 +638,6 @@ export function EntityDetail({ kind, id, signedIn, revision, login, open, edit, 
     <View style={marketProfileStyles.hero}>
       {profile.hero_photos?.length ? <MarketHeroGallery photos={profile.hero_photos} /> : profile.cover ? <Image source={{ uri: photoUri(profile.cover) }} resizeMode="cover" style={marketProfileStyles.heroImage} /> :
         <View style={marketProfileStyles.heroPlaceholder}><Icon name={categoryIcons[profile.category]} size={64} tint={color.green} /></View>}
-      {!!back && <View style={marketProfileStyles.heroBack}><IconButton name="arrow-left" label="Voltar" onPress={back} /></View>}
       <View style={marketProfileStyles.heroShare}><IconButton name="share-variant-outline" label="Compartilhar" onPress={() => void Share.share({ title: profile.name,
         message: `${profile.name} — ${profile.city.name}, ${profile.city.state}\n${profileShareLink('vendor', profile.id)}` }).catch(() => undefined)} /></View>
     </View>
@@ -670,7 +680,6 @@ const marketProfileStyles = StyleSheet.create({
   heroImage: { width: '100%', height: '100%' },
   heroPlaceholder: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 10, backgroundColor: color.light },
   heroPlaceholderText: { color: color.green, fontSize: 16, fontWeight: '800' },
-  heroBack: { position: 'absolute', left: 16, top: 16 },
   heroShare: { position: 'absolute', right: 16, top: 16 },
   heroIndicator: { position: 'absolute', alignSelf: 'center', bottom: 42, width: 42, height: 5, borderRadius: 3,
     backgroundColor: 'rgba(255,255,255,0.45)', overflow: 'hidden' },
@@ -819,10 +828,10 @@ const rosterCategoryLabel = (category?: OpeningCategory) =>
   category === undefined ? 'Todas as categorias' : category === 'any' ? 'Qualquer categoria' : categories[category];
 
 const rosterFilters: { status: RosterFilter['status']; label: string; empty: string }[] = [
+  { status: 'applied', label: 'Pendentes', empty: 'Nenhuma inscrição aguardando aprovação para esta data.' },
   { status: 'open', label: 'Abertas', empty: 'Nenhuma vaga aberta para esta data.' },
   { status: 'confirmed', label: 'Confirmadas', empty: 'Nenhuma participação confirmada para esta data.' },
   { status: 'canceled', label: 'Canceladas', empty: 'Nenhuma vaga ou participação cancelada para esta data.' },
-  { status: 'applied', label: 'Aprovações pendentes', empty: 'Nenhuma inscrição aguardando aprovação para esta data.' },
 ];
 
 function RosterDatePicker({ dates, date, chooseDate }: { dates: MarketDate[]; date: MarketDate; chooseDate: (id: string) => void }) {
@@ -877,13 +886,15 @@ function RosterCategoryTiles({ category, listings, create, show, canceled = fals
   </View>;
 }
 
-function DateRoster({ date, revision, details, create, show, renderVendor, openListing }: {
+function DateRoster({ date, revision, details, create, show, renderVendor, openListing, renderApprovals }: {
   date: MarketDate; revision: number; details?: RosterDetails;
   create: (category: OpeningCategory) => void; show: (filter: RosterFilter) => void;
   renderVendor: (vendor: Profile, listing: DateRosterListing) => ReactNode; openListing: (id: string) => void;
+  renderApprovals: (category?: OpeningCategory) => ReactNode;
 }) {
   const [choosingCategory, setChoosingCategory] = useState(false);
-  const load = useCallback(() => api.dateRoster(date.id), [date.id]);
+  const approvals = details?.filter.status === 'applied';
+  const load = useCallback(() => approvals ? Promise.resolve([]) : api.dateRoster(date.id), [date.id, approvals]);
   const result = useResource(load, revision);
   const listings = result.value;
   const network = <NetworkState {...result} retry={result.reload} />;
@@ -928,18 +939,20 @@ function DateRoster({ date, revision, details, create, show, renderVendor, openL
       <View style={circuit.row}>{rosterFilters.map(option => <Chip key={option.status} label={option.label}
         selected={option.status === filter.status} onPress={() => changeFilter({ ...filter, status: option.status })} />)}</View>
     </View>
-    {network}
-    {rows?.length === 0 && <Text style={ui.body}>{rosterFilters.find(item => item.status === filter.status)?.empty}</Text>}
-    {rows?.map(item => <Panel key={item.id}>
-      <StatusTag warning={item.status === 'canceled'}>{item.label}</StatusTag>
-      {item.status !== 'applied' && <PendingApprovalTag count={item.pending_approvals} />}
-      {!!item.title && <Text style={ui.sectionTitle}>{item.title}</Text>}
-      <CategoryTags values={[item.category]} />
-      <Text style={ui.small}>{feeLabel(item.fee_cents, item.fee_frequency)}</Text>
-      {!!item.note && <Text style={ui.body}>{item.note}</Text>}
-      {item.vendor && renderVendor(item.vendor, item)}
-      <Button variant="secondary" onPress={() => openListing(item.opening_id)}>Ver vaga</Button>
-    </Panel>)}
+    {approvals ? renderApprovals(filter.category) : <>
+      {network}
+      {rows?.length === 0 && <Text style={ui.body}>{rosterFilters.find(item => item.status === filter.status)?.empty}</Text>}
+      {rows?.map(item => <Panel key={item.id}>
+        <StatusTag warning={item.status === 'canceled'}>{item.label}</StatusTag>
+        <PendingApprovalTag count={item.pending_approvals} />
+        {!!item.title && <Text style={ui.sectionTitle}>{item.title}</Text>}
+        <CategoryTags values={[item.category]} />
+        <Text style={ui.small}>{feeLabel(item.fee_cents, item.fee_frequency)}</Text>
+        {!!item.note && <Text style={ui.body}>{item.note}</Text>}
+        {item.vendor && renderVendor(item.vendor, item)}
+        <Button variant="secondary" onPress={() => openListing(item.opening_id)}>Ver vaga</Button>
+      </Panel>)}
+    </>}
   </>;
 }
 
@@ -1090,9 +1103,10 @@ const registrationInstructions = {
 };
 const weekDays = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
 
-export function ProfileEditor({ kind, initial, done, deleted, cancel, scrollToTop }: {
+export function ProfileEditor({ kind, initial, done, deleted, cancel, scrollToTop, renderPage }: {
 
   kind: Kind; initial?: Profile; done: (id: string) => void; deleted: () => void; cancel: () => void; scrollToTop: () => void;
+  renderPage: RenderPage;
 
 }) {
 
@@ -1551,9 +1565,8 @@ export function ProfileEditor({ kind, initial, done, deleted, cancel, scrollToTo
       photos: () => <>{renderHeroPhotos()}{renderGallery()}</>, review: renderReview,
     };
 
-    return <>
+    return renderPage(<>
       <View style={registrationStyles.header}>
-        <Text style={ui.heading} accessibilityRole="header">{market ? 'Cadastrar feira' : 'Cadastrar expositor'}</Text>
         <Text style={registrationStyles.stepCount} accessibilityLiveRegion="polite" aria-live="polite">
           Etapa {stepIndex + 1} de {registrationSteps.length}
         </Text>
@@ -1574,11 +1587,8 @@ export function ProfileEditor({ kind, initial, done, deleted, cancel, scrollToTo
         <ErrorText>{(showValidation && validationFor(registrationStep)) || error}</ErrorText>
         <Button icon={review ? 'check' : 'arrow-right'} busy={busy} disabled={photoBusy || avatarBusy}
           onPress={review ? () => void save() : nextStep}>{nextLabel}</Button>
-        <Button variant="secondary" disabled={formBusy} onPress={goBack}>
-          {stepIndex === 0 && !returnToReview ? 'Cancelar cadastro' : 'Voltar'}
-        </Button>
       </Panel>
-    </>;
+    </>, { back: <IconButton name="arrow-left" label="Voltar" onPress={goBack} disabled={formBusy} /> });
   }
 
   const identityComplete = name.trim().length >= 2 && (market || ownerName.trim().length >= 2 && (!instagram.trim() || !!handle));
@@ -1588,7 +1598,7 @@ export function ProfileEditor({ kind, initial, done, deleted, cancel, scrollToTo
     details: market ? 'Informações e localização' : 'Informações do expositor', products: market ? 'Galeria da feira' : 'Produtos',
   };
 
-  return <>
+  return renderPage(<>
     <Pressable accessibilityRole="button" accessibilityLabel="Adicionar ou editar imagens da capa"
       onPress={() => setProfileSection('hero')} style={marketProfileStyles.hero}>
       {heroPhotos.length ? <Image source={{ uri: photoUri(heroPhotos[0]) }} resizeMode="cover" style={marketProfileStyles.heroImage} />
@@ -1639,7 +1649,7 @@ export function ProfileEditor({ kind, initial, done, deleted, cancel, scrollToTo
       <ErrorText>{deleteError}</ErrorText>
       <Button variant="danger" busy={busy} onPress={() => void deleteStore()}>Confirmar exclusão da feira</Button>
     </Sheet>}
-  </>;
+  </>, { back: <IconButton name="arrow-left" label="Voltar" onPress={cancel} disabled={formBusy} /> });
 }
 
 const registrationStyles = StyleSheet.create({
@@ -1712,8 +1722,6 @@ export function ScheduleEditor({ market, date, repeating, done, cancel }: {
 
   return <>
 
-    <Text accessibilityRole="header" style={ui.heading}>{repeating ? 'Agenda semanal' : date ? 'Editar data da feira' : 'Nova data da feira'}</Text>
-
     <SectionHeading>Datas</SectionHeading>
     <DateField label={repeating ? 'Primeira data' : 'Data da feira'} min={today()} value={from} onChange={setFrom} />
 
@@ -1754,193 +1762,68 @@ export function ScheduleEditor({ market, date, repeating, done, cancel }: {
 
 }
 
-export type DashboardSection = 'profiles' | 'events' | 'nearby';
+export type AgendaSelection = { status?: 'roster' | 'canceled'; day?: string };
 
-type DashboardEvent = VendorAppearance & { profileId: string; opening?: string };
-type OpenDashboardListing = (market: string, id: string, day: string) => void;
-
-export function Dashboard({ vendor, revision, open, listing, add, calendarOnly = false, calendar, nearby, section, onSectionChange }: {
-  vendor: boolean; revision: number; open: OpenEntity; listing: OpenDashboardListing; add: () => void;
-  calendarOnly?: boolean; calendar: () => void; nearby: ReactNode;
-  section: DashboardSection; onSectionChange: (section: DashboardSection) => void;
+export function VendorAgenda({ revision, selection, select, listing, add }: {
+  revision: number; selection: AgendaSelection; select: (selection: AgendaSelection) => void;
+  listing: (marketId: string, openingId: string, day: string) => void; add: () => void;
 }) {
-  const { width: screenWidth } = useWindowDimensions();
-
-  if (calendarOnly) return <DashboardAgenda vendor={vendor} revision={revision} open={open}
-    listing={listing} calendar={calendar} calendarOnly />;
-
-  const options: { id: DashboardSection; label: string; icon: IconName }[] = [
-    { id: 'profiles', label: vendor ? 'Meus negócios' : 'Minhas feiras', icon: 'storefront-outline' },
-    { id: 'events', label: 'Próximos eventos', icon: 'calendar-blank-outline' },
-  ];
-  if (vendor) options.push({ id: 'nearby', label: 'Feiras próximas', icon: 'map-marker-radius-outline' });
-  const activeSection = !vendor && section === 'nearby' ? 'profiles' : section;
-
-  function onMenuKey(event: KeyDownEvent, index: number) {
-    let nextIndex: number;
-    switch (event.nativeEvent.key) {
-      case 'ArrowLeft': nextIndex = (index + options.length - 1) % options.length; break;
-      case 'ArrowRight': nextIndex = (index + 1) % options.length; break;
-      case 'Home': nextIndex = 0; break;
-      case 'End': nextIndex = options.length - 1; break;
-      default: return;
-    }
-    event.preventDefault();
-    const nextSection = options[nextIndex].id;
-    onSectionChange(nextSection);
-    document.getElementById('dashboard-menu-' + nextSection)?.focus();
-  }
-
-  return <>
-    <Panel>
-      <View style={brandStyles.exploreBrandRow}>
-        <View style={{ flex: 1, minWidth: 0, gap: 10 }}>
-          <Text accessibilityRole="header" style={ui.heading}>Olá 👋</Text>
-          <Text style={ui.body}>{vendor ? 'Acompanhe seus negócios, próximos eventos e feiras perto de você.' :
-            'Acompanhe suas feiras, agenda e oportunidades para expositores.'}</Text>
-        </View>
-        <Image source={require('../assets/comabem-artwork.png')} resizeMode="contain" accessibilityLabel="ComaBem"
-          style={{ width: screenWidth < 600 ? 76 : 136, height: screenWidth < 600 ? 110 : 154, flexShrink: 0 }} />
-      </View>
-      <View accessibilityLabel="Seções do meu painel" accessibilityRole="tablist" style={dashboardStyles.menu}>
-        {options.map((option, index) => {
-          const selected = activeSection === option.id;
-          return <Pressable key={option.id} nativeID={'dashboard-menu-' + option.id} accessibilityRole="tab"
-            accessibilityLabel={option.label} aria-selected={selected} aria-controls="dashboard-section"
-            tabIndex={Platform.OS === 'web' && !selected ? -1 : undefined}
-            onKeyDown={Platform.OS === 'web' ? event => onMenuKey(event, index) : undefined}
-            onPress={() => onSectionChange(option.id)}
-            style={({ pressed }) => [dashboardStyles.menuItem, selected && dashboardStyles.menuItemSelected, pressed && ui.pressed]}>
-            <Icon name={option.icon} size={24} tint={selected ? color.green : color.muted} />
-            <Text style={[dashboardStyles.menuLabel, selected && dashboardStyles.menuLabelSelected]}>{option.label}</Text>
-          </Pressable>;
-        })}
-      </View>
-    </Panel>
-
-    <View nativeID="dashboard-section" accessibilityRole="tabpanel"
-      aria-labelledby={'dashboard-menu-' + activeSection} style={dashboardStyles.content}>
-      {activeSection === 'profiles' && <DashboardProfiles vendor={vendor} revision={revision} open={open} add={add} />}
-      {activeSection === 'events' && <DashboardAgenda vendor={vendor} revision={revision} open={open} listing={listing} calendar={calendar} />}
-      {activeSection === 'nearby' && nearby}
-    </View>
-  </>;
-}
-
-function DashboardProfiles({ vendor, revision, open, add }: {
-  vendor: boolean; revision: number; open: OpenEntity; add: () => void;
-}) {
-  const load = useCallback(() => api.mine(), []);
-  const result = useResource(load, revision);
-  const profiles = vendor ? result.value?.vendors : result.value?.markets;
-
-  return <>
-    <NetworkState {...result} retry={result.reload} />
-    {profiles?.length === 0 && <Panel>
-      <Text style={ui.body}>{vendor ? 'Cadastre seu primeiro negócio para participar das feiras.' : 'Cadastre sua primeira feira para começar.'}</Text>
-      <Button icon="plus" onPress={add}>{vendor ? 'Cadastrar expositor' : 'Cadastrar feira'}</Button>
-    </Panel>}
-    {profiles?.map(item => <EntityCard key={item.id} item={item} onPress={() => open(vendor ? 'vendor' : 'market', item.id)} />)}
-    {!!profiles?.length && <Button icon="plus" variant="secondary" onPress={add}>
-      {vendor ? 'Cadastrar outro expositor' : 'Cadastrar outra feira'}
-    </Button>}
-  </>;
-}
-
-function DashboardAgenda({ vendor, revision, open, listing, calendar, calendarOnly = false }: {
-  vendor: boolean; revision: number; open: OpenEntity; listing: OpenDashboardListing;
-  calendar: () => void; calendarOnly?: boolean;
-}) {
-  const [expanded, setExpanded] = useState(false);
-  const [eventStatus, setEventStatus] = useState<'open' | 'canceled' | undefined>('open');
-  const [selectedDay, setSelectedDay] = useState<string>();
-
+  const { status, day } = selection;
   const load = useCallback(async () => {
-    let events: DashboardEvent[];
-    if (calendarOnly) {
-      const { entries } = await api.dashboard(0, undefined, eventStatus);
-      events = entries.map(entry => ({
-        occurrence_id: entry.id, market_id: entry.market_id, market: entry.market, day: entry.day,
-        starts: entry.starts, ends: entry.ends, profileId: entry.vendor_id, opening: entry.series_id,
-      }));
-    } else {
-      const mine = await api.mine();
-      if (vendor) {
-        const [vendors, { entries }] = await Promise.all([
-          Promise.all(mine.vendors.map(item => api.vendor(item.id))),
-          api.dashboard(0, undefined, 'open'),
-        ]);
-        events = vendors.flatMap(item => item?.appearances?.map(date => ({
-          ...date, profileId: item.id,
-          opening: entries.find(entry => entry.market_id === date.market_id && entry.day === date.day &&
-            entry.vendor_id === item.id && entry.status === 'confirmed')?.series_id,
-        })) ?? []);
-      } else {
-        const markets = await Promise.all(mine.markets.map(item => api.market(item.id)));
-        events = markets.flatMap(item => item?.dates?.filter(date => !date.canceled).map(date => ({
-          occurrence_id: date.id, market_id: item.id, market: item.name, day: date.day,
-          starts: date.starts, ends: date.ends, profileId: item.id,
-        })) ?? []);
-      }
-    }
-    return events.sort((a, b) => a.day.localeCompare(b.day));
-  }, [vendor, calendarOnly, eventStatus]);
-
+    const result = await api.dashboard(0, undefined, status);
+    const events = result.entries.filter(entry => entry.status === 'confirmed' || entry.status === 'canceled')
+      .sort((a, b) => a.day.localeCompare(b.day) || a.starts.localeCompare(b.starts));
+    return { registered: result.can_view_openings, events };
+  }, [status]);
   const result = useResource(load, revision);
-  const eventDays = [...new Set((result.value ?? []).map(item => item.day))].slice(0, 14);
-  const visibleEvents = calendarOnly && selectedDay ? result.value?.filter(item => item.day === selectedDay) : result.value;
-  const calendarMonth = new Intl.DateTimeFormat('pt-BR', { month: 'long', year: 'numeric', timeZone: 'UTC' });
+  const eventDays = [...new Set(result.value?.events.map(event => event.day))].slice(0, 14);
+  const selectedDay = day && eventDays.includes(day) ? day : undefined;
+  const visibleEvents = selectedDay ? result.value?.events.filter(event => event.day === selectedDay) : result.value?.events;
+  const month = new Intl.DateTimeFormat('pt-BR', { month: 'long', year: 'numeric', timeZone: 'UTC' });
 
   return <>
-    {calendarOnly && <Text accessibilityRole="header" style={ui.heading}>Meu calendário</Text>}
     <NetworkState {...result} retry={result.reload} />
-
-    {calendarOnly && <View style={circuit.row}>
-      <Chip label="Ativos" selected={eventStatus === 'open'} onPress={() => setEventStatus('open')} />
-      <Chip label="Cancelados" selected={eventStatus === 'canceled'} onPress={() => setEventStatus('canceled')} />
-      <Chip label="Todos" selected={!eventStatus} onPress={() => setEventStatus(undefined)} />
-    </View>}
-    {calendarOnly && eventDays.length > 0 && <>
-      <Text style={dashboardStyles.month}>{calendarMonth.format(new Date((selectedDay ?? eventDays[0]) + 'T00:00:00Z'))}</Text>
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={dashboardStyles.dayStrip}>
-        <Chip label="Todos" selected={!selectedDay} onPress={() => setSelectedDay(undefined)} />
-        {eventDays.map(day => {
-          const value = new Date(day + 'T00:00:00Z');
-          const week = new Intl.DateTimeFormat('pt-BR', { weekday: 'short', timeZone: 'UTC' }).format(value).replace('.', '');
-          return <Chip key={day} label={week + ' · ' + value.getUTCDate()} selected={selectedDay === day} onPress={() => setSelectedDay(day)} />;
-        })}
-      </ScrollView>
+    {result.value?.registered === false ? <Panel>
+      <Text style={ui.body}>Cadastre seu primeiro negócio para participar das feiras.</Text>
+      <Button icon="plus" onPress={add}>Cadastrar expositor</Button>
+    </Panel> : <>
+      <View style={circuit.row}>
+        <Chip label="Ativas" selected={status === 'roster'} onPress={() => select({ status: 'roster' })} />
+        <Chip label="Canceladas" selected={status === 'canceled'} onPress={() => select({ status: 'canceled' })} />
+        <Chip label="Todas" selected={status === undefined} onPress={() => select({})} />
+      </View>
+      {eventDays.length > 0 && <>
+        <Text style={agendaStyles.month}>{month.format(new Date((selectedDay ?? eventDays[0]) + 'T00:00:00Z'))}</Text>
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={agendaStyles.dayStrip}>
+          <Chip label="Todas as datas" selected={!selectedDay} onPress={() => select({ status })} />
+          {eventDays.map(eventDay => {
+            const date = new Date(eventDay + 'T00:00:00Z');
+            const week = new Intl.DateTimeFormat('pt-BR', { weekday: 'short', timeZone: 'UTC' }).format(date).replace('.', '');
+            return <Chip key={eventDay} label={week + ' · ' + date.getUTCDate()} selected={eventDay === selectedDay}
+              onPress={() => select({ status, day: eventDay })} />;
+          })}
+        </ScrollView>
+      </>}
+      {visibleEvents?.map(event =>
+        <Pressable key={event.id} accessibilityRole="button" onPress={() => listing(event.market_id, event.series_id, event.day)}
+          style={({ pressed }) => [agendaStyles.event, pressed && ui.pressed]}>
+          <View style={agendaStyles.eventIcon}><Icon name="calendar-blank-outline" size={22} tint={color.green} /></View>
+          <View style={agendaStyles.eventContent}>
+            <Text style={agendaStyles.eventTitle}>{event.market}</Text>
+            <Text style={ui.small}>{event.vendor} · {dateAndTime(event.day, event.starts, event.ends)}</Text>
+            <StatusTag warning={event.status === 'canceled' || event.canceled}>
+              {event.status === 'canceled' || event.canceled ? 'Cancelada' : 'Confirmada'}
+            </StatusTag>
+          </View>
+          <View style={agendaStyles.eventChevron}><Icon name="chevron-right" size={18} tint={color.green} /></View>
+        </Pressable>)}
+      {visibleEvents?.length === 0 && <Text style={ui.body}>{status === 'canceled'
+        ? 'Nenhuma participação cancelada.' : status === 'roster' ? 'Nenhuma participação confirmada.' : 'Nenhuma participação na agenda.'}</Text>}
     </>}
-    {calendarOnly && <SectionHeading>Eventos</SectionHeading>}
-
-    {(calendarOnly || expanded ? visibleEvents : visibleEvents?.slice(0, 3))?.map(event =>
-      <Pressable key={event.occurrence_id + '/' + event.profileId} accessibilityRole="button" onPress={() =>
-        vendor && event.opening ? listing(event.market_id, event.opening, event.day) : open('market', event.market_id)}
-        style={({ pressed }) => [dashboardStyles.event, pressed && ui.pressed]}>
-        <View style={dashboardStyles.eventIcon}><Icon name="calendar-blank-outline" size={22} tint={color.green} /></View>
-        <View style={dashboardStyles.eventContent}>
-          <Text style={dashboardStyles.eventTitle}>{event.market}</Text>
-          <Text style={ui.small}>{dateAndTime(event.day, event.starts, event.ends)}</Text>
-        </View>
-        <View style={dashboardStyles.eventChevron}><Icon name="chevron-right" size={18} tint={color.green} /></View>
-      </Pressable>)}
-
-    {visibleEvents?.length === 0 && <Text style={ui.body}>Nenhum evento confirmado.</Text>}
-
-    {!calendarOnly && (result.value?.length ?? 0) > 3 && <Button variant="secondary" onPress={vendor ? calendar : () => setExpanded(value => !value)}>
-      {vendor ? 'Ver meu calendário' : expanded ? 'Ver menos' : 'Ver todos'}
-    </Button>}
   </>;
 }
 
-const dashboardStyles = StyleSheet.create({
-  menu: { flexDirection: 'row', gap: 6, padding: 4, borderRadius: 16, backgroundColor: color.surfaceStrong },
-  menuItem: { flex: 1, minWidth: 0, minHeight: 74, paddingVertical: 9, paddingHorizontal: 4, gap: 5,
-    alignItems: 'center', justifyContent: 'center', borderRadius: 12, borderWidth: 1, borderColor: 'transparent' },
-  menuItemSelected: { backgroundColor: color.white, borderColor: color.border },
-  menuLabel: { color: color.ink, fontSize: 13, lineHeight: 17, textAlign: 'center', fontWeight: '600' },
-  menuLabelSelected: { color: color.green, fontWeight: '800' },
-  content: { gap: 14 },
+const agendaStyles = StyleSheet.create({
   month: { color: color.ink, fontSize: 18, lineHeight: 24, fontWeight: '800', textTransform: 'capitalize' },
   dayStrip: { gap: 8, paddingVertical: 2 },
   event: { flexDirection: 'row', alignItems: 'center', gap: 12, padding: 14, borderRadius: 18,

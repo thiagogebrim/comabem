@@ -9,13 +9,13 @@ import { api, errorMessage, type Category, type MarketDate, type Opening, type O
 
 import { categoryIcons, CategoryField, CategoryTags, CityField, dateAndTime, feeLabel, FormActions, NetworkState, openUrl, Panel, ProfileSummary, RatingSummary, styles as circuit,
 
-  today, useResource } from './circuito-ui';
+  today, useResource, type RenderPage } from './circuito-ui';
 
 import { DateField } from './calendar';
 
 import { cityLabel, displayDate, parsePrice, photoUri, type City } from './model';
 
-import { Button, Chip, ErrorText, Field, Icon, PickerField, SectionHeading, Sheet, color, styles as ui } from './ui';
+import { Button, Chip, Empty, ErrorText, Field, Icon, IconButton, PickerField, SectionHeading, Sheet, color, styles as ui } from './ui';
 
 const statuses: Record<Participation['status'], string> = {
 
@@ -34,7 +34,36 @@ function defaultEndDate(start: string) {
   return date.toISOString().slice(0, 10);
 }
 
-export function ParticipationHub({ marketId, initialSection = 'entries', listingId, listingDay, vendorMode, revision, editOpening, openVendor, openMarket, onChange }: {
+export async function loadOrganizerApplications(marketId?: string) {
+  const applications = new Map<string, Participation>();
+  for (let offset = 0; ; offset += 60) {
+    const { entries } = await api.dashboard(offset, marketId, 'pending');
+    const groups = new Set<string>();
+    for (const entry of entries) {
+      groups.add(entry.series_id + '/' + entry.vendor_id);
+      if (entry.organizer && entry.status === 'applied' && !entry.ended && !entry.canceled) applications.set(entry.id, entry);
+    }
+    if (groups.size < 60) return [...applications.values()];
+  }
+}
+
+export function OrganizerApprovals({ marketId, day, category, revision, onChange, openVendor, openListing }: {
+  marketId: string; day: string; category?: OpeningCategory; revision: number; onChange: () => void;
+  openVendor: (id: string) => void; openListing: (id: string) => void;
+}) {
+  const load = useCallback(() => loadOrganizerApplications(marketId), [marketId]);
+  const result = useResource(load, revision);
+  const entries = result.value?.filter(item =>
+    (item.day === day || item.scope_days.includes(day)) && (!category || item.category === category));
+  return <>
+    <NetworkState {...result} retry={result.reload} />
+    {entries?.length === 0 && <Text style={ui.body}>Nenhuma inscrição aguardando aprovação para esta data.</Text>}
+    {entries?.map(item => <ParticipationCard key={item.id} items={[item]} saved={onChange} openVendor={openVendor}
+      allowApproval marketContext openListing={() => openListing(item.series_id)} />)}
+  </>;
+}
+
+export function ParticipationHub({ marketId, initialSection = 'entries', listingId, listingDay, vendorMode, revision, editOpening, openVendor, openMarket, onChange, addVendor, renderPage }: {
 
   marketId?: string; initialSection?: 'openings' | 'entries'; revision: number;
 
@@ -42,13 +71,14 @@ export function ParticipationHub({ marketId, initialSection = 'entries', listing
 
   openMarket: (id: string) => void; vendorMode: boolean; openVendor: (id: string) => void;
 
-  editOpening: (opening: Opening) => void; onChange: () => void;
+  editOpening: (opening: Opening) => void; onChange: () => void; addVendor: () => void; renderPage: RenderPage;
 
 }) {
 
   const [page, setPage] = useState(0);
-  const [detailTab, setDetailTab] = useState<'details' | 'applications'>();
-  const [applicationFilter, setApplicationFilter] = useState<'pending' | 'confirmed' | 'all'>('pending');
+  const fromAgenda = vendorMode && !!listingId && initialSection === 'entries';
+  const [detailTab, setDetailTab] = useState<'details' | 'applications' | undefined>(fromAgenda ? 'applications' : undefined);
+  const [applicationFilter, setApplicationFilter] = useState<'pending' | 'confirmed' | 'all'>(fromAgenda ? 'all' : 'pending');
   const [categoryFilter, setCategoryFilter] = useState<Category>();
 
   const [requestedSection, setSection] = useState(initialSection);
@@ -93,7 +123,7 @@ export function ParticipationHub({ marketId, initialSection = 'entries', listing
 
   const result = useResource(load, revision);
 
-  if (selected) return <BatchForm selected={selected} cancel={() => setSelected(undefined)} done={() => {
+  if (selected) return <BatchForm selected={selected} renderPage={renderPage} cancel={() => setSelected(undefined)} done={() => {
 
     setSelected(undefined); result.reload(); onChange();
 
@@ -151,9 +181,12 @@ export function ParticipationHub({ marketId, initialSection = 'entries', listing
 
   }
 
-  return <>
+  if (vendorMode && !listingId && result.value?.can_view_openings === false) return renderPage(<>
+    <Empty title="Nenhum negócio cadastrado" body="Cadastre seu primeiro negócio para se inscrever nas feiras." />
+    <Button icon="plus" onPress={addVendor}>Cadastrar expositor</Button>
+  </>);
 
-    <Text accessibilityRole="header" style={ui.heading}>{listingId ? 'Vaga' : requestedSection === 'openings' ? 'Anúncios' : vendorMode ? 'Minhas inscrições' : 'Expositores'}</Text>
+  return renderPage(<>
 
     {marketAdsPage && marketAdsId ? <Panel>
       {!!marketPhoto && <Image source={{ uri: photoUri(marketPhoto) }} resizeMode="cover" style={participationStyles.openingImage} />}
@@ -169,7 +202,7 @@ export function ParticipationHub({ marketId, initialSection = 'entries', listing
 
     {!listingId && vendorMode && !vendorMarketView && <View style={circuit.row}>
 
-      <Chip label="Anúncios" selected={requestedSection === 'openings'} onPress={() => switchSection('openings')} />
+      <Chip label="Buscar vagas" selected={requestedSection === 'openings'} onPress={() => switchSection('openings')} />
 
       <Chip label="Minhas inscrições" selected={requestedSection === 'entries'} onPress={() => switchSection('entries')} />
 
@@ -340,7 +373,7 @@ export function ParticipationHub({ marketId, initialSection = 'entries', listing
       {filteredEntries.length === 0 && <Text style={ui.body}>Nenhuma inscrição para este filtro.</Text>}
 
       {[...groups].map(([key, items]) => <ParticipationCard key={key} items={items} saved={refresh} openVendor={openVendor}
-
+        focusDay={fromAgenda ? listingDay : undefined}
         allowApproval={!listingId || (openings[0].state === 'open' && !openings[0].ended && !openings[0].removed)} />)}
 
     </>}
@@ -359,7 +392,7 @@ export function ParticipationHub({ marketId, initialSection = 'entries', listing
 
     </>}
 
-  </>;
+  </>);
 
 }
 
@@ -445,15 +478,16 @@ export function PendingApprovalTag({ count }: { count: number }) {
 
 }
 
-function ParticipationCard({ items, saved, allowApproval, openVendor }: {
+function ParticipationCard({ items, saved, allowApproval, openVendor, marketContext, openListing, focusDay }: {
 
   items: Participation[]; saved: () => void; allowApproval: boolean; openVendor: (id: string) => void;
+  marketContext?: boolean; openListing?: () => void; focusDay?: string;
 
 }) {
 
   const [manageDates, setManageDates] = useState(false);
 
-  const [showHistory, setShowHistory] = useState(false);
+  const [showHistory, setShowHistory] = useState(() => !!focusDay && items.some(date => date.day === focusDay && date.status === 'canceled'));
   const [showPendingDates, setShowPendingDates] = useState(false);
   const [showContact, setShowContact] = useState(false);
 
@@ -480,6 +514,7 @@ function ParticipationCard({ items, saved, allowApproval, openVendor }: {
   const pending = items.filter(date => date.status === 'applied' || date.status === 'invited');
 
   const confirmed = items.filter(date => date.status === 'confirmed');
+  const visibleConfirmed = confirmed.length === 1 || manageDates ? confirmed : confirmed.filter(date => date.day === focusDay);
 
   const history = items.filter(date => date.status === 'canceled' || date.status === 'withdrawn' || date.status === 'declined');
 
@@ -493,7 +528,7 @@ function ParticipationCard({ items, saved, allowApproval, openVendor }: {
 
     {item.opening_title && item.opening_title !== item.market && <Text style={ui.label}>{item.opening_title}</Text>}
 
-    <Text style={ui.body}>{item.market}</Text>
+    {!marketContext && <Text style={ui.body}>{item.market}</Text>}
 
     {(item.recurring || items.length > 1 || item.scope_days.length > 1) &&
 
@@ -557,7 +592,7 @@ function ParticipationCard({ items, saved, allowApproval, openVendor }: {
 
     </Button>}
 
-    {(confirmed.length === 1 || manageDates) && confirmed.map(date => <View key={date.id} style={participationStyles.entrySection}>
+    {visibleConfirmed.map(date => <View key={date.id} style={participationStyles.entrySection}>
 
       <Text style={ui.label}>{displayDate(date.day)}</Text>
 
@@ -582,6 +617,8 @@ function ParticipationCard({ items, saved, allowApproval, openVendor }: {
       {!!date.decision_note && <Text style={ui.small}>{date.decision_note}</Text>}
 
     </View>)}
+
+    {openListing && <Button variant="secondary" onPress={openListing}>Ver vaga</Button>}
 
   </Panel>;
 
@@ -693,9 +730,10 @@ function EntryActions({ item, saved, allowApproval }: { item: Participation; sav
 
 }
 
-function BatchForm({ selected, cancel, done }: {
+function BatchForm({ selected, cancel, done, renderPage }: {
 
   selected: { opening: Opening }; cancel: () => void; done: () => void;
+  renderPage: RenderPage;
 
 }) {
 
@@ -746,9 +784,7 @@ function BatchForm({ selected, cancel, done }: {
 
   }
 
-  return <>
-
-    <Text accessibilityRole="header" style={ui.heading}>Inscrever negócio</Text>
+  return renderPage(<>
 
     <Text style={ui.label}>Feira</Text>
 
@@ -790,9 +826,7 @@ function BatchForm({ selected, cancel, done }: {
 
     <Button busy={busy} disabled={!vendor || !chosen.length} onPress={() => void submit()}>Enviar inscrição</Button>
 
-    <Button variant="secondary" disabled={busy} onPress={cancel}>Cancelar</Button>
-
-  </>;
+  </>, { title: 'Inscrever negócio', back: <IconButton name="arrow-left" label="Voltar" onPress={cancel} disabled={busy} /> });
 
 }
 
@@ -859,7 +893,6 @@ export function OpeningEditor({ date, marketId, marketName, existing, done, canc
 
   return <>
 
-    <Text accessibilityRole="header" style={ui.heading}>{existing ? 'Editar vaga' : 'Criar vaga para expositor'}</Text>
 
     <Text style={ui.sectionTitle}>{marketName}</Text>
 

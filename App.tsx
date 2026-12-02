@@ -2,28 +2,29 @@ import { DefaultCityContext } from './src/circuito-preferences';
 import { MapScrollView } from './src/map-gestures';
 import { StatusBar } from 'expo-status-bar';
 
-import { useCallback, useEffect, useRef, useState, type ComponentRef } from 'react';
+import { useCallback, useEffect, useRef, useState, type ComponentRef, type ReactNode } from 'react';
 
-import { ActivityIndicator, BackHandler, Image, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, BackHandler, Image, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 
 import { api, configured, errorMessage, googleLoginEnabled, guestPreview, type AccountRole, type Kind, type Market, type MarketDate, type Opening, type OpeningCategory, type Profile, type VisitFilters } from './src/circuito-api';
 
-import { AdminRoster, CategoryBrowser, Dashboard, Explore, EntityDetail, OwnedProfiles, ProfileEditor, ScheduleEditor, type DashboardSection, type ManageMarket, type RosterFilter } from './src/circuito-markets';
+import { CategoryBrowser, Explore, EntityDetail, MyBusinesses, MyMarkets, ProfileEditor, ScheduleEditor, VendorAgenda, type AgendaSelection, type ManageMarket, type RosterFilter, type RosterSection } from './src/circuito-markets';
 
 import { readDevicePoint } from './src/circuito-location';
 
 import { OpeningEditor, ParticipationHub } from './src/circuito-participation';
 
-import { CityField, openUrl, Panel, PhoneField } from './src/circuito-ui';
+import { CityField, openUrl, Panel, PhoneField, type RenderPage } from './src/circuito-ui';
 
 import { normalizePhone, type Account, type City } from './src/model';
 
 import { Button, color, Empty, ErrorText, Field, Icon, IconButton, SectionHeading, Sheet, styles as ui, type IconName } from './src/ui';
 
-type Tab = 'explore' | 'profile' | 'account' | 'calendar' | 'ads' | 'roster';
-type RosterPage = { type: 'roster'; kind: 'market'; id: string; dateId?: string; filter?: RosterFilter };
+type Tab = 'explore' | 'markets' | 'account' | 'calendar' | 'ads';
+type RosterPage = { type: 'roster'; kind: 'market'; id: string; section: RosterSection; filter?: RosterFilter };
+type Navigation = { tab: Tab; stacks: Partial<Record<Tab, Page[]>> };
 
 type Page =
 
@@ -38,22 +39,19 @@ type Page =
   | { type: 'opening'; date: Pick<MarketDate, 'id' | 'day'>; marketId: string; marketName: string; opening?: Opening; specificDateOnly?: boolean; initialCategory?: OpeningCategory }
 
   | { type: 'participations'; marketId: string; section: 'openings' | 'entries'; listingId?: string; listingDay?: string }
-  | { type: 'categories' };
+  | { type: 'categories' | 'businesses' };
 
-const tabs: { id: Tab; label: string; icon: IconName }[] = [
-
-  { id: 'explore', label: 'Feiras próximas', icon: 'map-marker-radius-outline' },
-
-  { id: 'ads', label: 'Anúncios', icon: 'bullhorn-outline' },
-  { id: 'calendar', label: 'Calendário', icon: 'calendar-month-outline' },
-
-
-  { id: 'roster', label: 'Elenco', icon: 'account-group-outline' },
-  { id: 'profile', label: 'Meu perfil', icon: 'storefront-outline' },
-
-  { id: 'account', label: 'Minha conta', icon: 'account-circle-outline' },
-
+const tabs: { id: Tab; label: string; icon: IconName; role?: AccountRole }[] = [
+  { id: 'explore', label: 'Feiras', icon: 'map-marker-radius-outline' },
+  { id: 'ads', label: 'Anúncios', icon: 'bullhorn-outline', role: 'vendor' },
+  { id: 'calendar', label: 'Agenda', icon: 'calendar-month-outline', role: 'vendor' },
+  { id: 'markets', label: 'Minhas feiras', icon: 'storefront-outline', role: 'admin' },
+  { id: 'account', label: 'Conta', icon: 'account-circle-outline' },
 ];
+const homeTab: Record<AccountRole, Tab> = { admin: 'markets', vendor: 'calendar', consumer: 'explore' };
+const tabTitles: Record<Tab, string> = {
+  explore: 'Feiras próximas', ads: 'Anúncios', calendar: 'Agenda', markets: 'Minhas feiras', account: 'Minha conta',
+};
 
 const roles: { id: AccountRole; label: string; description: string; icon: IconName }[] = [
 
@@ -64,6 +62,24 @@ const roles: { id: AccountRole; label: string; description: string; icon: IconNa
   { id: 'consumer', label: 'Consumidor', description: 'Explore feiras e conheça os expositores.', icon: 'map-marker-radius-outline' },
 
 ];
+
+function currentPageTitle(tab: Tab, page: Page | undefined, role: AccountRole | null | undefined): string {
+  if (!page) return tabTitles[tab];
+  switch (page.type) {
+    case 'detail': return page.kind === 'market' ? 'Feira' : 'Perfil do expositor';
+    case 'roster':
+      return { overview: 'Gerenciar feira', dates: 'Datas da feira', exhibitors: 'Expositores' }[page.section];
+    case 'profile':
+      if (page.kind === 'market') return page.profile ? 'Editar feira' : 'Cadastrar feira';
+      return page.profile ? 'Editar expositor' : 'Cadastrar expositor';
+    case 'schedule': return 'Agenda semanal';
+    case 'date': return page.date ? 'Editar data da feira' : 'Nova data da feira';
+    case 'opening': return page.opening ? 'Editar vaga' : 'Criar vaga para expositor';
+    case 'participations': return page.listingId ? 'Vaga' : page.section === 'openings' || role === 'vendor' ? 'Anúncios' : 'Expositores';
+    case 'categories': return 'Categorias';
+    case 'businesses': return 'Meus negócios';
+  }
+}
 
 function initialProfilePages(): Page[] {
   if (!configured || typeof window === 'undefined') return [];
@@ -86,11 +102,9 @@ function ComaBem() {
 
   const [ready, setReady] = useState(false);
 
-  const [tab, setTab] = useState<Tab>('explore');
-
-  const [stack, setStack] = useState<Page[]>(initialProfilePages);
-  const [dashboardSection, setDashboardSection] = useState<DashboardSection>('profiles');
-  const [rosterSelection, setRosterSelection] = useState<{ marketId?: string; dateId?: string }>({});
+  const [navigation, setNavigation] = useState<Navigation>(() => ({ tab: 'explore', stacks: { explore: initialProfilePages() } }));
+  const [marketDates, setMarketDates] = useState<Record<string, { id?: string; day?: string }>>({});
+  const [agendaSelection, setAgendaSelection] = useState<AgendaSelection>({ status: 'roster' });
 
   const [modal, setModal] = useState<'login' | 'delete' | 'role'>();
 
@@ -119,12 +133,15 @@ function ComaBem() {
 
   const accountId = useRef<string | undefined>(undefined);
 
+  const { tab, stacks } = navigation;
+  const stack = stacks[tab] ?? [];
   const page = stack.at(-1);
   const registeringProfile = page?.type === 'profile' && !page.profile;
+  const editing = page?.type === 'profile' || page?.type === 'schedule' || page?.type === 'date' || page?.type === 'opening';
 
   const needsRole = !!account && !role;
-
-  const canParticipate = role === 'admin' || role === 'vendor';
+  const showHeader = configured && ready && !needsRole;
+  const showNavigation = showHeader && !editing;
 
   const exploreVisible = configured && ready && !needsRole && tab === 'explore' && !page;
 
@@ -158,9 +175,9 @@ function ComaBem() {
 
   useEffect(() => {
 
-    if (exploreVisible && !canParticipate && !filters.city && !locationStarted.current) void locate();
+    if (exploreVisible && role !== 'vendor' && !filters.city && !locationStarted.current) void locate();
 
-  }, [exploreVisible, canParticipate, locate, filters.city]);
+  }, [exploreVisible, role, locate, filters.city]);
 
   function chooseCity(city?: City) {
 
@@ -178,17 +195,18 @@ function ComaBem() {
 
     if (accountId.current !== current?.id) {
 
+      const previousAccount = accountId.current;
       accountId.current = current?.id;
 
       setRole(undefined);
-      setDashboardSection('profiles');
-      setRosterSelection({});
+      setMarketDates({});
+      setAgendaSelection({ status: 'roster' });
       setDefaultCity(undefined);
       setFilters({ radius: 50 });
 
       setRoleError('');
 
-      if (!current) { setStack([]); setTab('explore'); }
+      if (!current || previousAccount) setNavigation({ tab: 'explore', stacks: {} });
 
       setRevision(value => value + 1);
 
@@ -198,7 +216,11 @@ function ComaBem() {
 
     setReady(true);
     const message = api.consumeOAuthError();
-    if (message) { setNotice(message); setTab('account'); setModal('login'); }
+    if (message) {
+      setNotice(message);
+      setNavigation({ tab: 'account', stacks: {} });
+      setModal('login');
+    }
 
   }), []);
 
@@ -210,7 +232,15 @@ function ComaBem() {
 
     let active = true;
 
-    api.accountProfile().then(value => { if (active) { setRole(value.name && value.phone ? value.role : null); setDefaultCity(value.city ?? undefined); if (value.city) chooseCity(value.city); } })
+    api.accountProfile().then(value => {
+      if (!active) return;
+      const activeRole = value.name && value.phone ? value.role : null;
+      setRole(activeRole);
+      setDefaultCity(value.city ?? undefined);
+      if (value.city) chooseCity(value.city);
+      if (activeRole) setNavigation(current => current.stacks[current.tab]?.length
+        ? current : { ...current, tab: homeTab[activeRole] });
+    })
 
       .catch(async failure => {
         if (!active) return;
@@ -221,8 +251,7 @@ function ComaBem() {
           if (accountId.current === signedInId) {
             setAccount(null);
             setRole(undefined);
-            setStack([]);
-            setTab('account');
+            setNavigation({ tab: 'account', stacks: {} });
             setRoleError('');
             setNotice('Sua sessão expirou. Entre novamente com seu e-mail.');
           }
@@ -247,7 +276,13 @@ function ComaBem() {
     }).catch(() => {});
     return () => {active=false;};
   }, [role, revision]);
-  const back = useCallback(() => setStack(values => values.slice(0, -1)), []);
+  const setStack = useCallback((update: (pages: Page[]) => Page[]) => {
+    setNavigation(current => ({
+      ...current,
+      stacks: { ...current.stacks, [current.tab]: update(current.stacks[current.tab] ?? []) },
+    }));
+  }, []);
+  const back = useCallback(() => setStack(values => values.slice(0, -1)), [setStack]);
   const scrollToTop = useCallback(() => scroll.current?.scrollTo({ y: 0, animated: false }), []);
 
   useEffect(() => {
@@ -260,20 +295,27 @@ function ComaBem() {
 
   }, [back, stack.length, registeringProfile]);
 
-  useEffect(scrollToTop, [scrollToTop, tab, page, dashboardSection]);
+  useEffect(scrollToTop, [scrollToTop, tab, page]);
 
   function push(next: Page) { setNotice(''); setStack(value => [...value, next]); }
 
   function open(kind: Kind, id: string) { push({ type: 'detail', kind, id }); }
 
   function showRoster(id: string, dateId?: string, filter?: RosterFilter) {
-    push({ type: 'roster', kind: 'market', id, dateId, filter });
+    if (dateId) setMarketDates(current => ({ ...current, [id]: { id: dateId } }));
+    push({ type: 'roster', kind: 'market', id, section: 'exhibitors', filter });
   }
 
-  function updateRoster(options: Partial<Pick<RosterPage, 'dateId' | 'filter'>>) {
+  function openMarketManager(id: string, pendingDay?: string) {
+    if (pendingDay) setMarketDates(current => ({ ...current, [id]: { day: pendingDay } }));
+    push({ type: 'roster', kind: 'market', id, section: pendingDay ? 'exhibitors' : 'overview',
+      filter: pendingDay ? { status: 'applied' } : undefined });
+  }
+
+  function updateRoster(filter: RosterFilter) {
     setStack(pages => {
       const active = pages.at(-1);
-      return active?.type === 'roster' ? [...pages.slice(0, -1), { ...active, ...options }] : pages;
+      return active?.type === 'roster' ? [...pages.slice(0, -1), { ...active, filter }] : pages;
     });
   }
 
@@ -295,7 +337,11 @@ function ComaBem() {
     }
   }, [ready]);
 
-  function changeTab(next: Tab) { setStack([]); setNotice(''); setTab(next); }
+  function changeTab(next: Tab) {
+    setNotice('');
+    setNavigation(current => current.tab === next
+      ? { tab: next, stacks: { ...current.stacks, [next]: [] } } : { ...current, tab: next });
+  }
 
   function changed() { setRevision(value => value + 1); }
 
@@ -308,12 +354,12 @@ function ComaBem() {
     chooseCity(city);
 
     setRole(value);
-    setDashboardSection('profiles');
-    setRosterSelection({});
+    setMarketDates({});
+    setAgendaSelection({ status: 'roster' });
 
     setModal(undefined);
-
-    changeTab('explore');
+    setNotice('');
+    setNavigation({ tab: homeTab[value], stacks: {} });
 
     changed();
 
@@ -325,142 +371,110 @@ function ComaBem() {
 
   }
 
+  const activeRoleLabel = role === 'admin' ? 'Organizador' : roles.find(item => item.id === role)?.label;
+  const renderPage: RenderPage = (body, header) => <>
+    {showHeader && <PageHeader title={header?.title ?? currentPageTitle(tab, page, role)}
+      back={header?.back ?? (page && <IconButton name="arrow-left" label="Voltar" onPress={back} />)}
+      roleLabel={showNavigation ? activeRoleLabel : undefined} switchRole={() => setModal('role')} />}
+    <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+      <MapScrollView ref={scroll} keyboardShouldPersistTaps="handled" style={styles.flex}
+        contentContainerStyle={[styles.content, page?.type === 'detail' && { paddingHorizontal: 0, paddingTop: 0 }]}>
+        {!!notice && <Text accessibilityLiveRegion="polite" style={styles.notice}>{notice}</Text>}
+        {body}
+      </MapScrollView>
+    </KeyboardAvoidingView>
+  </>;
+
   function participations(marketId?: string, section?: 'openings' | 'entries', listingId?: string, listingDay?: string) {
 
     return account ? <ParticipationHub key={(listingId ?? marketId ?? 'all') + '/' + (section ?? 'entries')} marketId={marketId} initialSection={section} vendorMode={role === 'vendor'}
 
       openMarket={id => open('market',id)} openVendor={id => open('vendor',id)} listingId={listingId} listingDay={listingDay} revision={revision} onChange={changed}
 
+      renderPage={renderPage} addVendor={() => push({ type: 'profile', kind: 'vendor' })}
       editOpening={opening => push({ type: 'opening', date: { id: opening.occurrence_id, day: opening.day }, marketId: opening.market_id, marketName: opening.market, opening })} /> :
 
-      gated('Participações', 'Entre para gerenciar inscrições, vagas e convites.');
+      renderPage(gated('Participações', 'Entre para gerenciar inscrições, vagas e convites.'));
 
   }
 
-  let screen;
+  function renderScreen() {
+    if (!configured) return renderPage(<Empty title="ComaBem ainda não está configurado"
+      body="Configure a conexão com o projeto Supabase do ComaBem para abrir a prévia." />);
+    if (!ready) return renderPage(<SplashScreen />);
+    if (needsRole) return renderPage(roleError ? <>
+      <ErrorText>{roleError}</ErrorText>
+      <Button variant="secondary" onPress={() => { setRoleError(''); setRoleAttempt(value => value + 1); }}>Tentar novamente</Button>
+    </> : role === null ? <RolePicker selected={roleSelected} /> : <ActivityIndicator color={color.green} />);
 
-  if (!configured) screen = <Empty title="ComaBem ainda não está configurado"
-
-    body="Configure a conexão com o projeto Supabase do ComaBem para abrir a prévia." />;
-
-  else if (!ready) screen = <SplashScreen />;
-
-  else if (needsRole) screen = roleError ? <>
-
-    <ErrorText>{roleError}</ErrorText>
-
-    <Button variant="secondary" onPress={() => { setRoleError(''); setRoleAttempt(value => value + 1); }}>Tentar novamente</Button>
-
-  </> : role === null ? <RolePicker selected={roleSelected} /> : <ActivityIndicator color={color.green} />;
-
-  else if (page?.type === 'detail' || page?.type === 'roster') screen = <EntityDetail key={page.type + page.kind + page.id}
-
-    kind={page.kind} id={page.id} signedIn={!!account} vendorMode={role === 'vendor'} adminMode={role === 'admin'}
-    roster={page.type === 'roster' ? {
-      showHeader: true, dateId: page.dateId, chooseDate: dateId => updateRoster({ dateId }),
-      details: page.filter ? { filter: page.filter, changeFilter: filter => updateRoster({ filter }) } : undefined,
-    } : undefined}
-
-    back={page.type === 'detail' ? back : undefined}
-
-    revision={revision} login={guestPreview ? undefined : login} open={open} edit={profile => push({ type: 'profile', kind: page.kind, profile })}
-
-    showRoster={showRoster}
-
-    showListing={(marketId, listingId, listingDay) => push({ type: 'participations', marketId, section: 'openings', listingId, listingDay })}
-
-    showParticipations={(marketId, section) => push({ type: 'participations', marketId, section })}
-
-    manage={manageMarket} />;
-
-  else if (page?.type === 'profile') screen = <ProfileEditor initial={page.profile} kind={page.kind} cancel={back} scrollToTop={scrollToTop} deleted={() => {
-
-    changed();
-
-    changeTab('profile');
-
-    setNotice('Negócio excluído.');
-
-  }} done={id => {
-
-    changed();
-
-    if (page.profile) { back(); setNotice('Cadastro atualizado.'); }
-
-    else setStack(values => [...values.slice(0, -1), { type: 'detail', kind: page.kind, id }]);
-
-  }} />;
-
-  else if (page?.type === 'schedule' || page?.type === 'date') screen = <ScheduleEditor market={page.market} date={page.date}
-
-    repeating={page.type === 'schedule'} cancel={back} done={() => saved('Agenda salva.')} />;
-
-  else if (page?.type === 'opening') screen = <OpeningEditor date={page.date} marketId={page.marketId} marketName={page.marketName} existing={page.opening} specificDateOnly={page.specificDateOnly} initialCategory={page.initialCategory}
-
-    cancel={back} done={() => saved('Vaga salva.')} />;
-
-  else if (page?.type === 'participations') screen = participations(page.marketId, page.section, page.listingId, page.listingDay);
-
-  else if (page?.type === 'categories') screen = <CategoryBrowser choose={category => {
-    setFilters(current => ({ ...current, category }));
-    back();
-  }} />;
-
-  else if (tab === 'profile' && canParticipate) screen = <OwnedProfiles key={role} kind={role === 'admin' ? 'market' : 'vendor'} revision={revision} open={open}
-
-    edit={kind => push({ type: 'profile', kind })} />;
-
-  else if (tab === 'roster' && role === 'admin') screen = <AdminRoster revision={revision} selected={rosterSelection.marketId}
-    select={marketId => setRosterSelection(current => current.marketId === marketId ? current : { marketId })}
-    add={() => push({ type: 'profile', kind: 'market' })}
-    renderRoster={id => <EntityDetail key={id} kind="market" id={id} signedIn={!!account} adminMode revision={revision}
-      roster={{ dateId: rosterSelection.marketId === id ? rosterSelection.dateId : undefined,
-        chooseDate: dateId => setRosterSelection({ marketId: id, dateId }) }}
-      open={open} edit={profile => push({ type: 'profile', kind: 'market', profile })}
+    if (page?.type === 'detail' || page?.type === 'roster') return renderPage(<EntityDetail key={page.type + page.kind + page.id}
+      kind={page.kind} id={page.id} signedIn={!!account} vendorMode={role === 'vendor'} adminMode={role === 'admin'}
+      roster={page.type === 'roster' ? {
+        section: page.section, dateId: marketDates[page.id]?.id, day: marketDates[page.id]?.day,
+        chooseDate: dateId => setMarketDates(current => ({ ...current, [page.id]: { id: dateId } })),
+        openSection: section => push({ ...page, section, filter: undefined }),
+        details: page.filter ? { filter: page.filter, changeFilter: updateRoster } : undefined,
+      } : undefined}
+      revision={revision} login={guestPreview ? undefined : login} open={open}
+      edit={profile => push({ type: 'profile', kind: page.kind, profile })}
       showRoster={showRoster}
       showListing={(marketId, listingId, listingDay) => push({ type: 'participations', marketId, section: 'openings', listingId, listingDay })}
       showParticipations={(marketId, section) => push({ type: 'participations', marketId, section })}
-      manage={manageMarket} />} />;
-  else if (tab === 'account') screen = <>
+      manage={manageMarket} changed={changed} />);
 
-    <Text accessibilityRole="header" style={ui.heading}>Minha conta</Text>
+    if (page?.type === 'profile') return <ProfileEditor initial={page.profile} kind={page.kind} cancel={back}
+      scrollToTop={scrollToTop} renderPage={renderPage} deleted={() => {
+        changed();
+        const wasMarket = page.kind === 'market';
+        setNavigation({ tab: wasMarket ? 'markets' : 'account',
+          stacks: wasMarket ? {} : { account: [{ type: 'businesses' }] } });
+        setNotice(wasMarket ? 'Feira excluída.' : 'Negócio excluído.');
+      }} done={id => {
+        changed();
+        if (page.profile) { back(); setNotice('Cadastro atualizado.'); }
+        else setStack(values => [...values.slice(0, -1), page.kind === 'market'
+          ? { type: 'roster', kind: 'market', id, section: 'overview' }
+          : { type: 'detail', kind: 'vendor', id }]);
+      }} />;
 
-    {account ? <Panel>
+    if (page?.type === 'schedule' || page?.type === 'date') return renderPage(
+      <ScheduleEditor market={page.market} date={page.date} repeating={page.type === 'schedule'}
+        cancel={back} done={() => saved('Agenda salva.')} />);
+    if (page?.type === 'opening') return renderPage(<OpeningEditor date={page.date} marketId={page.marketId}
+      marketName={page.marketName} existing={page.opening} specificDateOnly={page.specificDateOnly} initialCategory={page.initialCategory}
+      cancel={back} done={() => saved('Vaga salva.')} />);
+    if (page?.type === 'participations') return participations(page.marketId, page.section, page.listingId, page.listingDay);
+    if (page?.type === 'categories') return renderPage(<CategoryBrowser choose={category => {
+      setFilters(current => ({ ...current, category }));
+      back();
+    }} />);
+    if (page?.type === 'businesses' && role === 'vendor') return renderPage(<MyBusinesses revision={revision}
+      open={id => open('vendor', id)} add={() => push({ type: 'profile', kind: 'vendor' })} />);
 
-      <Text style={ui.body}>{account.email}</Text>
+    if (tab === 'markets' && role === 'admin') return renderPage(<MyMarkets revision={revision} manage={openMarketManager}
+      add={() => push({ type: 'profile', kind: 'market' })} />);
+    if (tab === 'account') return renderPage(<>
+      {account ? <Panel>
+        <Text style={ui.body}>{account.email}</Text>
+        {role === 'vendor' && <Button variant="secondary" icon="storefront-outline"
+          onPress={() => push({ type: 'businesses' })}>Meus negócios</Button>}
+        <Button variant="secondary" icon="logout" onPress={() => void api.signOut()
+          .then(() => setNotice('Você saiu da conta.')).catch(failure => setNotice(errorMessage(failure)))}>Sair da conta</Button>
+        <Button variant="danger" icon="delete-outline" onPress={() => setModal('delete')}>Excluir minha conta</Button>
+      </Panel> : guestPreview ? <Text style={ui.body}>Nesta prévia pública, você pode explorar feiras e expositores.</Text> :
+        <Button onPress={login}>Entrar ou criar conta</Button>}
+      {process.env.EXPO_PUBLIC_CIRCUITO_PRIVACY_URL && <Button variant="secondary"
+        onPress={() => openUrl(process.env.EXPO_PUBLIC_CIRCUITO_PRIVACY_URL ?? '')}>Política de privacidade</Button>}
+    </>);
+    if (tab === 'ads' && role === 'vendor') return participations(undefined, 'openings');
+    if (tab === 'calendar' && role === 'vendor') return renderPage(<VendorAgenda revision={revision}
+      selection={agendaSelection} select={setAgendaSelection}
+      add={() => push({ type: 'profile', kind: 'vendor' })}
+      listing={(marketId, listingId, listingDay) => push({ type: 'participations', marketId, listingId, listingDay, section: 'entries' })} />);
 
-      <Text style={ui.label}>{roles.find(item => item.id === role)?.label}</Text>
-
-      <Button variant="secondary" onPress={() => setModal('role')}>Trocar de perfil</Button>
-
-      <Button variant="secondary" icon="logout" onPress={() => void api.signOut()
-
-        .then(() => setNotice('Você saiu da conta.')).catch(failure => setNotice(errorMessage(failure)))}>Sair da conta</Button>
-
-      <Button variant="danger" icon="delete-outline" onPress={() => setModal('delete')}>Excluir minha conta</Button>
-
-    </Panel> : guestPreview ? <Text style={ui.body}>Nesta prévia pública, você pode explorar feiras e expositores.</Text> :
-
-      <Button onPress={login}>Entrar ou criar conta</Button>}
-
-    {process.env.EXPO_PUBLIC_CIRCUITO_PRIVACY_URL && <Button variant="secondary"
-
-      onPress={() => openUrl(process.env.EXPO_PUBLIC_CIRCUITO_PRIVACY_URL ?? '')}>Política de privacidade</Button>}
-
-  </>;
-
-  else if (tab === 'ads' && canParticipate) screen = participations(undefined, 'openings');
-  else if ((tab === 'explore' || tab === 'calendar') && canParticipate) screen = <Dashboard vendor={role === 'vendor'} revision={revision} open={open} calendarOnly={tab === 'calendar'} calendar={() => changeTab('calendar')}
-    section={dashboardSection} onSectionChange={setDashboardSection}
-    nearby={<Explore compact open={open} openCategories={() => push({ type: 'categories' })} filters={filters} change={setFilters}
-      chooseCity={chooseCity} locate={locate} locating={locating} locationError={locationError} revision={revision} />}
-    add={() => push({ type: 'profile', kind: role === 'vendor' ? 'vendor' : 'market' })}
-
-    listing={(marketId,listingId,listingDay) => push({ type: 'participations',marketId,listingId,listingDay,section: 'entries' })} />;
-
-  else screen = <Explore open={open} openCategories={() => push({ type: 'categories' })} filters={filters} change={setFilters} chooseCity={chooseCity}
-
-    locate={locate} locating={locating} locationError={locationError} revision={revision} />;
+    return renderPage(<Explore open={open} openCategories={() => push({ type: 'categories' })} filters={filters}
+      change={setFilters} chooseCity={chooseCity} locate={locate} locating={locating} locationError={locationError} revision={revision} />);
+  }
 
   return <DefaultCityContext.Provider value={defaultCity}><SafeAreaView style={styles.safe}>
 
@@ -469,33 +483,16 @@ function ComaBem() {
 
     <StatusBar style="dark" />
 
+    {renderScreen()}
 
+    {showNavigation && <View accessibilityRole="tablist" accessibilityLabel="Menu principal" style={styles.nav}>
+      {tabs.filter(item => !item.role || item.role === role).map(item => <Pressable key={item.id} accessibilityRole="tab" accessibilityLabel={item.label}
 
-    <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-
-      <MapScrollView ref={scroll} keyboardShouldPersistTaps="handled" style={styles.flex}
-        contentContainerStyle={[styles.content, page?.type === 'detail' && { paddingHorizontal: 0, paddingTop: 0 }]}>
-
-        {page && !needsRole && page.type !== 'detail' && !registeringProfile &&
-          <IconButton name="arrow-left" label="Voltar" onPress={back} />}
-
-        {!!notice && <Text accessibilityLiveRegion="polite" style={styles.notice}>{notice}</Text>}
-
-        {screen}
-
-      </MapScrollView>
-
-    </KeyboardAvoidingView>
-
-    {!page && configured && !needsRole && <View style={styles.nav}>{tabs.filter(item =>
-
-      (role === 'admin' || item.id !== 'roster') && (role === 'vendor' || item.id !== 'calendar') && (canParticipate || item.id !== 'ads') && item.id !== 'profile' && (canParticipate || item.id === 'explore' || item.id === 'account')).map(item => <Pressable key={item.id} accessibilityRole="tab"
-
-      accessibilityState={{ selected: tab === item.id }} onPress={() => changeTab(item.id)} style={styles.navItem}>
+      aria-selected={tab === item.id} onPress={() => changeTab(item.id)} style={styles.navItem}>
 
       <View style={[styles.navIcon, tab === item.id && styles.navIconActive]}><Icon name={item.icon} size={23} tint={tab === item.id ? color.green : color.muted} /></View>
 
-      <Text style={[styles.navLabel, tab === item.id && { fontWeight: '800', color: color.green }]}>{item.id === 'explore' && canParticipate ? 'Meu painel' : item.label}</Text>
+      <Text style={[styles.navLabel, tab === item.id && { fontWeight: '800', color: color.green }]}>{item.label}</Text>
 
     </Pressable>)}</View>}
 
@@ -509,12 +506,37 @@ function ComaBem() {
 
     {modal === 'delete' && <DeleteAccount close={() => setModal(undefined)} deleted={() => {
 
-      setModal(undefined); changeTab('explore'); setNotice('Conta excluída.');
+      setModal(undefined); setNavigation({ tab: 'explore', stacks: {} }); setNotice('Conta excluída.');
 
     }} />}
 
   </SafeAreaView></DefaultCityContext.Provider>;
 
+}
+
+function PageHeader({ title, back, roleLabel, switchRole }: {
+  title: string; back?: ReactNode; roleLabel?: string; switchRole: () => void;
+}) {
+  const { width } = useWindowDimensions();
+  const compact = width < 520;
+  const compactBack = compact && !!back;
+  return <View testID="page-header" style={[styles.roleBar, compact && styles.compactRoleBar]}>
+    {!compactBack && <Text allowFontScaling={false} style={[styles.brand, compact && styles.compactBrand]}>
+      Coma<Text style={styles.brandAccent}>Bem</Text>
+    </Text>}
+    <View style={[styles.pageTitleGroup, compactBack && styles.pageTitleLeading]}>
+      {back}
+      <Text accessibilityRole="header" accessibilityLabel={title} numberOfLines={2}
+        style={[styles.pageTitle, compact && styles.compactPageTitle, compactBack && styles.pageTitleLeft]}>
+        {title}
+      </Text>
+    </View>
+    {roleLabel && <Pressable accessibilityRole="button" accessibilityLabel={'Trocar de perfil. Perfil ativo: ' + roleLabel}
+      onPress={switchRole} style={({ pressed }) => [styles.roleButton, compact && styles.compactRoleButton, pressed && ui.pressed]}>
+      <Text numberOfLines={1} style={[styles.roleLabel, compact && styles.compactRoleLabel]}>{roleLabel}</Text>
+      <Icon name="chevron-down" size={compact ? 15 : 18} tint={color.green} />
+    </Pressable>}
+  </View>;
 }
 
 function SplashScreen() {
@@ -597,7 +619,7 @@ function RolePicker({ current, selected, cityChanged }: { current?: AccountRole;
       <Text style={[ui.body, { textAlign: 'center' }]}>Feiras, sabores e oportunidades em um só lugar.</Text>
     </View>}
 
-    <Text style={ui.body}>Você pode trocar de perfil quando quiser em Minha conta.</Text>
+    <Text style={ui.body}>Você pode trocar de perfil no topo da tela.</Text>
 
     <Field label="Seu nome" icon="account-outline" value={name} onChangeText={setName} />
 
@@ -687,9 +709,23 @@ const styles = StyleSheet.create({
   flex: { flex: 1 },
 
 
-  brandIcon: { width: 42, height: 42, borderRadius: 13 },
-
-  brand: { fontSize: 27, fontWeight: '900', color: color.green, letterSpacing: -0.8 },
+  roleBar: { width: '100%', maxWidth: 760, alignSelf: 'center', flexDirection: 'row', alignItems: 'center',
+    gap: 12, paddingHorizontal: 16, paddingVertical: 6, minHeight: 57, backgroundColor: color.white,
+    borderBottomWidth: 1, borderBottomColor: color.border },
+  compactRoleBar: { gap: 7, paddingHorizontal: 10 },
+  brand: { fontSize: 21, fontWeight: '900', color: color.ink, letterSpacing: -0.8, flexShrink: 0 },
+  compactBrand: { fontSize: 18 },
+  brandAccent: { color: color.green },
+  pageTitleGroup: { flex: 1, minWidth: 0, flexDirection: 'row', gap: 8, alignItems: 'center', justifyContent: 'center' },
+  pageTitleLeading: { justifyContent: 'flex-start' },
+  pageTitle: { minWidth: 0, flexShrink: 1, fontSize: 21, lineHeight: 25, fontWeight: '800', color: color.ink, textAlign: 'center' },
+  compactPageTitle: { fontSize: 17, lineHeight: 21 },
+  pageTitleLeft: { textAlign: 'left' },
+  roleButton: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', minHeight: 44, gap: 6,
+    maxWidth: '42%', paddingHorizontal: 12, borderRadius: 12, backgroundColor: color.light },
+  compactRoleButton: { paddingHorizontal: 8, gap: 4 },
+  roleLabel: { color: color.green, fontWeight: '700', flexShrink: 1 },
+  compactRoleLabel: { fontSize: 12 },
 
   content: { width: '100%', maxWidth: 760, alignSelf: 'center', paddingHorizontal: 16, paddingTop: 10, paddingBottom: 30, gap: 14 },
 

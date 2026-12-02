@@ -11,6 +11,8 @@ import { cityLabel, displayBrazilianPhone, displayDate, formatPrice, normalizeSe
 
 import { Avatar, Button, Chip, color, ErrorText, Field, Icon, type IconName, PickerField, SectionHeading, Sheet, styles as ui } from './ui';
 
+export type RenderPage = (body: ReactNode, header?: { title?: string; back?: ReactNode }) => ReactNode;
+
 export const categoryKeys = Object.keys(categories) as Category[];
 
 export const categoryIcons: Record<Category, IconName> = {
