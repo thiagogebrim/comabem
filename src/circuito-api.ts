@@ -82,8 +82,6 @@ const backendUrl = process.env.EXPO_PUBLIC_CIRCUITO_SUPABASE_URL;
 const backendKey = process.env.EXPO_PUBLIC_CIRCUITO_SUPABASE_PUBLISHABLE_KEY;
 export const guestPreview = process.env.EXPO_PUBLIC_CIRCUITO_GUEST_PREVIEW === '1';
 export const configured = guestPreview || Boolean(backendUrl && backendKey);
-export const inbox = Platform.OS === 'web' && /^http:\/\/(localhost|127\.0\.0\.1):56321\/?$/.test(backendUrl ?? '')
-  ? 'http://127.0.0.1:56324' : undefined;
 const instance = !guestPreview && backendUrl && backendKey ? createClient(backendUrl, backendKey, {
   auth: { storage: AsyncStorage, persistSession: true, ...oauthAuthOptions, autoRefreshToken: true },
 }) : undefined;
@@ -139,8 +137,7 @@ async function rpc<T>(operation: string, args: Record<string, unknown> = {}) {
   return data as T;
 }
 
-export const googleLoginEnabled = Platform.OS === 'web' && (process.env.EXPO_PUBLIC_CIRCUITO_GOOGLE_AUTH === '1' ||
-  (!inbox && process.env.EXPO_PUBLIC_CIRCUITO_GOOGLE_AUTH !== '0'));
+export const googleLoginEnabled = Platform.OS === 'web';
 
 export const api = {
   consumeOAuthError,
@@ -165,14 +162,6 @@ export const api = {
       else void instance.auth.stopAutoRefresh();
     });
     return () => { data.subscription.unsubscribe(); app?.remove(); };
-  },
-  async sendCode(email: string) {
-    const { error } = await client().auth.signInWithOtp({ email });
-    if (error) throw error;
-  },
-  async verify(email: string, token: string) {
-    const { error } = await client().auth.verifyOtp({ email, token, type: 'email' });
-    if (error) throw error;
   },
   async signOut() { const { error } = await client().auth.signOut(); if (error) throw error; },
   async deleteAccount() {
@@ -225,10 +214,10 @@ export const api = {
     return rpc<void>('remove_market_vendor', { p_date: date, p_vendor: vendor, p_all: all });
   },
   dashboard(offset = 0, marketId?: string, status?: ParticipationFilter, openingId?: string,
-    openingStatus: 'open' | 'closed' = 'open', openingDay?: string, openingEnd?: string, cityId?: number) {
-    return rpc<Dashboard>('dashboard', { p_offset: offset, p_market: marketId ?? null,
+    openingStatus: 'open' | 'closed' = 'open', openingDay?: string, openingEnd?: string, cityId?: number, category?: OpeningCategory) {
+    return rpc<Dashboard>(category ? 'category_dashboard' : 'dashboard', { p_offset: offset, p_market: marketId ?? null,
       p_entry_status: status ?? null, p_opening: openingId ?? null, p_opening_status: openingStatus,
-      p_opening_day: openingDay || null, p_opening_end: openingEnd || null, p_city: cityId ?? null });
+      p_opening_day: openingDay || null, p_opening_end: openingEnd || null, p_city: cityId ?? null, ...(category ? { p_category: category } : {}) });
   },
   listingMarkets() { return rpc<{ id: string; name: string; city_id: number }[]>('listing_markets'); },
   setOpeningState(id: string, action: 'open' | 'close' | 'remove') {

@@ -7,6 +7,7 @@ shadow_port = 56320
 [studio]
 port = 56323
 [local_smtp]
+enabled = false
 port = 56324
 [analytics]
 enabled = false
@@ -17,15 +18,8 @@ site_url = "http://127.0.0.1:4321"
 additional_redirect_urls = ["http://127.0.0.1:4321/", "http://localhost:4321/"]
 enable_signup = true
 [auth.email]
-enable_confirmations = true
-otp_length = 6
-otp_expiry = 600
-[auth.email.template.confirmation]
-subject = "Confirme seu e-mail no ComaBem"
-content_path = "./supabase/email-otp.html"
-[auth.email.template.magic_link]
-subject = "Seu código de acesso ao ComaBem"
-content_path = "./supabase/email-otp.html"
+enabled = false
+
 [functions.delete-account]
 verify_jwt = false
 

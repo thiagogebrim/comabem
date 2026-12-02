@@ -3,7 +3,7 @@ import { findAddress, reverseAddress } from './circuito-geocoding';
 import { useDefaultCity } from './circuito-preferences';
 import { useCallback, useEffect, useRef, useState, type ComponentRef, type ReactNode } from 'react';
 
-import { ActivityIndicator, Image, Pressable, ScrollView, Share, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Image, Pressable, ScrollView, Share, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 
 import { api, categories, errorMessage, type Category, type DateRosterListing, type Kind, type Market, type MarketDate, type Profile,
 
@@ -56,6 +56,7 @@ export function Explore({ open, openCategories, filters, change, chooseCity, loc
 }) {
 
   const [view, setView] = useState<'list' | 'map'>('list');
+  const { width: screenWidth } = useWindowDimensions();
 
   const [filtering, setFiltering] = useState(false);
   const [search, setSearch] = useState('');
@@ -122,10 +123,14 @@ export function Explore({ open, openCategories, filters, change, chooseCity, loc
       <ErrorText>{locationError}</ErrorText>
     </View> : <Panel>
 
-      <View style={brandStyles.hero}>
+      <View style={brandStyles.exploreBrandRow}>
+      <View style={[brandStyles.hero, { flex: 1, minWidth: 0 }]}>
         <View style={brandStyles.eyebrow}><Icon name="map-marker-radius-outline" size={16} tint={color.green} /><Text style={brandStyles.eyebrowText}>DESCUBRA PERTO DE VOCÊ</Text></View>
         <Text accessibilityRole="header" style={ui.heading}>Feiras próximas</Text>
         <Text style={ui.body}>Encontre feiras, sabores e experiências na sua região.</Text>
+      </View>
+      <Image source={require('../assets/comabem-artwork.png')} resizeMode="contain" accessibilityLabel="ComaBem"
+        style={{ width: screenWidth < 600 ? 76 : 136, height: screenWidth < 600 ? 110 : 154, flexShrink: 0 }} />
       </View>
 
       {locationControls}
@@ -192,6 +197,7 @@ export function Explore({ open, openCategories, filters, change, chooseCity, loc
 }
 
 const brandStyles = StyleSheet.create({
+  exploreBrandRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 },
   hero: { gap: 6, paddingVertical: 6 },
   eyebrow: { alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', gap: 5, backgroundColor: color.light,
     borderRadius: 14, paddingHorizontal: 9, paddingVertical: 5 },
@@ -950,7 +956,6 @@ function VendorGridCard({ item, open }: { item: Profile; open: () => void }) {
         </View>
       </View>
     </View>
-    <Text numberOfLines={1} style={{ color: color.ink, fontSize: 15, fontWeight: '800' }}>{categories[item.category]}</Text>
     {!!item.description && <Text numberOfLines={2} style={{ color: color.muted, fontSize: 13, lineHeight: 18 }}>{item.description}</Text>}
   </Pressable>;
 }
@@ -1771,6 +1776,7 @@ export function Dashboard({ vendor, revision, open, listing, add, calendarOnly =
 
 }) {
 
+  const { width: screenWidth } = useWindowDimensions();
   const [expanded, setExpanded] = useState(false);
   const [eventStatus,setEventStatus] = useState<'open'|'canceled'|undefined>('open');
   const [selectedDay, setSelectedDay] = useState<string>();
@@ -1819,9 +1825,17 @@ export function Dashboard({ vendor, revision, open, listing, add, calendarOnly =
 
   return <>
 
-    <Text style={ui.heading}>{calendarOnly ? 'Meu calendário' : 'Olá 👋'}</Text>
-    {!calendarOnly && <Text style={ui.body}>{vendor ? 'Acompanhe seus negócios, próximos eventos e feiras perto de você.' :
-      'Acompanhe suas feiras, agenda e oportunidades para expositores.'}</Text>}
+    {calendarOnly ? <Text style={ui.heading}>Meu calendário</Text> : <Panel>
+      <View style={brandStyles.exploreBrandRow}>
+        <View style={{ flex: 1, minWidth: 0, gap: 10 }}>
+          <Text accessibilityRole="header" style={ui.heading}>Olá 👋</Text>
+          <Text style={ui.body}>{vendor ? 'Acompanhe seus negócios, próximos eventos e feiras perto de você.' :
+            'Acompanhe suas feiras, agenda e oportunidades para expositores.'}</Text>
+        </View>
+        <Image source={require('../assets/comabem-artwork.png')} resizeMode="contain" accessibilityLabel="ComaBem"
+          style={{ width: screenWidth < 600 ? 76 : 136, height: screenWidth < 600 ? 110 : 154, flexShrink: 0 }} />
+      </View>
+    </Panel>}
 
     <NetworkState {...result} retry={result.reload} />
 

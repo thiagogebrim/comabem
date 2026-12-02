@@ -1,9 +1,9 @@
 import { useDefaultCity } from './circuito-preferences';
 import { useCallback, useState } from 'react';
 
-import { Image, StyleSheet, Text, View } from 'react-native';
+import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
 
-import { api, errorMessage, type MarketDate, type Opening, type OpeningCategory, type Participation,
+import { api, errorMessage, type Category, type MarketDate, type Opening, type OpeningCategory, type Participation,
 
   type ParticipationFilter } from './circuito-api';
 
@@ -47,6 +47,9 @@ export function ParticipationHub({ marketId, initialSection = 'entries', listing
 }) {
 
   const [page, setPage] = useState(0);
+  const [detailTab, setDetailTab] = useState<'details' | 'applications'>();
+  const [applicationFilter, setApplicationFilter] = useState<'pending' | 'confirmed' | 'all'>('pending');
+  const [categoryFilter, setCategoryFilter] = useState<Category>();
 
   const [requestedSection, setSection] = useState(initialSection);
 
@@ -80,9 +83,10 @@ export function ParticipationHub({ marketId, initialSection = 'entries', listing
 
   const openingEnd = searchByRange ? range.end : undefined;
 
-  const load = useCallback(() => api.dashboard(page * 60, effectiveMarket, entryStatus, listingId, openingStatus, openingDay, openingEnd, !listingId && !marketId && vendorMode && requestedSection === 'openings' ? filterCity?.id : undefined),
+  const activeCategory = !listingId && requestedSection === 'openings' ? categoryFilter : undefined;
+  const load = useCallback(() => api.dashboard(page * 60, effectiveMarket, entryStatus, listingId, openingStatus, openingDay, openingEnd, !listingId && !marketId && vendorMode && requestedSection === 'openings' ? filterCity?.id : undefined, activeCategory),
 
-    [effectiveMarket, listingId, page, entryStatus, openingDay, openingEnd, filterCity?.id, marketId, vendorMode, requestedSection, openingStatus]);
+    [effectiveMarket, listingId, page, entryStatus, openingDay, openingEnd, filterCity?.id, marketId, vendorMode, requestedSection, openingStatus, activeCategory]);
 
   const result = useResource(load, revision);
 
@@ -95,10 +99,13 @@ export function ParticipationHub({ marketId, initialSection = 'entries', listing
   const openings = result.value?.openings ?? [];
 
   const entries = result.value?.entries ?? [];
+  const pendingEntries = entries.filter(item => item.status === 'applied' || item.status === 'invited');
+  const activeDetailTab = detailTab ?? (pendingEntries.length > 0 ? 'applications' : 'details');
+  const filteredEntries = !listingId || applicationFilter === 'all' ? entries : applicationFilter === 'pending' ? pendingEntries : entries.filter(item => item.status === 'confirmed');
 
   const groups = new Map<string, Participation[]>();
 
-  for (const item of entries) {
+  for (const item of filteredEntries) {
 
     const key = item.series_id + '/' + item.vendor_id;
 
@@ -144,7 +151,7 @@ export function ParticipationHub({ marketId, initialSection = 'entries', listing
 
     {!listingId && marketId && <Text style={ui.body}>{marketOptions.value?.find(item => item.id === marketId)?.name}</Text>}
 
-    {vendorMode && canViewOpenings && !vendorMarketView && <View style={circuit.row}>
+    {!listingId && vendorMode && canViewOpenings && !vendorMarketView && <View style={circuit.row}>
 
       <Chip label="Anúncios" selected={section === 'openings'} onPress={() => switchSection('openings')} />
 
@@ -164,14 +171,27 @@ export function ParticipationHub({ marketId, initialSection = 'entries', listing
       </Sheet>}
     </>}
 
+    {!listingId && section === 'openings' && <CategoryField optional allLabel="Todas as categorias" value={categoryFilter}
+      onChange={value => { setCategoryFilter(value); setPage(0); }} />}
     <NetworkState {...result} retry={result.reload} />
+    {listingId && openings[0] && <>
+      <View style={participationStyles.detailSummary}>
+        <Text style={ui.sectionTitle}>{openings[0].title || openings[0].market}</Text>
+        <Text style={ui.small}>{openings[0].market} · {displayDate(listingDay ?? openings[0].day)}</Text>
+        <PendingApprovalTag count={openings[0].pending_approvals} />
+      </View>
+      <View style={circuit.row}>
+        <Chip label="Detalhes da vaga" selected={activeDetailTab === 'details'} onPress={() => setDetailTab('details')} />
+        <Chip label={`Inscrições (${new Set(entries.map(item => item.vendor_id)).size})`} selected={activeDetailTab === 'applications'} onPress={() => setDetailTab('applications')} />
+      </View>
+    </>}
 
     {!listingId && !vendorMode && section === 'openings' && <View style={circuit.row}>
       <Chip label="Abertos" selected={openingStatus === 'open'} onPress={() => { setOpeningStatus('open'); setPage(0); }} />
       <Chip label="Fechados" selected={openingStatus === 'closed'} onPress={() => { setOpeningStatus('closed'); setPage(0); }} />
     </View>}
 
-    {result.value && (listingId || section === 'openings') && <>
+    {result.value && (listingId ? activeDetailTab === 'details' : section === 'openings') && <>
 
       {!listingId && vendorMode && <>
 
@@ -220,7 +240,7 @@ export function ParticipationHub({ marketId, initialSection = 'entries', listing
             <Icon name={opening.category === 'any' ? 'shape-outline' : categoryIcons[opening.category]} size={34} tint={color.green} />
           </View></View>}
 
-        <Text accessibilityRole="header" style={ui.sectionTitle}>{opening.title || opening.market}</Text>
+        {!listingId && <Text accessibilityRole="header" style={ui.sectionTitle}>{opening.title || opening.market}</Text>}
         <CategoryTags values={[opening.category]} />
 
         <ProfileSummary item={opening.market_profile} showCategories={false} showInstagram={false} />
@@ -276,9 +296,14 @@ export function ParticipationHub({ marketId, initialSection = 'entries', listing
 
     </>}
 
-    {result.value && (listingId ? openings.length > 0 : section === 'entries') && <>
+    {result.value && (listingId ? openings.length > 0 && activeDetailTab === 'applications' : section === 'entries') && <>
 
-      <Text accessibilityRole="header" style={ui.sectionTitle}>Inscrições e convites</Text>
+      <Text accessibilityRole="header" style={ui.sectionTitle}>Inscrições</Text>
+      {listingId && <View style={circuit.row}>
+        <Chip label="Pendentes" selected={applicationFilter === 'pending'} onPress={() => setApplicationFilter('pending')} />
+        <Chip label="Confirmados" selected={applicationFilter === 'confirmed'} onPress={() => setApplicationFilter('confirmed')} />
+        <Chip label="Todas" selected={applicationFilter === 'all'} onPress={() => setApplicationFilter('all')} />
+      </View>}
 
       {!listingId && <View style={circuit.row}>
 
@@ -290,7 +315,7 @@ export function ParticipationHub({ marketId, initialSection = 'entries', listing
 
       </View>}
 
-      {entries.length === 0 && <Text style={ui.body}>Nenhuma participação para este filtro.</Text>}
+      {filteredEntries.length === 0 && <Text style={ui.body}>Nenhuma inscrição para este filtro.</Text>}
 
       {[...groups].map(([key, items]) => <ParticipationCard key={key} items={items} saved={refresh} openVendor={openVendor}
 
@@ -407,6 +432,8 @@ function ParticipationCard({ items, saved, allowApproval, openVendor }: {
   const [manageDates, setManageDates] = useState(false);
 
   const [showHistory, setShowHistory] = useState(false);
+  const [showPendingDates, setShowPendingDates] = useState(false);
+  const [showContact, setShowContact] = useState(false);
 
   const [cancelAll, setCancelAll] = useState(false);
 
@@ -438,8 +465,9 @@ function ParticipationCard({ items, saved, allowApproval, openVendor }: {
 
   return <Panel>
 
-    <ProfileSummary item={item.vendor_profile} />
-    <Button variant="secondary" onPress={() => openVendor(item.vendor_id)}>Ver expositor</Button>
+    <Pressable accessibilityRole="button" accessibilityLabel={`Ver expositor ${item.vendor_profile.name}`} onPress={() => openVendor(item.vendor_id)}>
+      <ProfileSummary item={item.vendor_profile} />
+    </Pressable>
 
     {item.opening_title && item.opening_title !== item.market && <Text style={ui.label}>{item.opening_title}</Text>}
 
@@ -449,7 +477,7 @@ function ParticipationCard({ items, saved, allowApproval, openVendor }: {
 
       <Text style={ui.label}>{item.recurring ? 'Participação recorrente' : 'Participação em várias datas'}</Text>}
 
-    {pending.map(date => <Panel key={date.id}>
+    {(showPendingDates ? pending : pending.slice(0, 1)).map(date => <View key={date.id} style={participationStyles.entrySection}>
 
       <StatusTag>{date.date_change === 'added' ? 'Convite para nova data' :
 
@@ -469,13 +497,19 @@ function ParticipationCard({ items, saved, allowApproval, openVendor }: {
 
       <EntryActions item={date} saved={saved} allowApproval={allowApproval} />
 
-    </Panel>)}
+    </View>)}
+    {pending.length > 1 && <Button variant="secondary" onPress={() => setShowPendingDates(value => !value)}>
+      {showPendingDates ? 'Mostrar menos datas pendentes' : `Ver mais ${pending.length - 1} datas pendentes`}
+    </Button>}
 
-    <Button variant="secondary" social="whatsapp" onPress={() => openUrl('https://wa.me/' + item.contact_phone)}>Falar no WhatsApp</Button>
+    {!!item.contact_phone && <>
+      <Button variant="secondary" icon="chat-outline" onPress={() => setShowContact(value => !value)}>{showContact ? 'Ocultar contato' : 'Contato do participante'}</Button>
+      {showContact && <Button variant="secondary" social="whatsapp" onPress={() => openUrl('https://wa.me/' + item.contact_phone)}>Falar no WhatsApp</Button>}
+    </>}
 
     {confirmed.length > 0 && <StatusTag>{confirmed.length === 1 ? 'Confirmada' : confirmed.length + ' datas confirmadas'}</StatusTag>}
 
-    {confirmed.length > 1 && <>
+    {confirmed.length > 1 && manageDates && <>
 
       <Button variant="danger" onPress={() => setCancelAll(true)}>Cancelar todas as participações</Button>
 
@@ -501,7 +535,7 @@ function ParticipationCard({ items, saved, allowApproval, openVendor }: {
 
     </Button>}
 
-    {(confirmed.length === 1 || manageDates) && confirmed.map(date => <Panel key={date.id}>
+    {(confirmed.length === 1 || manageDates) && confirmed.map(date => <View key={date.id} style={participationStyles.entrySection}>
 
       <Text style={ui.label}>{displayDate(date.day)}</Text>
 
@@ -509,7 +543,7 @@ function ParticipationCard({ items, saved, allowApproval, openVendor }: {
 
       <EntryActions item={date} saved={saved} allowApproval={allowApproval} />
 
-    </Panel>)}
+    </View>)}
 
     {history.length > 0 && !singleHistory && <Button variant="secondary" onPress={() => setShowHistory(value => !value)}>
 
@@ -609,7 +643,7 @@ function EntryActions({ item, saved, allowApproval }: { item: Participation; sav
 
     </View>}
 
-    {decision && <>
+    {decision && <Sheet title={decision === 'confirm' ? 'Confirmar participação' : decision === 'decline' ? 'Recusar inscrição' : 'Cancelar participação'} onClose={() => { if (!busy) setDecision(undefined); }}>
 
       {decision === 'confirm' && item.scope_days.length > 1 &&
 
@@ -631,7 +665,7 @@ function EntryActions({ item, saved, allowApproval }: { item: Participation; sav
 
       } onSave={() => void submit()} onCancel={() => setDecision(undefined)} />
 
-    </>}
+    </Sheet>}
 
   </>;
 
@@ -865,6 +899,8 @@ export function OpeningEditor({ date, marketId, marketName, existing, done, canc
 }
 
 const participationStyles = StyleSheet.create({
+  detailSummary: { gap: 6, paddingVertical: 8 },
+  entrySection: { gap: 10, paddingTop: 14, borderTopWidth: 1, borderTopColor: color.border },
   openingImage: { width: '100%', height: 176, borderRadius: 18, backgroundColor: color.light },
   openingPlaceholder: { width: '100%', height: 132, borderRadius: 18, alignItems: 'center', justifyContent: 'center', backgroundColor: '#DCE9FF' },
   openingIcon: { width: 68, height: 68, borderRadius: 24, backgroundColor: 'rgba(255,255,255,0.82)', alignItems: 'center', justifyContent: 'center' },

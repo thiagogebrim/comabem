@@ -7,7 +7,7 @@ import { ActivityIndicator, BackHandler, Image, KeyboardAvoidingView, Platform, 
 
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 
-import { api, configured, errorMessage, googleLoginEnabled, guestPreview, inbox, type AccountRole, type Category, type Kind, type Market, type MarketDate, type Opening, type Profile, type VisitFilters } from './src/circuito-api';
+import { api, configured, errorMessage, googleLoginEnabled, guestPreview, type AccountRole, type Category, type Kind, type Market, type MarketDate, type Opening, type Profile, type VisitFilters } from './src/circuito-api';
 
 import { AdminRoster, CategoryBrowser, Dashboard, Explore, EntityDetail, OwnedProfiles, ProfileEditor, ScheduleEditor } from './src/circuito-markets';
 
@@ -594,40 +594,8 @@ function RolePicker({ current, selected, cityChanged }: { current?: AccountRole;
 }
 
 function Login({ close }: { close: () => void }) {
-
-  const localInbox = inbox;
-
-  const [email, setEmail] = useState('');
-
-  const [sent, setSent] = useState('');
-
-  const [code, setCode] = useState('');
-
   const [busy, setBusy] = useState(false);
-
   const [error, setError] = useState('');
-
-  async function send(resend = false) {
-
-    const address = sent || email.trim().toLowerCase();
-
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(address)) return setError('Informe um e-mail válido.');
-
-    if (sent && !resend && code.length !== 6) return setError('Digite os seis dígitos do código.');
-
-    setBusy(true); setError('');
-
-    try {
-
-      if (sent && !resend) { await api.verify(sent, code); close(); }
-
-      else { await api.sendCode(address); setSent(address); setCode(''); }
-
-    } catch (failure) { setError(errorMessage(failure)); }
-
-    finally { setBusy(false); }
-
-  }
 
   async function google() {
     if (busy) return;
@@ -638,46 +606,16 @@ function Login({ close }: { close: () => void }) {
   }
 
   return <Sheet title="Entrar no ComaBem" onClose={() => { if (!busy) close(); }}>
-
     <View style={styles.loginBrand}>
       <Image source={require('./assets/comabem-artwork.png')} resizeMode="contain" accessibilityLabel="ComaBem" style={styles.loginLogo} />
       <Text style={ui.body}>Descubra o que está acontecendo nas feiras perto de você.</Text>
     </View>
-
-    {googleLoginEnabled && <>
+    {googleLoginEnabled ? <>
       <Text style={ui.body}>Use sua conta Google para entrar ou criar uma conta no ComaBem.</Text>
       <Button variant="secondary" icon="google" busy={busy} onPress={() => void google()}>Continuar com Google</Button>
-    </>}
-    {(localInbox || !googleLoginEnabled) && <>
-    {googleLoginEnabled && <SectionHeading>Acesso local de desenvolvimento</SectionHeading>}
-    {sent ? <>
-
-      <Text style={ui.body}>Informe o código enviado para {sent}.</Text>
-
-      <Field icon="shield-key-outline" label="Código de 6 dígitos" value={code} onChangeText={value => setCode(value.replace(/\D/g, ''))}
-
-        maxLength={6} keyboardType="number-pad" autoComplete="one-time-code" />
-
-    </> : <Field icon="email-outline" label="E-mail" value={email} onChangeText={setEmail} keyboardType="email-address" autoComplete="email"
-
-      autoCapitalize="none" autoCorrect={false} />}
-
-    <Button busy={busy} onPress={() => void send()}>{sent ? 'Confirmar código' : 'Enviar código'}</Button>
-
-    {sent && <>
-
-      {localInbox && <Button variant="secondary" onPress={() => openUrl(localInbox)}>Abrir caixa de entrada local</Button>}
-
-      <Button variant="secondary" disabled={busy} onPress={() => void send(true)}>Reenviar código</Button>
-
-      <Button variant="secondary" disabled={busy} onPress={() => { setSent(''); setError(''); }}>Trocar e-mail</Button>
-
-    </>}
-    </>}
+    </> : <Text style={ui.body}>Entre com Google na versão web do ComaBem.</Text>}
     <ErrorText>{error}</ErrorText>
-
   </Sheet>;
-
 }
 
 function DeleteAccount({ close, deleted }: { close: () => void; deleted: () => void }) {
