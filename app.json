@@ -1,7 +1,7 @@
 {
   "expo": {
     "name": "ComaBem",
-    "slug": "comabem",
+    "slug": "thiago20022002",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/comabem-icon.png",
@@ -19,7 +19,12 @@
         "foregroundImage": "./assets/comabem-adaptive.png"
       },
       "predictiveBackGestureEnabled": false,
-      "package": "app.circuito.feiras"
+      "package": "app.circuito.feiras",
+      "scheme": "app.circuito.feiras",
+      "permissions": [
+        "android.permission.ACCESS_COARSE_LOCATION",
+        "android.permission.ACCESS_FINE_LOCATION"
+      ]
     },
     "web": {
       "favicon": "./assets/comabem-favicon.png"
@@ -39,7 +44,14 @@
         {
           "locationWhenInUsePermission": "Use sua localização para encontrar feiras próximas."
         }
-      ]
-    ]
+      ],
+      "expo-web-browser"
+    ],
+    "extra": {
+      "eas": {
+        "projectId": "f2415387-f3bf-4a92-8999-5b12d8fda160"
+      }
+    },
+    "owner": "comabem"
   }
 }

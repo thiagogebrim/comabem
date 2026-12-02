@@ -1,9 +1,9 @@
-import { oauthAuthOptions, oauthRedirectTo, consumeOAuthError } from './circuito-oauth';
 import 'react-native-url-polyfill/auto';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { createClient, type Session } from '@supabase/supabase-js';
 import { AppState, Platform } from 'react-native';
 import { cityCenter } from './locations';
+import { consumeOAuthError, oauthAuthOptions, restoreGoogleSignIn, startGoogleSignIn } from './circuito-oauth';
 import type { Account, City, Point } from './model';
 
 export const categories = {
@@ -137,16 +137,11 @@ async function rpc<T>(operation: string, args: Record<string, unknown> = {}) {
   return data as T;
 }
 
-export const googleLoginEnabled = Platform.OS === 'web';
+export const googleLoginEnabled = Platform.OS === 'web' || Platform.OS === 'android';
 
 export const api = {
   consumeOAuthError,
-  async signInWithGoogle() {
-    const { error } = await client().auth.signInWithOAuth({ provider: 'google', options: {
-      redirectTo: oauthRedirectTo(), queryParams: { prompt: 'select_account' },
-    } });
-    if (error) throw error;
-  },
+  signInWithGoogle() { return startGoogleSignIn(client().auth); },
   cancelSeries(series: string, vendor: string) { return rpc<void>('cancel_series', {p_series:series,p_vendor:vendor}); },
   saveDefaultCity(city?: City) { return rpc<AccountProfile>('save_default_city', { p_city: city?.id ?? null }); },
   accountProfile() { return rpc<AccountProfile>('account_profile'); },
@@ -154,14 +149,20 @@ export const api = {
   saveAccountProfile(role: AccountRole, name: string, phone: string, city?: City) {
     return rpc<AccountProfile>('save_account_profile', { p_role: role, p_name: name, p_phone: phone, p_city: city?.id ?? null });
   },
-  subscribe(callback: (account: Account | null) => void) {
+  subscribe(callback: (account: Account | null) => void, onGoogleError: (error: unknown) => void) {
     if (!instance || guestPreview) { callback(null); return () => {}; }
     const { data } = instance.auth.onAuthStateChange((_event, session) => callback(asAccount(session)));
     const app = Platform.OS === 'web' ? undefined : AppState.addEventListener('change', state => {
       if (state === 'active') void instance.auth.startAutoRefresh();
       else void instance.auth.stopAutoRefresh();
     });
-    return () => { data.subscription.unsubscribe(); app?.remove(); };
+    let listening = true;
+    void restoreGoogleSignIn(instance.auth).catch(error => { if (listening) onGoogleError(error); });
+    return () => {
+      listening = false;
+      data.subscription.unsubscribe();
+      app?.remove();
+    };
   },
   async signOut() { const { error } = await client().auth.signOut(); if (error) throw error; },
   async deleteAccount() {
@@ -242,6 +243,8 @@ export function errorMessage(error: unknown) {
   const details = typeof error === 'object' && error ? error as { message?: string; code?: string } : {};
   const messages: Record<string, string> = {
     google_web_only: 'Abra a versão web do ComaBem para entrar com Google.',
+    google_sign_in_canceled: 'O acesso com Google foi cancelado. Você pode tentar novamente.',
+    google_sign_in_failed: 'Não foi possível entrar com Google. Tente novamente.',
     provider_disabled: 'O acesso com Google ainda precisa ser ativado.',
     'Unsupported provider: provider is not enabled': 'O acesso com Google ainda precisa ser ativado.',
     missing_config: 'A conexão com o ComaBem ainda precisa ser configurada.',

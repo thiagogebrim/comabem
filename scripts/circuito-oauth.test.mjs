@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { webcrypto } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { runInNewContext } from 'node:vm';
 import { test } from 'node:test';
@@ -32,4 +33,97 @@ test('Google cancellation displays a friendly error and removes callback errors'
   assert.match(hash.api.consumeOAuthError(), /Google/);
   assert.equal(hash.replaced(), '/');
   assert.equal(browser('https://comabem.example/?code=example').api.consumeOAuthError(), undefined);
+});
+
+test('web Google login keeps the current origin and account chooser', async () => {
+  const { api } = browser('https://comabem.example/app/?profile=market');
+  let request;
+  await api.startGoogleSignIn({ signInWithOAuth: async options => { request = options; return { error: null }; } });
+  assert.equal(request.provider, 'google');
+  assert.equal(request.options.redirectTo, 'https://comabem.example/app/');
+  assert.equal(request.options.queryParams.prompt, 'select_account');
+  assert.equal(request.options.skipBrowserRedirect, undefined);
+});
+
+const androidSource = await readFile(new URL('../src/circuito-oauth.android.ts', import.meta.url), 'utf8');
+const androidCompiled = ts.transpileModule(androidSource, { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText;
+const androidRedirect = 'app.circuito.feiras://auth/callback';
+const googleUrl = 'https://comabem.example/auth/v1/authorize?provider=google';
+
+function android({ initialUrl = null, browserResult, exchangeError = null }) {
+  const api = {};
+  const calls = { authorize: [], browser: [], exchange: [] };
+  const modules = {
+    'expo-crypto': {
+      CryptoDigestAlgorithm: { SHA256: 'SHA-256' },
+      digest: (algorithm, bytes) => webcrypto.subtle.digest(algorithm, bytes),
+      getRandomValues: values => webcrypto.getRandomValues(values),
+    },
+    'expo-web-browser': {
+      openAuthSessionAsync: async (...args) => { calls.browser.push(args); return browserResult; },
+    },
+    'react-native': { Linking: { getInitialURL: async () => initialUrl } },
+  };
+  const sandbox = { exports: api, URL, URLSearchParams, TextEncoder, require: key => modules[key] };
+  runInNewContext(androidCompiled, sandbox);
+  const auth = {
+    signInWithOAuth: async options => {
+      calls.authorize.push(options);
+      const input = new TextEncoder().encode('test');
+      const expected = await webcrypto.subtle.digest('SHA-256', input);
+      assert.deepEqual(await sandbox.crypto.subtle.digest('SHA-256', input), expected);
+      assert.equal(sandbox.crypto.getRandomValues(new Uint32Array(56)).length, 56);
+      return { data: { url: googleUrl }, error: null };
+    },
+    exchangeCodeForSession: async (code, options) => {
+      calls.exchange.push([code, options.flowId]);
+      return { error: exchangeError };
+    },
+  };
+  return { api, auth, calls };
+}
+
+test('Android Google login uses a browser callback and exchanges the PKCE code once', async () => {
+  const url = androidRedirect + '?code=test-code&sb_flow_id=flow-id-1';
+  const { api, auth, calls } = android({ initialUrl: url, browserResult: { type: 'success', url } });
+  assert.equal(api.oauthAuthOptions.detectSessionInUrl, false);
+  assert.equal(api.oauthAuthOptions.flowType, 'pkce');
+  await api.startGoogleSignIn(auth);
+  await api.restoreGoogleSignIn(auth);
+  assert.equal(calls.authorize[0].provider, 'google');
+  assert.equal(calls.authorize[0].options.redirectTo, androidRedirect);
+  assert.equal(calls.authorize[0].options.skipBrowserRedirect, true);
+  assert.deepEqual(calls.browser, [[googleUrl, androidRedirect]]);
+  assert.deepEqual(calls.exchange, [['test-code', 'flow-id-1']]);
+});
+
+test('Android recovers a Google callback when the app starts from the redirect', async () => {
+  const { api, auth, calls } = android({ initialUrl: androidRedirect + '?code=restart-code' });
+  await Promise.all([api.restoreGoogleSignIn(auth), api.restoreGoogleSignIn(auth)]);
+  assert.deepEqual(calls.exchange, [['restart-code', undefined]]);
+  assert.equal(calls.authorize.length, 0);
+});
+
+test('Android Google cancellation and unrelated URLs do not exchange a code', async () => {
+  const canceled = android({ browserResult: { type: 'cancel' } });
+  await assert.rejects(canceled.api.startGoogleSignIn(canceled.auth), /google_sign_in_canceled/);
+  assert.deepEqual(canceled.calls.exchange, []);
+  const consent = android({ browserResult: { type: 'success', url: androidRedirect + '#error=access_denied' } });
+  await assert.rejects(consent.api.startGoogleSignIn(consent.auth), /google_sign_in_canceled/);
+  assert.deepEqual(consent.calls.exchange, []);
+  const foreignUrl = 'app.circuito.feiras://auth/callback2?code=unrelated';
+  const unrelated = android({ initialUrl: foreignUrl, browserResult: { type: 'success', url: foreignUrl } });
+  await unrelated.api.restoreGoogleSignIn(unrelated.auth);
+  await assert.rejects(unrelated.api.startGoogleSignIn(unrelated.auth), /google_sign_in_failed/);
+  assert.deepEqual(unrelated.calls.exchange, []);
+});
+
+test('Android presents a retryable error when exchanging an expired callback', async () => {
+  const url = androidRedirect + '?code=expired-code';
+  const { api, auth, calls } = android({
+    browserResult: { type: 'success', url },
+    exchangeError: { message: 'Expired auth code' },
+  });
+  await assert.rejects(api.startGoogleSignIn(auth), { message: 'google_sign_in_failed' });
+  assert.deepEqual(calls.exchange, [['expired-code', undefined]]);
 });

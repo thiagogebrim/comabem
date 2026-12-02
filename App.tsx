@@ -82,7 +82,7 @@ function currentPageTitle(tab: Tab, page: Page | undefined, role: AccountRole | 
 }
 
 function initialProfilePages(): Page[] {
-  if (!configured || typeof window === 'undefined') return [];
+  if (!configured || Platform.OS !== 'web' || typeof window === 'undefined') return [];
   const params = new URLSearchParams(window.location.search);
   const kind = params.get('profile');
   const id = params.get('id');
@@ -191,38 +191,38 @@ function ComaBem() {
 
   }
 
-  useEffect(() => api.subscribe(current => {
-
-    if (accountId.current !== current?.id) {
-
-      const previousAccount = accountId.current;
-      accountId.current = current?.id;
-
-      setRole(undefined);
-      setMarketDates({});
-      setAgendaSelection({ status: 'roster' });
-      setDefaultCity(undefined);
-      setFilters({ radius: 50 });
-
-      setRoleError('');
-
-      if (!current || previousAccount) setNavigation({ tab: 'explore', stacks: {} });
-
-      setRevision(value => value + 1);
-
-    }
-
-    setAccount(current);
-
-    setReady(true);
-    const message = api.consumeOAuthError();
-    if (message) {
+  useEffect(() => {
+    function showLoginError(message: string) {
       setNotice(message);
       setNavigation({ tab: 'account', stacks: {} });
       setModal('login');
     }
 
-  }), []);
+    return api.subscribe(current => {
+      if (accountId.current !== current?.id) {
+
+        const previousAccount = accountId.current;
+        accountId.current = current?.id;
+
+        setRole(undefined);
+        setMarketDates({});
+        setAgendaSelection({ status: 'roster' });
+        setDefaultCity(undefined);
+        setFilters({ radius: 50 });
+
+        setRoleError('');
+
+        if (!current || previousAccount) setNavigation({ tab: 'explore', stacks: {} });
+
+        setRevision(value => value + 1);
+      }
+
+      setAccount(current);
+      setReady(true);
+      const message = api.consumeOAuthError();
+      if (message) showLoginError(message);
+    }, error => showLoginError(errorMessage(error)));
+  }, []);
 
   const signedInId = account?.id;
 
@@ -325,7 +325,7 @@ function ComaBem() {
   };
 
   useEffect(() => {
-    if (!ready || !configured || typeof window === 'undefined') return;
+    if (!ready || !configured || Platform.OS !== 'web' || typeof window === 'undefined') return;
     const params = new URLSearchParams(window.location.search);
     const kind = params.get('profile');
     const id = params.get('id');
@@ -652,7 +652,10 @@ function Login({ close }: { close: () => void }) {
   async function google() {
     if (busy) return;
     setBusy(true); setError('');
-    try { await api.signInWithGoogle(); }
+    try {
+      await api.signInWithGoogle();
+      if (Platform.OS === 'android') close();
+    }
     catch (failure) { setError(errorMessage(failure)); }
     finally { setBusy(false); }
   }

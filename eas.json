@@ -1,7 +1,11 @@
 {
   "cli": { "appVersionSource": "remote" },
   "build": {
-    "preview": { "distribution": "internal", "android": { "buildType": "apk" } },
+    "preview": {
+      "distribution": "internal",
+      "environment": "preview",
+      "android": { "buildType": "apk", "autoIncrement": true }
+    },
     "beta": { "distribution": "store", "environment": "preview", "autoIncrement": true }
   },
   "submit": { "beta": { "android": { "track": "internal", "releaseStatus": "completed" } } }

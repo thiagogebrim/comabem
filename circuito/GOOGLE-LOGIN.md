@@ -1,6 +1,4 @@
-# Google login for ComaBem web
-
-Status: app code is prepared. Google and hosted Supabase projects have not been created yet. No public deployment or real Google sign-in has been tested.
+# Google login for ComaBem
 
 ## Hosted setup
 
@@ -14,13 +12,20 @@ Status: app code is prepared. Google and hosted Supabase projects have not been 
 
 No Gmail inbox permission is requested. Google accounts can use Gmail or other email addresses. Passwords stay with Google. No app-side email code is sent for this login method.
 
+## Android APK preview
+
+1. Add the exact redirect URL **app.circuito.feiras://auth/callback** in the hosted ComaBem project's Supabase Authentication URL configuration. Google returns first to the existing hosted Supabase callback, and Supabase then opens ComaBem on Android.
+2. Set the hosted `EXPO_PUBLIC_CIRCUITO_SUPABASE_URL` and `EXPO_PUBLIC_CIRCUITO_SUPABASE_PUBLISHABLE_KEY` for the Expo project's **preview** environment.
+3. Sign in to Expo and run `npx eas-cli@latest build --platform android --profile preview` from the app repository. Install the signed APK from its Expo build page.
+4. Test Google sign-in on the installed app, including cancellation and reopening the app after sign-in. The app uses the same Google accounts and data as the hosted website.
+
 ## Local development
 
 Google login is enabled for the local database at http://127.0.0.1:56321. Open the local app at http://127.0.0.1:4321. The current Google OAuth client must allow http://127.0.0.1:56321/auth/v1/callback in addition to the hosted callback. A dedicated development OAuth client can also be used with the same local settings.
 
 Credentials are read from circuito/supabase/.env (ignored by Git): COMABEM_GOOGLE_CLIENT_ID and COMABEM_GOOGLE_CLIENT_SECRET. Never put the secret in an EXPO_PUBLIC variable. Restart local Supabase after changing the provider configuration; regular stop/start preserves local data. EXPO_PUBLIC_CIRCUITO_GOOGLE_AUTH=1 in .env.local exposes the Google button alongside local Mailpit code login. Local sign-ins create or link accounts in the local database only; hosted registrations remain separate.
 
-The browser-specific PKCE options and redirects live in src/circuito-oauth.web.ts. Native builds do not launch the web OAuth flow and will need their own integration later.
+The browser-specific PKCE options and redirects live in src/circuito-oauth.web.ts. Android opens its browser session and exchanges the callback code in src/circuito-oauth.android.ts.
 
 References:
 - https://supabase.com/docs/guides/auth/social-sign-in/auth-google

@@ -43,7 +43,7 @@ function upcomingLineupLabel(date: MarketDate) {
 }
 
 function profileShareLink(kind: Kind, id: string) {
-  const origin = typeof window !== 'undefined' ? window.location.origin : 'https://comabem-3dm.pages.dev';
+  const origin = Platform.OS === 'web' && typeof window !== 'undefined' ? window.location.origin : 'https://comabem-3dm.pages.dev';
   return `${origin}/?profile=${kind}&id=${encodeURIComponent(id)}`;
 }
 

@@ -1,8 +1,19 @@
-// Browser-only OAuth configuration; native builds use circuito-oauth.ts.
+import type { SupabaseClient } from '@supabase/supabase-js';
+
 export const oauthAuthOptions = { detectSessionInUrl: true, flowType: 'pkce' as const };
 export function oauthRedirectTo() {
   return window.location.origin + window.location.pathname;
 }
+
+export async function startGoogleSignIn(auth: SupabaseClient['auth']) {
+  const { error } = await auth.signInWithOAuth({ provider: 'google', options: {
+    redirectTo: oauthRedirectTo(), queryParams: { prompt: 'select_account' },
+  } });
+  if (error) throw error;
+}
+
+export async function restoreGoogleSignIn() {}
+
 export function consumeOAuthError() {
   const url = new URL(window.location.href);
   const hash = new URLSearchParams(url.hash.slice(1));
