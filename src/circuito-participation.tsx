@@ -7,7 +7,7 @@ import { api, errorMessage, type Category, type MarketDate, type Opening, type O
 
   type ParticipationFilter } from './circuito-api';
 
-import { categoryIcons, CategoryField, CategoryTags, CityField, dateAndTime, feeLabel, FormActions, NetworkState, openUrl, Panel, ProfileSummary, styles as circuit,
+import { categoryIcons, CategoryField, CategoryTags, CityField, dateAndTime, feeLabel, FormActions, NetworkState, openUrl, Panel, ProfileSummary, RatingSummary, styles as circuit,
 
   today, useResource } from './circuito-ui';
 
@@ -84,6 +84,9 @@ export function ParticipationHub({ marketId, initialSection = 'entries', listing
   const openingEnd = searchByRange ? range.end : undefined;
 
   const activeCategory = !listingId && requestedSection === 'openings' ? categoryFilter : undefined;
+  const marketAdsId = !listingId && requestedSection === 'openings' ? marketId : undefined;
+  const loadMarketHeader = useCallback(() => marketAdsId ? api.market(marketAdsId) : Promise.resolve(null), [marketAdsId]);
+  const marketHeader = useResource(loadMarketHeader, revision);
   const load = useCallback(() => api.dashboard(page * 60, effectiveMarket, entryStatus, listingId, openingStatus, openingDay, openingEnd, !listingId && !marketId && vendorMode && requestedSection === 'openings' ? filterCity?.id : undefined, activeCategory),
 
     [effectiveMarket, listingId, page, entryStatus, openingDay, openingEnd, filterCity?.id, marketId, vendorMode, requestedSection, openingStatus, activeCategory]);
@@ -122,6 +125,9 @@ export function ParticipationHub({ marketId, initialSection = 'entries', listing
   const vendorMarketView = !!marketId && vendorMode && canViewOpenings;
 
   const section = canViewOpenings || !vendorMode ? requestedSection : 'entries';
+  const marketAdsPage = !!marketAdsId && (section === 'openings' || !result.value);
+  const marketProfile = marketHeader.value ?? openings[0]?.market_profile;
+  const marketPhoto = marketProfile?.hero_photos?.[0] ?? marketProfile?.cover ?? marketProfile?.photos?.[0];
 
   const showOpeningResults = !vendorMode || !!marketId || rangeReady;
 
@@ -149,7 +155,17 @@ export function ParticipationHub({ marketId, initialSection = 'entries', listing
 
     <Text accessibilityRole="header" style={ui.heading}>{listingId ? 'Vaga' : section === 'openings' ? 'Anúncios' : vendorMode ? 'Participações' : 'Expositores'}</Text>
 
-    {!listingId && marketId && <Text style={ui.body}>{marketOptions.value?.find(item => item.id === marketId)?.name}</Text>}
+    {marketAdsPage && marketAdsId ? <Panel>
+      {!!marketPhoto && <Image source={{ uri: photoUri(marketPhoto) }} resizeMode="cover" style={participationStyles.openingImage} />}
+      {marketProfile ? <>
+        <Text accessibilityRole="header" style={ui.sectionTitle}>{marketProfile.name}</Text>
+        <RatingSummary value={marketProfile.rating} />
+        <Text style={ui.small}>{cityLabel(marketProfile.city)}</Text>
+      </> : <>
+        <Text style={ui.label}>{marketOptions.value?.find(item => item.id === marketAdsId)?.name ?? 'Feira'}</Text>
+        <NetworkState {...marketHeader} retry={marketHeader.reload} />
+      </>}
+    </Panel> : !listingId && marketId && <Text style={ui.body}>{marketOptions.value?.find(item => item.id === marketId)?.name}</Text>}
 
     {!listingId && vendorMode && canViewOpenings && !vendorMarketView && <View style={circuit.row}>
 
@@ -235,16 +251,18 @@ export function ParticipationHub({ marketId, initialSection = 'entries', listing
 
         return <Panel key={opening.id}>
 
-        {opening.market_profile.cover ? <Image source={{ uri: photoUri(opening.market_profile.cover) }} resizeMode="cover" style={participationStyles.openingImage} /> :
+        {!marketAdsPage && (opening.market_profile.cover ? <Image source={{ uri: photoUri(opening.market_profile.cover) }} resizeMode="cover" style={participationStyles.openingImage} /> :
           <View style={participationStyles.openingPlaceholder}><View style={participationStyles.openingIcon}>
             <Icon name={opening.category === 'any' ? 'shape-outline' : categoryIcons[opening.category]} size={34} tint={color.green} />
-          </View></View>}
+          </View></View>)}
 
-        {!listingId && <Text accessibilityRole="header" style={ui.sectionTitle}>{opening.title || opening.market}</Text>}
+        {!listingId && <Text accessibilityRole="header" style={ui.sectionTitle}>{opening.title || (marketAdsPage ? 'Vaga para expositor' : opening.market)}</Text>}
         <CategoryTags values={[opening.category]} />
 
-        <ProfileSummary item={opening.market_profile} showCategories={false} showInstagram={false} />
-        <Button variant="secondary" icon="storefront-outline" onPress={() => openMarket(opening.market_id)}>Visitar feira</Button>
+        {!marketAdsPage && <>
+          <ProfileSummary item={opening.market_profile} showCategories={false} showInstagram={false} />
+          <Button variant="secondary" icon="storefront-outline" onPress={() => openMarket(opening.market_id)}>Visitar feira</Button>
+        </>}
 
         <Text style={ui.body}>{weekday.format(new Date(day + 'T00:00:00Z'))} · {dateAndTime(day,
 

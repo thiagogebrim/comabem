@@ -7,7 +7,7 @@ import { ActivityIndicator, Image, Pressable, ScrollView, Share, StyleSheet, Tex
 
 import { api, categories, errorMessage, type Category, type DateRosterListing, type Kind, type Market, type MarketDate, type Profile,
 
-  type ProfileDraft, type Vendor, type VendorAppearance, type VisitFilters } from './circuito-api';
+  type OpeningCategory, type ProfileDraft, type Vendor, type VendorAppearance, type VisitFilters } from './circuito-api';
 
 import { categoryIcons, categoryKeys, CategoryField, CategoryTags, CityField, dateAndTime, EntityCard, feeLabel, FormActions, NetworkState, openUrl, Panel, PhoneField, PhotoStrip,
 
@@ -991,6 +991,8 @@ function DateRoster({ date, renderVendor, openListing, initialCategory, initialS
 
   return <>
 
+    {result.value && <RosterCategorySummary listings={result.value} />}
+
     <View style={circuit.row}>
       <Text style={[ui.label, { width: '100%' }]}>Categoria</Text>
       <Chip label="Todas as categorias" selected={!category} onPress={() => setCategory(undefined)} />
@@ -1030,6 +1032,47 @@ function DateRoster({ date, renderVendor, openListing, initialCategory, initialS
   </>;
 
 }
+
+function RosterCategorySummary({ listings }: { listings: DateRosterListing[] }) {
+  const { width } = useWindowDimensions();
+  const compact = width < 480;
+  const summaryCategories: OpeningCategory[] = [...categoryKeys];
+  if (listings.some(item => item.category === 'any' && item.status !== 'canceled')) {
+    summaryCategories.push('any');
+  }
+
+  return <View style={rosterSummaryStyles.container}>
+    <Text accessibilityRole="header" style={ui.sectionTitle}>Resumo por categoria</Text>
+    <View style={[rosterSummaryStyles.row, rosterSummaryStyles.header]}>
+      <Text style={[ui.small, rosterSummaryStyles.category]}>Categoria</Text>
+      <Text accessibilityLabel="Confirmados" style={[ui.small, rosterSummaryStyles.cell]}>{compact ? 'Confirm.' : 'Confirmados'}</Text>
+      <Text style={[ui.small, rosterSummaryStyles.cell]}>Abertas</Text>
+      <Text accessibilityLabel="Pendentes" style={[ui.small, rosterSummaryStyles.cell]}>{compact ? 'Pend.' : 'Pendentes'}</Text>
+    </View>
+    {summaryCategories.map(key => {
+      const categoryListings = listings.filter(item => item.category === key);
+      const confirmed = categoryListings.filter(item => item.status === 'confirmed').length;
+      const open = new Set(categoryListings.filter(item => item.status === 'open').map(item => item.opening_id)).size;
+      const pending = categoryListings.filter(item => item.status === 'applied').length;
+      const label = key === 'any' ? 'Qualquer categoria' : categories[key];
+      return <View key={key} accessible accessibilityLabel={`${label}: ${confirmed} confirmados, ${open} vagas abertas, ${pending} aprovações pendentes`}
+        style={rosterSummaryStyles.row}>
+        <Text style={[ui.label, rosterSummaryStyles.category]}>{label}</Text>
+        <Text style={[ui.label, rosterSummaryStyles.cell]}>{confirmed}</Text>
+        <Text style={[ui.label, rosterSummaryStyles.cell]}>{open}</Text>
+        <Text style={[ui.label, rosterSummaryStyles.cell, pending > 0 && { color: color.danger }]}>{pending}</Text>
+      </View>;
+    })}
+  </View>;
+}
+
+const rosterSummaryStyles = StyleSheet.create({
+  container: { gap: 2, marginBottom: 10 },
+  row: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: color.border },
+  header: { marginTop: 4, backgroundColor: color.surface },
+  category: { flex: 1.8, minWidth: 0 },
+  cell: { flex: 1, minWidth: 0, textAlign: 'center' },
+});
 
 function VendorDate({ item, vendorId, open, canceled }: {
 

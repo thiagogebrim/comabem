@@ -313,7 +313,7 @@ export function Panel({ children }: { children: ReactNode }) { return <View styl
 
 export const styles = StyleSheet.create({
 
-  categoryTags: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  categoryTags: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, flexShrink: 1, minWidth: 0, maxWidth: '100%' },
 
   categoryTag: { flexDirection: 'row', alignItems: 'center', gap: 4, maxWidth: '100%', flexShrink: 1,
     backgroundColor: color.goldSurface, borderRadius: 12, paddingHorizontal: 8, paddingVertical: 4 },
@@ -332,7 +332,7 @@ export const styles = StyleSheet.create({
   entity: { backgroundColor: color.white, borderWidth: 1, borderColor: color.border, borderRadius: 20,
     padding: 16, gap: 12, flexDirection: 'row', alignItems: 'center', shadowColor: color.ink,
     shadowOffset: { width: 0, height: 5 }, shadowOpacity: 0.06, shadowRadius: 14, elevation: 2 },
-  entityChevron: { width: 32, height: 32, borderRadius: 16, backgroundColor: color.light, alignItems: 'center', justifyContent: 'center' },
+  entityChevron: { width: 32, height: 32, flexShrink: 0, borderRadius: 16, backgroundColor: color.light, alignItems: 'center', justifyContent: 'center' },
   entitySubtitle: { marginLeft: 75, flexDirection: 'row', alignItems: 'center', gap: 5 },
   profileSummary: { gap: 9 },
   profileRow: { flexDirection: 'row', alignItems: 'center', gap: 13, paddingVertical: 2 },
