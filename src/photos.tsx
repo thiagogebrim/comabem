@@ -36,9 +36,10 @@ export async function chooseAvatar() {
   return result.canceled ? null : makeAvatar(result.assets[0].uri);
 }
 
-export function PhotoField({ photos, onChange, onWorking, profile = false, title, hint, disabled = false, maxPhotos = 10, showPreviews = true }: {
+export function PhotoField({ photos, onChange, onWorking, profile = false, title, hint, addLabel = 'Adicionar fotos',
+  disabled = false, maxPhotos = 10, showPreviews = true }: {
   photos: string[]; onChange: (value: string[]) => void; onWorking: (busy: boolean) => void; profile?: boolean;
-  title?: string; hint?: string; disabled?: boolean; maxPhotos?: number; showPreviews?: boolean;
+  title?: string; hint?: string; addLabel?: string; disabled?: boolean; maxPhotos?: number; showPreviews?: boolean;
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -79,7 +80,7 @@ export function PhotoField({ photos, onChange, onWorking, profile = false, title
           </Button>}
       </View>)}
     </View>}
-    {photos.length < maxPhotos && <Button variant="secondary" icon="image-plus" busy={busy} disabled={disabled} onPress={() => void choose()}>Adicionar fotos</Button>}
+    {photos.length < maxPhotos && <Button variant="secondary" icon="image-plus" busy={busy} disabled={disabled} onPress={() => void choose()}>{addLabel}</Button>}
     <ErrorText>{error}</ErrorText>
   </View>;
 }

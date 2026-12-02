@@ -1,8 +1,9 @@
 import MaterialCommunityIcons from './icons';
+import { MapScrollView } from './map-gestures';
 import { useState } from 'react';
 import type { ComponentProps, ComponentRef, ReactNode, Ref } from 'react';
 import {
-  ActivityIndicator, Image, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View,
+  ActivityIndicator, Image, Modal, Platform, Pressable, StyleSheet, Text, TextInput, View,
   type TextInputProps,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -169,8 +170,9 @@ export function ListingCard({ ad, onPress, onProfilePress, owner = false }: {
   );
 }
 
-export function Sheet({ title, children, onClose, footer }: {
-  title: string; children: ReactNode; onClose: () => void; footer?: ReactNode;
+export function Sheet({ title, children, onClose, controls, footer, contentKey }: {
+  title: string; children: ReactNode; onClose: () => void;
+  controls?: ReactNode; footer?: ReactNode; contentKey?: string;
 }) {
   return (
     <Modal visible animationType="slide" onRequestClose={onClose} presentationStyle="pageSheet">
@@ -180,7 +182,8 @@ export function Sheet({ title, children, onClose, footer }: {
           <Text accessibilityRole="header" style={[styles.sectionTitle, { flex: 1 }]}>{title}</Text>
           <IconButton name="close" label="Fechar" onPress={onClose} />
         </View>
-        <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.sheetBody}>{children}</ScrollView>
+        {controls && <View style={styles.sheetControls}>{controls}</View>}
+        <MapScrollView key={contentKey} keyboardShouldPersistTaps="handled" contentContainerStyle={styles.sheetBody}>{children}</MapScrollView>
         {footer && <View style={styles.sheetFooter}>{footer}</View>}
       </SafeAreaView>
     </Modal>
@@ -256,6 +259,7 @@ export const styles = StyleSheet.create({
   sheetHandle: { width: 42, height: 5, borderRadius: 3, backgroundColor: color.surfaceStrong, alignSelf: 'center', marginTop: 8 },
   sheetHeader: { width: '100%', maxWidth: 580, alignSelf: 'center', flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 20,
     paddingVertical: 14, borderBottomWidth: 1, borderColor: color.border },
+  sheetControls: { width: '100%', maxWidth: 580, alignSelf: 'center', paddingHorizontal: 20, paddingTop: 12, gap: 8 },
   sheetFooter: { width: '100%', maxWidth: 580, alignSelf: 'center', paddingHorizontal: 20, paddingVertical: 14, backgroundColor: color.white,
     borderTopWidth: 1, borderColor: color.border },
   sheetBody: { padding: 20, gap: 14, paddingBottom: 38, width: '100%', maxWidth: 580, alignSelf: 'center' },

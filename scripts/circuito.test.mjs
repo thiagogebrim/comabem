@@ -316,6 +316,15 @@ test('Circuito enforces dates, participation privacy, capacity and ratings', asy
   assert.equal((await dashboard(market)).openings.find(item => item.id === anyOpening).application_pending, true);
   assert.equal((await dashboard(market)).entries.filter(item =>
     item.vendor_id === removable && [musicOnly, anyOpening].includes(item.opening_id) && item.status === 'applied').length, 2);
+  const applicationsByStatus = status => value('select public.circuito_dashboard(0,$1,$2) value', [market, status]);
+  const pendingApplication = (await applicationsByStatus('pending')).entries.find(item =>
+    item.vendor_id === removable && item.opening_id === musicOnly);
+  assert.equal(pendingApplication?.status, 'applied');
+  await as(owner);
+  await decide(pendingApplication.id, 'decline');
+  await as(firstVendor);
+  assert.ok(!(await applicationsByStatus('pending')).entries.some(item => item.id === pendingApplication.id));
+  assert.ok((await applicationsByStatus('rejected')).entries.some(item => item.id === pendingApplication.id && item.status === 'declined'));
   await as(outsider, 'admin');
   const competingMarket = await profile('market', { name: 'Feira simultânea', address: 'Rua Central 1' });
   const competingDate = await dateEdit(competingMarket, null, days.skipped);
@@ -332,6 +341,7 @@ test('Circuito enforces dates, participation privacy, capacity and ratings', asy
   assert.ok(!afterBooking.openings.find(item => item.id === anyOpening).eligible_vendor_ids.includes(removable));
   await assert.rejects(send([anyOpening], removable, false), /vendor_already_booked/);
   await as(outsider, 'vendor');
+  assert.ok(!(await applicationsByStatus('rejected')).entries.some(item => item.id === pendingApplication.id));
   await assert.rejects(value('select public.circuito_delete_vendor($1) value', [removable]), /profile_unavailable/);
   await as(firstVendor);
   await value('select public.circuito_delete_vendor($1) value', [removable]);

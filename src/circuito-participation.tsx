@@ -122,7 +122,7 @@ export function ParticipationHub({ marketId, initialSection = 'entries', listing
 
   const canViewOpenings = result.value?.can_view_openings === true;
 
-  const vendorMarketView = !!marketId && vendorMode && canViewOpenings;
+  const vendorMarketView = !!marketId && vendorMode;
 
   const section = canViewOpenings || !vendorMode ? requestedSection : 'entries';
   const marketAdsPage = !!marketAdsId && (section === 'openings' || !result.value);
@@ -137,7 +137,7 @@ export function ParticipationHub({ marketId, initialSection = 'entries', listing
 
     setSection(next);
 
-    setStatusFilter('open');
+    setStatusFilter(vendorMode && next === 'entries' ? 'pending' : 'open');
 
     setPage(0);
 
@@ -153,7 +153,7 @@ export function ParticipationHub({ marketId, initialSection = 'entries', listing
 
   return <>
 
-    <Text accessibilityRole="header" style={ui.heading}>{listingId ? 'Vaga' : section === 'openings' ? 'Anúncios' : vendorMode ? 'Participações' : 'Expositores'}</Text>
+    <Text accessibilityRole="header" style={ui.heading}>{listingId ? 'Vaga' : requestedSection === 'openings' ? 'Anúncios' : vendorMode ? 'Minhas inscrições' : 'Expositores'}</Text>
 
     {marketAdsPage && marketAdsId ? <Panel>
       {!!marketPhoto && <Image source={{ uri: photoUri(marketPhoto) }} resizeMode="cover" style={participationStyles.openingImage} />}
@@ -167,11 +167,11 @@ export function ParticipationHub({ marketId, initialSection = 'entries', listing
       </>}
     </Panel> : !listingId && marketId && <Text style={ui.body}>{marketOptions.value?.find(item => item.id === marketId)?.name}</Text>}
 
-    {!listingId && vendorMode && canViewOpenings && !vendorMarketView && <View style={circuit.row}>
+    {!listingId && vendorMode && !vendorMarketView && <View style={circuit.row}>
 
-      <Chip label="Anúncios" selected={section === 'openings'} onPress={() => switchSection('openings')} />
+      <Chip label="Anúncios" selected={requestedSection === 'openings'} onPress={() => switchSection('openings')} />
 
-      <Chip label="Participações" selected={section === 'entries'} onPress={() => switchSection('entries')} />
+      <Chip label="Minhas inscrições" selected={requestedSection === 'entries'} onPress={() => switchSection('entries')} />
 
     </View>}
 
@@ -325,6 +325,10 @@ export function ParticipationHub({ marketId, initialSection = 'entries', listing
 
       {!listingId && <View style={circuit.row}>
 
+        {vendorMode && <>
+          <Chip label="Pendentes" selected={statusFilter === 'pending'} onPress={() => filterEntries('pending')} />
+          <Chip label="Recusadas" selected={statusFilter === 'rejected'} onPress={() => filterEntries('rejected')} />
+        </>}
         <Chip label="Ativas" selected={statusFilter === 'open'} onPress={() => filterEntries('open')} />
 
         <Chip label="Canceladas" selected={statusFilter === 'canceled'} onPress={() => filterEntries('canceled')} />

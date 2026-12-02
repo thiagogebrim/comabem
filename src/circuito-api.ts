@@ -76,7 +76,7 @@ export type ProfileDraft = {
   categories?: Category[];
 };
 export type Dashboard = { can_view_openings: boolean; can_manage_openings: boolean; openings: Opening[]; entries: Participation[] };
-export type ParticipationFilter = 'open' | 'canceled';
+export type ParticipationFilter = 'open' | 'canceled' | 'pending' | 'rejected';
 
 const backendUrl = process.env.EXPO_PUBLIC_CIRCUITO_SUPABASE_URL;
 const backendKey = process.env.EXPO_PUBLIC_CIRCUITO_SUPABASE_PUBLISHABLE_KEY;

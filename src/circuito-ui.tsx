@@ -1,7 +1,7 @@
 import { PhotoGallery } from './gallery';
 import { useEffect, useState, type ReactNode } from 'react';
 
-import { ActivityIndicator, Image, Linking, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Image, Keyboard, Linking, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { categories, errorMessage, type Category, type OpeningCategory, type Profile, type Rating } from './circuito-api';
 
@@ -104,92 +104,91 @@ export function PhoneField({ value, onChange, business = false }: {
 
 }
 
+const cityPageSize = 25;
+
 export function CityField({ city, onChange, label = 'Cidade', optional = false }: {
-
   city?: City; onChange: (city?: City) => void; label?: string; optional?: boolean;
-
 }) {
-
   const [open, setOpen] = useState(false);
-
   const [state, setState] = useState('');
-
-  const [menu, setMenu] = useState<'state' | 'city'>();
-
   const [search, setSearch] = useState('');
-
-  const [limit, setLimit] = useState(25);
-
+  const [limit, setLimit] = useState(cityPageSize);
+  const stateName = states[state];
   const query = normalizeSearch(search);
+  const matchingUf = query.length === 2 && states[query.toUpperCase()];
+  const stateResults = open && !stateName ? stateOptions.filter(([code, name]) => matchingUf
+    ? code.toLowerCase() === query
+    : normalizeSearch(name).includes(query) || code.toLowerCase().startsWith(query)) : [];
+  const availableCities = open && stateName ? localCities(state) : [];
+  const cityResults = query ? availableCities.filter(item => normalizeSearch(item.name).includes(query))
+    : city && city.state === state ? [city, ...availableCities.filter(item => item.id !== city.id)]
+    : availableCities;
 
-  const cities = menu === 'city' ? localCities(state).filter(item => normalizeSearch(item.name).includes(query)) : [];
+  function changeState(nextState = '') {
+    Keyboard.dismiss();
+    setState(nextState);
+    setSearch('');
+    setLimit(cityPageSize);
+  }
 
   function showPicker() {
-
-    setState(city?.state ?? '');
-
-    setMenu(city ? undefined : 'state');
-
-    setSearch('');
-
-    setLimit(25);
-
+    changeState(city?.state ?? '');
     setOpen(true);
+  }
 
+  function choose(next?: City) {
+    Keyboard.dismiss();
+    setOpen(false);
+    onChange(next);
   }
 
   return <View style={ui.field}>
-
     <PickerField icon="map-marker-outline" value={city ? cityLabel(city) : label === 'Cidade' ? 'Escolher cidade' : label}
+      expanded={open} onPress={showPicker} />
 
-      onPress={showPicker} />
-
-    {open && <Sheet title={label} onClose={() => setOpen(false)}>
-
-      {optional && <Button variant="secondary" onPress={() => { onChange(); setOpen(false); }}>Todas as cidades</Button>}
-
-      <PickerField icon="map-outline" value={state ? states[state] + ' · ' + state : 'Escolher estado'}
-
-        expanded={menu === 'state'} onPress={() => setMenu(current => current === 'state' ? undefined : 'state')} />
-
-      {menu === 'state' && <ScrollView style={styles.locationMenu} contentContainerStyle={styles.locationOptions} nestedScrollEnabled>
-
-        {stateOptions.map(([code, name]) => <Button key={code} variant="secondary"
-
-          onPress={() => { setState(code); setSearch(''); setLimit(25); setMenu('city'); }}>{name} · {code}</Button>)}
-
-      </ScrollView>}
-
-      {menu !== 'state' && <PickerField icon="map-marker-outline" disabled={!state} expanded={menu === 'city'}
-
-        value={city && city.state === state ? city.name : 'Escolher município'}
-
-        onPress={() => setMenu(current => current === 'city' ? undefined : 'city')} />}
-
-      {menu === 'city' && <>
-
-        <Field icon="magnify" label="Buscar cidade" value={search} onChangeText={value => { setSearch(value); setLimit(25); }} />
-
-        {!cities.length && <Text style={ui.body}>Nenhuma cidade encontrada.</Text>}
-
-        {!!cities.length && <ScrollView style={styles.locationMenu} contentContainerStyle={styles.locationOptions}
-
-          nestedScrollEnabled keyboardShouldPersistTaps="handled">
-
-          {cities.slice(0, limit).map(item => <Button key={item.id} variant="secondary"
-
-            onPress={() => { onChange(item); setOpen(false); }}>{item.name}</Button>)}
-
-          {cities.length > limit && <Button variant="secondary" onPress={() => setLimit(value => value + 25)}>Mais cidades</Button>}
-
-        </ScrollView>}
-
+    {open && <Sheet title={stateName ? 'Escolher cidade' : 'Escolher estado'} onClose={() => setOpen(false)}
+      contentKey={state + '/' + query}
+      controls={<>
+        {stateName ? <View style={styles.locationContext}>
+          <View style={styles.locationState}><Text style={styles.locationCode}>{state}</Text></View>
+          <Text style={[ui.label, styles.locationName]}>{stateName}</Text>
+          <Pressable accessibilityRole="button" onPress={() => changeState()}
+            style={({ pressed }) => [styles.changeState, pressed && ui.pressed]}>
+            <Text style={styles.changeStateLabel}>Trocar estado</Text>
+          </Pressable>
+        </View> : <Text style={ui.body}>Selecione um estado para ver suas cidades.</Text>}
+        <Field key={state} icon="magnify" label={stateName ? 'Buscar cidade' : 'Buscar estado ou sigla'}
+          autoCorrect={false} returnKeyType="search" value={search}
+          onChangeText={value => { setSearch(value); setLimit(cityPageSize); }} />
       </>}
-
+      footer={optional && <Button variant="secondary" onPress={() => choose()}>Todas as cidades</Button>}>
+      {stateName ? <>
+        {cityResults.length === 0 ? <Text accessibilityLiveRegion="polite" aria-live="polite" style={ui.body}>
+          Nenhuma cidade encontrada neste estado.
+        </Text> : <View>{cityResults.slice(0, limit).map(item =>
+          <CityPickerOption key={item.id} name={item.name} selected={item.id === city?.id} onPress={() => choose(item)} />)}</View>}
+        {cityResults.length > limit && <Button variant="secondary" onPress={() => setLimit(value => value + cityPageSize)}>
+          Mostrar mais cidades
+        </Button>}
+      </> : stateResults.length ? <View>{stateResults.map(([code, name]) =>
+        <CityPickerOption key={code} name={name} code={code} onPress={() => changeState(code)} />)}</View>
+        : <Text accessibilityLiveRegion="polite" aria-live="polite" style={ui.body}>Nenhum estado encontrado.</Text>}
     </Sheet>}
-
   </View>;
+}
 
+function CityPickerOption({ name, code, selected, onPress }: {
+  name: string; code?: string; selected?: boolean; onPress: () => void;
+}) {
+  return <Pressable accessibilityRole="button" accessibilityLabel={code ? name + ' · ' + code : name}
+    aria-pressed={selected} onPress={onPress} style={({ pressed }) => [
+      styles.locationOption, selected && styles.selectedLocation, pressed && ui.pressed,
+    ]}>
+    {code && <View style={styles.locationState}><Text style={styles.locationCode}>{code}</Text></View>}
+    <Text style={[ui.label, styles.locationName]}>{name}</Text>
+    <Icon name={selected ? 'check-circle-outline' : code ? 'chevron-right' : 'checkbox-blank-circle-outline'}
+      size={19} tint={selected ? color.green : color.muted} />
+  </Pressable>;
 }
 
 export function CategoryField({ value, onChange, optional = false, allLabel = 'Todas' }: {
@@ -318,9 +317,16 @@ export const styles = StyleSheet.create({
   categoryTag: { flexDirection: 'row', alignItems: 'center', gap: 4, maxWidth: '100%', flexShrink: 1,
     backgroundColor: color.goldSurface, borderRadius: 12, paddingHorizontal: 8, paddingVertical: 4 },
 
-  locationMenu: { maxHeight: 310 },
-
-  locationOptions: { gap: 6, paddingBottom: 4 },
+  locationContext: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  locationOption: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 50, paddingHorizontal: 8,
+    paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: color.border },
+  selectedLocation: { backgroundColor: color.light, borderRadius: 10, borderBottomColor: 'transparent' },
+  locationState: { minWidth: 37, paddingHorizontal: 6, paddingVertical: 5, alignItems: 'center',
+    flexShrink: 0, borderRadius: 8, backgroundColor: color.light },
+  locationCode: { color: color.green, fontSize: 12, fontWeight: '800' },
+  locationName: { flex: 1, minWidth: 0 },
+  changeState: { minHeight: 44, paddingHorizontal: 4, justifyContent: 'center' },
+  changeStateLabel: { color: color.green, fontSize: 14, fontWeight: '800' },
 
   row: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, alignItems: 'center' },
 
