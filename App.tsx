@@ -7,7 +7,7 @@ import { ActivityIndicator, BackHandler, Image, KeyboardAvoidingView, Platform, 
 
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 
-import { api, configured, errorMessage, googleLoginEnabled, guestPreview, inbox, type AccountRole, type Kind, type Market, type MarketDate, type Opening, type Profile, type VisitFilters } from './src/circuito-api';
+import { api, configured, errorMessage, googleLoginEnabled, guestPreview, inbox, type AccountRole, type Category, type Kind, type Market, type MarketDate, type Opening, type Profile, type VisitFilters } from './src/circuito-api';
 
 import { AdminRoster, CategoryBrowser, Dashboard, Explore, EntityDetail, OwnedProfiles, ProfileEditor, ScheduleEditor } from './src/circuito-markets';
 
@@ -27,13 +27,13 @@ type Page =
 
   | { type: 'detail'; kind: Kind; id: string }
 
-  | { type: 'roster'; kind: 'market'; id: string; dateId?: string }
+  | { type: 'roster'; kind: 'market'; id: string; dateId?: string; category?: Category; status?: 'open' | 'confirmed' | 'canceled' | 'applied' }
 
   | { type: 'profile'; kind: Kind; profile?: Profile }
 
   | { type: 'schedule' | 'date'; market: Market; date?: MarketDate }
 
-  | { type: 'opening'; date: Pick<MarketDate, 'id' | 'day'>; marketId: string; marketName: string; opening?: Opening; specificDateOnly?: boolean }
+  | { type: 'opening'; date: Pick<MarketDate, 'id' | 'day'>; marketId: string; marketName: string; opening?: Opening; specificDateOnly?: boolean; initialCategory?: Category }
 
   | { type: 'participations'; marketId: string; section: 'openings' | 'entries'; listingId?: string; listingDay?: string }
   | { type: 'categories' };
@@ -250,6 +250,17 @@ function ComaBem() {
 
   function open(kind: Kind, id: string) { push({ type: 'detail', kind, id }); }
 
+  useEffect(() => {
+    if (!ready || !configured || typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    const kind = params.get('profile');
+    const id = params.get('id');
+    if ((kind === 'market' || kind === 'vendor') && id && /^[0-9a-f-]{36}$/i.test(id)) {
+      setStack([{ type: 'detail', kind, id }]);
+      window.history.replaceState(null, '', window.location.pathname);
+    }
+  }, [ready]);
+
   function changeTab(next: Tab) { setStack([]); setNotice(''); setTab(next); }
 
   function changed() { setRevision(value => value + 1); }
@@ -308,23 +319,25 @@ function ComaBem() {
 
   else if (page?.type === 'detail' || page?.type === 'roster') screen = <EntityDetail key={page.type + page.kind + page.id}
 
-    kind={page.kind} id={page.id} signedIn={!!account} vendorMode={role === 'vendor'} rosterOnly={page.type === 'roster'}
+    kind={page.kind} id={page.id} signedIn={!!account} vendorMode={role === 'vendor'} adminMode={role === 'admin'} rosterOnly={page.type === 'roster'}
 
     initialDate={page.type === 'roster' ? page.dateId : undefined}
+    initialCategory={page.type === 'roster' ? page.category : undefined}
+    initialStatus={page.type === 'roster' ? page.status : undefined}
 
     back={page.type === 'detail' ? back : undefined}
 
     revision={revision} login={guestPreview ? undefined : login} open={open} edit={profile => push({ type: 'profile', kind: page.kind, profile })}
 
-    showRoster={(id, dateId) => push({ type: 'roster', kind: 'market', id, dateId })}
+    showRoster={(id, dateId, category, status) => push({ type: 'roster', kind: 'market', id, dateId, category, status })}
 
     showListing={(marketId, listingId, listingDay) => push({ type: 'participations', marketId, section: 'openings', listingId, listingDay })}
 
     showParticipations={(marketId, section) => push({ type: 'participations', marketId, section })}
 
-    manage={(action, market, date, specificDateOnly) => {
+    manage={(action, market, date, specificDateOnly, initialCategory) => {
 
-      if (action === 'opening' && date) push({ type: 'opening', date, marketId: market.id, marketName: market.name, specificDateOnly });
+      if (action === 'opening' && date) push({ type: 'opening', date, marketId: market.id, marketName: market.name, specificDateOnly, initialCategory });
 
       else if (action !== 'opening') push({ type: action, market, date });
 
@@ -352,7 +365,7 @@ function ComaBem() {
 
     repeating={page.type === 'schedule'} cancel={back} done={() => saved('Agenda salva.')} />;
 
-  else if (page?.type === 'opening') screen = <OpeningEditor date={page.date} marketId={page.marketId} marketName={page.marketName} existing={page.opening} specificDateOnly={page.specificDateOnly}
+  else if (page?.type === 'opening') screen = <OpeningEditor date={page.date} marketId={page.marketId} marketName={page.marketName} existing={page.opening} specificDateOnly={page.specificDateOnly} initialCategory={page.initialCategory}
 
     cancel={back} done={() => saved('Vaga salva.')} />;
 
@@ -370,7 +383,7 @@ function ComaBem() {
   else if (tab === 'roster' && role === 'admin') screen = <AdminRoster revision={revision} add={() => push({ type: 'profile', kind: 'market' })}
     renderRoster={id => <EntityDetail key={id} kind="market" id={id} signedIn={!!account} rosterOnly revision={revision}
       open={open} edit={profile => push({ type: 'profile', kind: 'market', profile })}
-      showRoster={(marketId, dateId) => push({ type: 'roster', kind: 'market', id: marketId, dateId })}
+      showRoster={(marketId, dateId, category, status) => push({ type: 'roster', kind: 'market', id: marketId, dateId, category, status })}
       showListing={(marketId, listingId, listingDay) => push({ type: 'participations', marketId, section: 'openings', listingId, listingDay })}
       showParticipations={(marketId, section) => push({ type: 'participations', marketId, section })}
       manage={(action, market, date, specificDateOnly) => {

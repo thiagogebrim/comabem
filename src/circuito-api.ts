@@ -20,7 +20,7 @@ export type Profile = {
   id: string; name: string; city: City; category: Category; description: string;
   categories?: Category[];
   published: boolean; owned: boolean; cover: string | null; rating: Rating;
-  photos?: string[]; phone?: string;
+  photos?: string[]; phone?: string; product_descriptions?: string[]; hero_photos?: string[];
   instagram?: string | null;
   owner_name?: string | null;
   available_from?: string | null; available_until?: string | null;
@@ -41,7 +41,7 @@ export type DateRosterListing = {
 };
 export type VendorAppearance = { occurrence_id: string; market_id: string; market: string; day: string; starts: string; ends: string };
 export type Vendor = Profile & { appearances?: VendorAppearance[] };
-export type Schedule = { weekdays: number[]; first_day: string; last_day: string; starts: string; ends: string };
+export type Schedule = { weekdays: number[]; first_day: string; last_day: string | null; starts: string; ends: string };
 export type Opening = {
   market_profile: Profile;
   id: string; city_id: number; occurrence_id: string; market_id: string; market: string; day: string; starts: string; ends: string;
@@ -71,7 +71,7 @@ export type Participation = {
 export type VisitFilters = { city?: City; point?: Point; radius: number; day?: string; category?: Category };
 export type ProfileDraft = {
   name: string; description: string; category: Category; city_id: number; phone: string; photos: string[];
-  published: boolean; address?: string; lat?: number; lng?: number; owner_name?: string;
+  published: boolean; address?: string; lat?: number; lng?: number; owner_name?: string; product_descriptions?: string[]; hero_photos?: string[];
   avatar?: string | null; instagram?: string | null;
   categories?: Category[];
 };
@@ -197,19 +197,20 @@ export const api = {
   },
   mine() { return rpc<{ markets: Market[]; vendors: Vendor[] }>('mine'); },
   registerMarket(values: ProfileDraft, dates: { mode: 'weekly' | 'custom'; first_day: string; last_day: string; weekdays: number[]; days: string[]; starts: string; ends: string }) {
-    return rpc<string>('register_market', { p_data: values, p_dates: dates });
+    return rpc<string>('register_market', { p_data: values, p_dates: { ...dates, last_day: dates.last_day || null } });
   },
   saveProfile(kind: Kind, id: string | null, values: ProfileDraft) {
     return rpc<string>('save_profile', { p_kind: kind, p_id: id, p_data: values });
   },
   deleteVendor(id: string) { return rpc<void>('delete_vendor', { p_id: id }); },
+  saveProducts(id: string, photos: string[], descriptions: string[]) { return rpc<void>('save_products', { p_id: id, p_photos: photos, p_descriptions: descriptions }); },
   deleteMarket(id: string) { return rpc<void>('delete_market', { p_id: id }); },
   cancelVendorDate(date: string, vendor: string) {
     return rpc<void>('cancel_vendor_date', { p_date: date, p_vendor: vendor });
   },
   schedule(market: string, values: Schedule) {
     return rpc<void>('save_schedule', { p_market: market, p_days: values.weekdays,
-      p_first: values.first_day, p_last: values.last_day, p_start: values.starts, p_end: values.ends });
+      p_first: values.first_day, p_last: values.last_day || null, p_start: values.starts, p_end: values.ends });
   },
   saveDate(market: string, id: string | null, date: MarketDate | { day: string; starts: string; ends: string }, cancel = false) {
     return rpc<string>('save_date', { p_market: market, p_id: id, p_day: date.day,

@@ -740,15 +740,16 @@ function BatchForm({ selected, cancel, done }: {
 
 }
 
-export function OpeningEditor({ date, marketId, marketName, existing, done, cancel, specificDateOnly = false }: {
+export function OpeningEditor({ date, marketId, marketName, existing, done, cancel, specificDateOnly = false, initialCategory }: {
 
   date: Pick<MarketDate, 'id' | 'day'>; marketId: string; marketName: string; existing?: Opening; done: () => void; cancel: () => void; specificDateOnly?: boolean;
+  initialCategory?: OpeningCategory;
 
 }) {
 
   const [title, setTitle] = useState(existing?.title ?? existing?.market ?? '');
 
-  const [category, setCategory] = useState<OpeningCategory>(existing?.category ?? 'food');
+  const [category, setCategory] = useState<OpeningCategory>(existing?.category ?? initialCategory ?? 'food');
 
   const [recurring, setRecurring] = useState(existing?.recurring ?? !specificDateOnly);
 

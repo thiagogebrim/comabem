@@ -36,9 +36,9 @@ export async function chooseAvatar() {
   return result.canceled ? null : makeAvatar(result.assets[0].uri);
 }
 
-export function PhotoField({ photos, onChange, onWorking, profile = false, title, hint, disabled = false }: {
+export function PhotoField({ photos, onChange, onWorking, profile = false, title, hint, disabled = false, maxPhotos = 10, showPreviews = true }: {
   photos: string[]; onChange: (value: string[]) => void; onWorking: (busy: boolean) => void; profile?: boolean;
-  title?: string; hint?: string; disabled?: boolean;
+  title?: string; hint?: string; disabled?: boolean; maxPhotos?: number; showPreviews?: boolean;
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -48,11 +48,11 @@ export function PhotoField({ photos, onChange, onWorking, profile = false, title
     setError('');
     try {
       const result = await ImagePicker.launchImageLibraryAsync({
-        mediaTypes: ['images'], allowsMultipleSelection: true, selectionLimit: 10 - photos.length,
+        mediaTypes: ['images'], allowsMultipleSelection: true, selectionLimit: maxPhotos - photos.length,
       });
       if (!result.canceled) {
         const images: string[] = [];
-        for (const asset of result.assets.slice(0, 10 - photos.length)) images.push(await compressJpeg(asset.uri, 960, 524288));
+        for (const asset of result.assets.slice(0, maxPhotos - photos.length)) images.push(await compressJpeg(asset.uri, 960, 524288));
         onChange([...photos, ...images]);
       }
     } catch {
@@ -68,7 +68,7 @@ export function PhotoField({ photos, onChange, onWorking, profile = false, title
     </SectionHeading>
     <Text style={ui.small}>{hint ?? (profile ? 'Adicione até três fotos do seu serviço para reutilizar nos anúncios.' :
       'Você pode adicionar ou remover fotos deste anúncio. O limite é de três fotos.')}</Text>
-    <View style={styles.previews}>
+    {showPreviews && <View style={styles.previews}>
       {photos.map((photo, index) => <View key={index} style={styles.preview}>
         <Image accessibilityLabel={'Foto ' + (index + 1)} style={styles.thumb} source={{ uri: photoUri(photo) }} />
         {profile ? <IconButton name="close" label={'Remover foto ' + (index + 1)}
@@ -78,8 +78,8 @@ export function PhotoField({ photos, onChange, onWorking, profile = false, title
             {'Remover foto ' + (index + 1)}
           </Button>}
       </View>)}
-    </View>
-    {photos.length < 10 && <Button variant="secondary" icon="image-plus" busy={busy} disabled={disabled} onPress={() => void choose()}>Adicionar fotos</Button>}
+    </View>}
+    {photos.length < maxPhotos && <Button variant="secondary" icon="image-plus" busy={busy} disabled={disabled} onPress={() => void choose()}>Adicionar fotos</Button>}
     <ErrorText>{error}</ErrorText>
   </View>;
 }

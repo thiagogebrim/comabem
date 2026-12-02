@@ -41,6 +41,11 @@ function upcomingLineupLabel(date: MarketDate) {
   return `${feminine ? 'Nesta próxima' : 'Neste próximo'} ${weekday}, a partir das ${clock}`;
 }
 
+function profileShareLink(kind: Kind, id: string) {
+  const origin = typeof window !== 'undefined' ? window.location.origin : 'https://comabem-3dm.pages.dev';
+  return `${origin}/?profile=${kind}&id=${encodeURIComponent(id)}`;
+}
+
 export function Explore({ open, openCategories, filters, change, chooseCity, locate, locating, locationError, revision, compact = false }: {
 
   open: OpenEntity; filters: VisitFilters; change: (update: (current: VisitFilters) => VisitFilters) => void;
@@ -333,9 +338,9 @@ export function AdminRoster({ revision, renderRoster, add }: {
   </>;
 }
 
-type ManageMarket = (action: 'schedule' | 'date' | 'opening', market: Market, date?: MarketDate, specificDateOnly?: boolean) => void;
+type ManageMarket = (action: 'schedule' | 'date' | 'opening', market: Market, date?: MarketDate, specificDateOnly?: boolean, category?: Category) => void;
 
-export function EntityDetail({ kind, id, signedIn, revision, login, open, edit, manage, showParticipations, showListing, rosterOnly, initialDate, vendorMode = false, back }: {
+export function EntityDetail({ kind, id, signedIn, revision, login, open, edit, manage, showParticipations, showListing, showRoster, rosterOnly, initialDate, initialCategory, initialStatus, vendorMode = false, adminMode = false, back }: {
 
   kind: Kind; id: string; signedIn: boolean; revision: number; login?: () => void; vendorMode?: boolean;
 
@@ -343,11 +348,13 @@ export function EntityDetail({ kind, id, signedIn, revision, login, open, edit, 
 
   showParticipations: (id: string, section: 'openings' | 'entries') => void;
 
-  showRoster: (id: string, dateId?: string) => void; rosterOnly: boolean; initialDate?: string;
+  showRoster: (id: string, dateId?: string, category?: Category, status?: DateRosterListing['status']) => void; rosterOnly: boolean; initialDate?: string; initialCategory?: Category;
+  initialStatus?: DateRosterListing['status'];
 
   showListing: (marketId: string, openingId: string, day: string) => void;
 
   back?: () => void;
+  adminMode?: boolean;
 
 }) {
 
@@ -369,6 +376,8 @@ export function EntityDetail({ kind, id, signedIn, revision, login, open, edit, 
   const [replacementDate, setReplacementDate] = useState<MarketDate>();
 
   const [canceledAppearance, setCanceledAppearance] = useState('');
+  const [uploadProducts, setUploadProducts] = useState(false);
+  const [editingProduct, setEditingProduct] = useState<string>();
 
   async function removeVendor(all: boolean) {
 
@@ -396,6 +405,12 @@ export function EntityDetail({ kind, id, signedIn, revision, login, open, edit, 
   }
 
   const profile = result.value;
+
+  const summaryMarket = kind === 'market' ? profile as Market | null | undefined : undefined;
+  const summaryDate = summaryMarket?.dates?.find(item => item.id === chosen) ?? summaryMarket?.dates?.[0];
+  const summaryDateId = adminMode && summaryMarket?.owned && !rosterOnly ? summaryDate?.id : undefined;
+  const loadCategoryRoster = useCallback(() => summaryDateId ? api.dateRoster(summaryDateId) : Promise.resolve([]), [summaryDateId]);
+  const categoryRoster = useResource(loadCategoryRoster, revision);
 
   if (!profile) return <><NetworkState {...result} retry={result.reload} />
 
@@ -473,7 +488,7 @@ export function EntityDetail({ kind, id, signedIn, revision, login, open, edit, 
           <Text style={marketProfileStyles.dataLabel}>Endereço</Text>
           <Text style={ui.body}>{market.address}</Text>
           {marketPoint(market) && <View style={marketProfileStyles.locationMap}>
-            <MapPicker city={market.city} point={marketPoint(market)} />
+            <MapPicker key={`${marketPoint(market)?.lat}/${marketPoint(market)?.lng}`} city={market.city} point={marketPoint(market)} />
           </View>}
         </View>
       </View>
@@ -530,12 +545,12 @@ export function EntityDetail({ kind, id, signedIn, revision, login, open, edit, 
 
     return <View style={marketProfileStyles.page}>
       <View style={marketProfileStyles.hero}>
-        {profile.cover || profile.photos?.length ? <MarketHeroGallery photos={[...new Set([profile.cover, ...(profile.photos ?? [])].filter((photo): photo is string => !!photo))]} /> :
+        {profile.hero_photos?.length ? <MarketHeroGallery photos={profile.hero_photos} /> : profile.cover || profile.photos?.length ? <MarketHeroGallery photos={[...new Set([profile.cover, ...(profile.photos ?? [])].filter((photo): photo is string => !!photo))]} /> :
           <View style={marketProfileStyles.heroPlaceholder}><Icon name={categoryIcons[profile.category]} size={64} tint={color.green} />
             <Text style={marketProfileStyles.heroPlaceholderText}>{categories[profile.category]}</Text></View>}
         {!!back && <View style={marketProfileStyles.heroBack}><IconButton name="arrow-left" label="Voltar" onPress={back} /></View>}
         <View style={marketProfileStyles.heroShare}><IconButton name="share-variant-outline" label="Compartilhar" onPress={() => void Share.share({
-          title: profile.name, message: `${profile.name} — ${market.city.name}, ${market.city.state}`,
+          title: profile.name, message: `${profile.name} — ${market.city.name}, ${market.city.state}\n${profileShareLink('market', profile.id)}`,
         }).catch(() => undefined)} /></View>
       </View>
       <View style={marketProfileStyles.sheet}>
@@ -563,17 +578,49 @@ export function EntityDetail({ kind, id, signedIn, revision, login, open, edit, 
           {marketTab === 'info' && <>
             {about}
             {date && <Text style={ui.label}>{upcomingLineupLabel(date)}</Text>}
-            {date && !date.canceled && date.lineup.length ?
+            {summaryDateId && <NetworkState {...categoryRoster} retry={categoryRoster.reload} />}
+            {date && !date.canceled && (date.lineup.length || (market.owned && adminMode)) ?
               (['music', 'food', 'retail', 'crafts', 'entertainment', 'other'] as Category[]).map(category => {
                 const vendors = date.lineup.filter(item => (item.categories ?? [item.category]).includes(category));
-                if (!vendors.length) return null;
+                const listings = (categoryRoster.value ?? []).filter(item => item.category === category || item.category === 'any');
+                const openListings = listings.filter(item => item.status === 'open');
+                const openCount = new Set(openListings.map(item => item.opening_id)).size;
+                const confirmedCount = listings.filter(item => item.status === 'confirmed').length || vendors.length;
+                const pendingCount = [...new Set(openListings.map(item => item.opening_id))].reduce((total, opening) =>
+                  total + Math.max(...listings.filter(item => item.opening_id === opening).map(item => item.pending_approvals ?? 0),
+                    listings.filter(item => item.opening_id === opening && item.status === 'applied').length), 0);
+                if (!vendors.length && !(market.owned && adminMode)) return null;
                 return <View key={category}>
                   <SectionHeading>{categories[category]}</SectionHeading>
                   <ScrollView nestedScrollEnabled style={{ maxHeight: 420 }} contentContainerStyle={{ gap: 10, paddingVertical: 4 }}
                     accessibilityLabel={`Expositores confirmados: ${categories[category]}`}>
                     <View style={marketProfileStyles.vendorGrid}>{vendors.map(item =>
-                      <View key={item.id} style={marketProfileStyles.vendorGridItem}><VendorGridCard item={item} open={() => open('vendor', item.id)} /></View>)}</View>
+                      <View key={item.id} style={marketProfileStyles.vendorGridItem}><VendorGridCard item={item} open={() => open('vendor', item.id)} /></View>)}
+                    </View>
                   </ScrollView>
+                  {market.owned && adminMode && <View style={marketProfileStyles.adminActionGrid}>
+                      <Pressable accessibilityRole="button" accessibilityLabel={`Criar vaga para expositor: ${categories[category]}`}
+                        onPress={() => manage('opening', market, date, false, category)}
+                        style={({ pressed }) => [marketProfileStyles.adminActionTile, { backgroundColor: color.light }, pressed && ui.pressed]}>
+                        <Icon name="plus-circle-outline" size={28} />
+                        <Text style={[ui.label, { textAlign: 'center' }]}>Criar vaga</Text>
+                      </Pressable>
+                  <Pressable accessibilityRole="button" accessibilityLabel={`Vagas abertas: ${categories[category]}, ${openCount}, ${pendingCount} aprovações pendentes`}
+                    onPress={() => showRoster(market.id, date.id, category, 'open')}
+                    style={({ pressed }) => [marketProfileStyles.adminActionTile, pressed && ui.pressed]}>
+                    <Icon name="bullhorn-outline" size={28} />
+                    <Text style={[ui.label, { textAlign: 'center' }]}>Vagas abertas</Text>
+                    <Text style={ui.sectionTitle}>{openCount}</Text>
+                    {pendingCount > 0 && <View style={marketProfileStyles.pendingBadge}><Text style={marketProfileStyles.pendingBadgeText}>{pendingCount} {pendingCount === 1 ? 'pendente' : 'pendentes'}</Text></View>}
+                  </Pressable>
+                  <Pressable accessibilityRole="button" accessibilityLabel={`Confirmados: ${categories[category]}, ${confirmedCount}`}
+                    onPress={() => showRoster(market.id, date.id, category, 'confirmed')}
+                    style={({ pressed }) => [marketProfileStyles.adminActionTile, pressed && ui.pressed]}>
+                    <Icon name="account-check-outline" size={28} />
+                    <Text style={[ui.label, { textAlign: 'center' }]}>Confirmados</Text>
+                    <Text style={ui.sectionTitle}>{confirmedCount}</Text>
+                  </Pressable>
+                  </View>}
                 </View>;
               }) : <Text style={ui.body}>Nenhum expositor confirmado para esta data.</Text>}
           </>}
@@ -596,11 +643,11 @@ export function EntityDetail({ kind, id, signedIn, revision, login, open, edit, 
 
   if (vendor && !rosterOnly) return <View style={marketProfileStyles.page}>
     <View style={marketProfileStyles.hero}>
-      {profile.cover ? <Image source={{ uri: photoUri(profile.cover) }} resizeMode="cover" style={marketProfileStyles.heroImage} /> :
+      {profile.hero_photos?.length ? <MarketHeroGallery photos={profile.hero_photos} /> : profile.cover ? <Image source={{ uri: photoUri(profile.cover) }} resizeMode="cover" style={marketProfileStyles.heroImage} /> :
         <View style={marketProfileStyles.heroPlaceholder}><Icon name={categoryIcons[profile.category]} size={64} tint={color.green} /></View>}
       {!!back && <View style={marketProfileStyles.heroBack}><IconButton name="arrow-left" label="Voltar" onPress={back} /></View>}
       <View style={marketProfileStyles.heroShare}><IconButton name="share-variant-outline" label="Compartilhar" onPress={() => void Share.share({ title: profile.name,
-        message: `${profile.name} — ${profile.city.name}, ${profile.city.state}` }).catch(() => undefined)} /></View>
+        message: `${profile.name} — ${profile.city.name}, ${profile.city.state}\n${profileShareLink('vendor', profile.id)}` }).catch(() => undefined)} /></View>
     </View>
     <View style={marketProfileStyles.sheet}>
       <Text style={marketProfileStyles.categoryEyebrow}>{categories[profile.category].toUpperCase()}</Text>
@@ -609,6 +656,8 @@ export function EntityDetail({ kind, id, signedIn, revision, login, open, edit, 
       <View style={marketProfileStyles.locationLine}><Icon name="map-marker-outline" size={17} tint={color.muted} /><Text style={ui.body}>{profile.city.name} · {profile.city.state}</Text></View>
       <CategoryTags values={profile.categories ?? [profile.category]} />
       {profile.owned && <Button icon="pencil-outline" onPress={() => edit(profile)}>Editar expositor</Button>}
+      {profile.owned && <Button variant="secondary" icon="image-plus" onPress={() => { setEditingProduct(undefined); setUploadProducts(true); }}>Adicionar / editar fotos</Button>}
+      {uploadProducts && <ProductUpload profile={profile} editingPhoto={editingProduct} close={() => setUploadProducts(false)} saved={() => { setUploadProducts(false); result.reload(); }} />}
       {vendor.instagram && signedIn && <Button variant="secondary" social="instagram" onPress={() => openUrl(instagramUrl(vendor.instagram!))}>@{vendor.instagram}</Button>}
       <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={marketProfileStyles.tabs}>
         {([{ id: 'info', label: 'Informações' }, { id: 'dates', label: 'Agenda' }, { id: 'gallery', label: 'Galeria' }, { id: 'reviews', label: 'Avaliações' }] as const).map(item =>
@@ -617,6 +666,7 @@ export function EntityDetail({ kind, id, signedIn, revision, login, open, edit, 
       </ScrollView>
       <View style={marketProfileStyles.tabContent}>
         {marketTab === 'info' && <View style={marketProfileStyles.flatSection}><Text style={ui.label}>Sobre o expositor</Text><Text style={ui.body}>{profile.description || 'Este expositor ainda não adicionou uma descrição.'}</Text></View>}
+        {marketTab === 'info' && !!profile.photos?.length && <ProductCarousel profile={profile} />}
         {marketTab === 'gallery' && (profile.photos?.length ? <PhotoStrip photos={profile.photos} /> : <Empty title="Nenhuma foto publicada" body="As fotos dos produtos aparecerão aqui." />)}
         {marketTab === 'dates' && <>
           {!!canceledAppearance && <Text accessibilityLiveRegion="polite" style={ui.body}>{canceledAppearance}</Text>}
@@ -704,7 +754,7 @@ export function EntityDetail({ kind, id, signedIn, revision, login, open, edit, 
 
         {date.canceled && <StatusTag warning>Data cancelada</StatusTag>}
 
-        {rosterOnly ? <DateRoster date={date} renderVendor={lineupVendor}
+        {rosterOnly ? <DateRoster date={date} initialCategory={initialCategory} initialStatus={initialStatus} renderVendor={lineupVendor}
 
           openListing={openingId => showListing(market.id, openingId, date.day)} /> : !date.canceled && (date.lineup.length ? date.lineup.map(item =>
 
@@ -784,6 +834,11 @@ const marketProfileStyles = StyleSheet.create({
   dataLabel: { color: color.ink, fontSize: 14, lineHeight: 19, fontWeight: '800' },
   locationMap: { marginTop: 10 },
   vendorGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, alignItems: 'flex-start' },
+  adminActionGrid: { flexDirection: 'row', gap: 8, alignItems: 'stretch', marginTop: 10 },
+  adminActionTile: { flex: 1, minWidth: 0, minHeight: 150, alignItems: 'center', justifyContent: 'center', gap: 8,
+    paddingHorizontal: 6, paddingVertical: 14, borderRadius: 14, backgroundColor: color.white, borderWidth: 1, borderColor: color.border },
+  pendingBadge: { borderRadius: 10, paddingHorizontal: 5, paddingVertical: 4, backgroundColor: color.dangerSurface, maxWidth: '100%' },
+  pendingBadgeText: { color: color.danger, fontSize: 12, lineHeight: 16, fontWeight: '800', textAlign: 'center' },
   vendorGridItem: { width: '48%', minWidth: 0, gap: 8 },
   vendorCard: { minHeight: 190, padding: 14, borderRadius: 20, borderWidth: 1, borderColor: color.border, overflow: 'hidden', position: 'relative',
     backgroundColor: color.white, alignItems: 'center', justifyContent: 'flex-start', gap: 8,
@@ -793,6 +848,68 @@ const marketProfileStyles = StyleSheet.create({
   vendorRatingText: { color: color.muted, fontSize: 13, lineHeight: 18, fontWeight: '600' },
   dateHeading: { flexDirection: 'row', alignItems: 'center', gap: 9 },
 });
+
+function ProductCarousel({ profile, editPhoto }: { profile: Profile; editPhoto?: (photo: string) => void }) {
+  const [width, setWidth] = useState(0);
+  const [index, setIndex] = useState(0);
+  return <View style={{ gap: 10 }} onLayout={event => setWidth(event.nativeEvent.layout.width)}>
+    <ScrollView horizontal pagingEnabled showsHorizontalScrollIndicator={false} scrollEventThrottle={16}
+      onScroll={event => width && setIndex(Math.round(event.nativeEvent.contentOffset.x / width))}>
+      {width > 0 && profile.photos?.map((photo, at) => <Pressable key={photo} disabled={!editPhoto} accessibilityRole={editPhoto ? 'button' : undefined}
+        accessibilityLabel={editPhoto ? `Editar produto ${at + 1}` : `Produto ${at + 1}`} onPress={() => editPhoto?.(photo)}>
+        <Image source={{ uri: photoUri(photo) }} resizeMode="cover" style={{ width, height: width / 1.8, borderRadius: 16 }} />
+      </Pressable>)}
+    </ScrollView>
+    <Text style={ui.small}>{index + 1} / {profile.photos?.length}</Text>
+    {!!profile.product_descriptions?.[index] && <Text style={ui.body}>{profile.product_descriptions[index]}</Text>}
+  </View>;
+}
+
+function ProductUpload({ profile, close, saved, editingPhoto }: { profile: Profile; close: () => void; saved: () => void; editingPhoto?: string }) {
+  const [photos, setPhotos] = useState(profile.photos ?? []);
+  const [descriptions, setDescriptions] = useState(profile.product_descriptions ?? []);
+  const [working, setWorking] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [step, setStep] = useState<'photos' | 'descriptions'>(editingPhoto ? 'descriptions' : 'photos');
+  const [newPhotos, setNewPhotos] = useState<string[]>(editingPhoto ? [editingPhoto] : []);
+  return <Sheet title={step === 'photos' ? '1. Selecionar fotos' : '2. Descrever produtos'} onClose={close}>
+    {step === 'photos' ? <>
+    {!!photos.length && <>
+      <Text style={ui.body}>Toque em uma foto para editar o produto.</Text>
+      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10 }}>
+        {photos.map((photo, index) => <Pressable key={photo} accessibilityRole="button" accessibilityLabel={`Editar produto ${index + 1}`}
+          onPress={() => { setNewPhotos([photo]); setStep('descriptions'); }} style={{ width: '30%', aspectRatio: 1 }}>
+          <Image source={{ uri: photoUri(photo) }} resizeMode="cover" style={{ width: '100%', height: '100%', borderRadius: 12 }} />
+        </Pressable>)}
+      </View>
+    </>}
+    <PhotoField profile showPreviews={false} maxPhotos={100} photos={photos} onWorking={setWorking} disabled={busy} hint="Selecione fotos e descreva cada produto abaixo. Até 100 fotos."
+      onChange={next => {
+        setNewPhotos(current => [...current.filter(photo => next.includes(photo)), ...next.filter(photo => !photos.includes(photo))]);
+        setDescriptions(next.map(photo => descriptions[photos.indexOf(photo)] ?? ''));
+        setPhotos(next); setStep('descriptions');
+      }} />
+    {!!newPhotos.length && <Button disabled={working} onPress={() => setStep('descriptions')}>Continuar para descrições</Button>}
+    </> : <>
+    <Text style={ui.body}>Descreva os produtos das fotos selecionadas.</Text>
+    {photos.map((photo, index) => newPhotos.includes(photo) ? <View key={photo} style={{ gap: 10, paddingVertical: 14, borderBottomWidth: 1, borderBottomColor: color.border }}>
+      <Image source={{ uri: photoUri(photo) }} resizeMode="cover" accessibilityLabel={`Foto do produto ${index + 1}`}
+        style={{ width: '100%', aspectRatio: 1.8, borderRadius: 14 }} />
+      <Field label={`Descrição deste produto`} multiline value={descriptions[index] ?? ''} maxLength={2000}
+        onChangeText={value => setDescriptions(current => photos.map((_, at) => at === index ? value : current[at] ?? ''))} />
+      <Button variant="danger" icon="trash-can-outline" disabled={busy || working} onPress={() => {
+        setPhotos(current => current.filter((_, at) => at !== index));
+        setDescriptions(current => current.filter((_, at) => at !== index));
+      }}>Remover produto</Button>
+    </View> : null)}
+    <ErrorText>{error}</ErrorText>
+    <Button busy={busy} disabled={working} onPress={() => { setBusy(true); void api.saveProducts(profile.id, photos, descriptions).then(saved)
+      .catch(failure => setError(errorMessage(failure))).finally(() => setBusy(false)); }}>Salvar fotos</Button>
+    <Button variant="secondary" disabled={busy} onPress={() => setStep('photos')}>Voltar às fotos</Button>
+    </>}
+  </Sheet>;
+}
 
 function MarketHeroGallery({ photos }: { photos: string[] }) {
   const [width, setWidth] = useState(0);
@@ -813,22 +930,28 @@ function MarketHeroGallery({ photos }: { photos: string[] }) {
 }
 
 function VendorGridCard({ item, open }: { item: Profile; open: () => void }) {
-  const background = item.photos?.[0];
+  const loadGallery = useCallback(() => item.photos?.length ? Promise.resolve(item) : api.vendor(item.id), [item]);
+  const gallery = useResource(loadGallery);
+  const background = item.photos?.[0] ?? gallery.value?.photos?.[0];
   const rating = item.rating.average == null ? 'Sem avaliações' :
     item.rating.average.toLocaleString('pt-BR', { minimumFractionDigits: 1 }) + ` · ${item.rating.count}`;
   return <Pressable accessibilityRole="button" accessibilityLabel={`Ver perfil de ${item.name}`} onPress={open}
-    style={({ pressed }) => [marketProfileStyles.vendorCard, pressed && { opacity: 0.72 }]}>
-    {!!background && <>
-      <Image source={{ uri: photoUri(background) }} resizeMode="cover" style={StyleSheet.absoluteFill} />
-      <View style={[StyleSheet.absoluteFill, { backgroundColor: 'rgba(0,0,0,0.58)' }]} />
-    </>}
-    <Avatar name={item.name} photo={item.cover} size={72} />
-    <Text numberOfLines={2} style={[marketProfileStyles.vendorName, !!background && { color: color.white }]}>{item.name}</Text>
-    <View style={marketProfileStyles.vendorRating}>
-      <Icon name={item.rating.average == null ? 'star-outline' : 'star'} size={16} tint={color.goldInk} />
-      <Text numberOfLines={1} style={[marketProfileStyles.vendorRatingText, !!background && { color: color.white }]}>{rating}</Text>
+    style={({ pressed }) => [{ gap: 9, paddingBottom: 8 }, pressed && { opacity: 0.72 }]}>
+    <View style={{ width: '100%', aspectRatio: 1.65, borderRadius: 10, overflow: 'hidden', backgroundColor: color.light }}>
+      {background ? <Image source={{ uri: photoUri(background) }} resizeMode="cover" style={{ width: '100%', height: '100%' }} /> :
+        <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}><Icon name={categoryIcons[item.category]} size={36} /></View>}
     </View>
-    <CategoryTags values={(item.categories ?? [item.category]).slice(0, 1)} />
+    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7 }}>
+      <Avatar name={item.name} photo={item.cover} size={30} />
+      <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+        <Text numberOfLines={1} style={{ color: color.ink, fontSize: 13, fontWeight: '800' }}>{item.name}</Text>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 3 }}>
+          <Icon name="star" size={13} tint={color.goldInk} /><Text style={{ color: color.goldInk, fontSize: 12 }}>{rating}</Text>
+        </View>
+      </View>
+    </View>
+    <Text numberOfLines={1} style={{ color: color.ink, fontSize: 15, fontWeight: '800' }}>{categories[item.category]}</Text>
+    {!!item.description && <Text numberOfLines={2} style={{ color: color.muted, fontSize: 13, lineHeight: 18 }}>{item.description}</Text>}
   </Pressable>;
 }
 
@@ -844,25 +967,36 @@ const rosterFilters: { status: DateRosterListing['status']; label: string; empty
 
 ];
 
-function DateRoster({ date, renderVendor, openListing }: {
+function DateRoster({ date, renderVendor, openListing, initialCategory, initialStatus }: {
 
   date: MarketDate; renderVendor: (vendor: Profile) => React.ReactNode; openListing: (id: string) => void;
+  initialCategory?: Category;
+  initialStatus?: DateRosterListing['status'];
 
 }) {
 
-  const [status, setStatus] = useState<DateRosterListing['status']>('confirmed');
+  const [status, setStatus] = useState<DateRosterListing['status']>(initialStatus ?? 'confirmed');
+  const [category, setCategory] = useState<Category | undefined>(initialCategory);
 
   const load = useCallback(() => api.dateRoster(date.id), [date.id]);
 
   const result = useResource(load);
 
-  const rows = result.value?.filter(item => item.status === status);
+  const rows = result.value?.filter(item => item.status === status && (!category || item.category === category || item.category === 'any'));
 
   return <>
 
+    <View style={circuit.row}>
+      <Text style={[ui.label, { width: '100%' }]}>Categoria</Text>
+      <Chip label="Todas as categorias" selected={!category} onPress={() => setCategory(undefined)} />
+      {categoryKeys.map(key => <Chip key={key} label={categories[key]} icon={categoryIcons[key]} selected={category === key} onPress={() => setCategory(key)} />)}
+    </View>
+    <View style={{ borderTopWidth: 1, borderTopColor: color.border, paddingTop: 16, marginTop: 8, gap: 10 }}>
+    <Text style={ui.label}>Situação</Text>
     <View style={circuit.row}>{rosterFilters.map(filter => <Chip key={filter.status} label={filter.label}
 
       selected={filter.status === status} onPress={() => setStatus(filter.status)} />)}</View>
+    </View>
 
     <NetworkState {...result} retry={result.reload} />
 
@@ -1128,6 +1262,9 @@ export function ProfileEditor({ kind, initial, done, deleted, cancel }: {
   }, [initial]);
 
   const [photos, setPhotos] = useState(initial?.photos ?? []);
+  const [heroPhotos, setHeroPhotos] = useState(initial?.hero_photos ?? (kind === 'market' ? initial?.photos ?? [] : []));
+  const [profileSection, setProfileSection] = useState<'identity' | 'details' | 'products' | 'hero' | 'schedule'>();
+  const [productDescriptions, setProductDescriptions] = useState(initial?.product_descriptions ?? []);
 
   const [photoBusy, setPhotoBusy] = useState(false);
 
@@ -1211,7 +1348,7 @@ export function ProfileEditor({ kind, initial, done, deleted, cancel }: {
 
     if (kind === 'market' && !initial) {
       if (!validTime(starts) || !validTime(ends) || starts >= ends) return setError('Confira os horários da feira.');
-      if (dateMode === 'weekly' && (!firstDay || firstDay < today() || !lastDay || lastDay < firstDay || !weekdays.length))
+      if (dateMode === 'weekly' && (!firstDay || firstDay < today() || (lastDay && lastDay < firstDay) || !weekdays.length))
         return setError('Informe o período e os dias da semana da feira.');
       if (dateMode === 'custom' && (!customDays.length || customDays.some(day => !day || day < today()) || new Set(customDays).size !== customDays.length))
         return setError('Selecione datas futuras, sem repetir a mesma data.');
@@ -1220,6 +1357,8 @@ export function ProfileEditor({ kind, initial, done, deleted, cancel }: {
     setBusy(true); setError('');
 
     const values: ProfileDraft = { name, description, category, city_id: city.id, phone: normalized, photos,
+      product_descriptions: kind === 'vendor' ? photos.map((_, index) => productDescriptions[index] ?? '') : undefined,
+      hero_photos: heroPhotos,
 
       published: true, address, lat: point?.lat, lng: point?.lng,
 
@@ -1236,6 +1375,134 @@ export function ProfileEditor({ kind, initial, done, deleted, cancel }: {
 
     finally { setBusy(false); }
 
+  }
+
+  const identityComplete = name.trim().length >= 2 && ownerName.trim().length >= 2 &&
+    (!instagram.trim() || !!normalizeInstagram(instagram));
+  const detailsComplete = !!city && !!normalizePhone(phone) && vendorCategories.length > 0;
+  const productsComplete = photos.length > 0;
+
+  if (String(kind) === 'vendor') return <>
+    <Pressable accessibilityRole="button" accessibilityLabel="Adicionar ou editar imagens da capa" onPress={() => setProfileSection('hero')} style={marketProfileStyles.hero}>
+      {heroPhotos.length ? <Image source={{ uri: photoUri(heroPhotos[0]) }} resizeMode="cover" style={marketProfileStyles.heroImage} /> : <View style={marketProfileStyles.heroPlaceholder}><Icon name="image-multiple-outline" size={56} /><Text style={ui.body}>Toque para adicionar sua capa</Text></View>}
+      <View style={{ position: 'absolute', bottom: 44, alignSelf: 'center', backgroundColor: heroPhotos.length ? color.white : color.danger, borderRadius: 24, paddingHorizontal: 16, paddingVertical: 12, flexDirection: 'row', gap: 8 }}>
+        <Icon name={heroPhotos.length ? 'check-circle-outline' : 'camera-plus-outline'} tint={heroPhotos.length ? color.green : color.white} /><Text style={[ui.label, { color: heroPhotos.length ? color.ink : color.white }]}>{heroPhotos.length ? 'Toque para editar fotos da capa' : 'Adicionar fotos da capa'}</Text>
+      </View>
+    </Pressable>
+    <View style={marketProfileStyles.sheet}>
+      <Text style={ui.body}>Use o botão de cada seção para preencher ou editar.</Text>
+      <Text style={ui.small}>Vermelho: falta preencher. Branco com ✓: seção preenchida.</Text>
+      <Button variant="secondary" incomplete={!identityComplete} icon={identityComplete ? 'check-circle-outline' : 'pencil-outline'} onPress={() => setProfileSection('identity')}>Editar nome, foto e Instagram</Button>
+      <View style={{ flexDirection: 'row', gap: 12, alignItems: 'center' }}>
+        <Avatar name={name} photo={avatar} size={64} /><View style={{ flex: 1 }}><Text style={ui.heading}>{name || 'Nome de exposição'}</Text><Text style={ui.body}>{instagram ? '@' + instagram : 'Instagram não informado'}</Text></View>
+      </View>
+      <View style={{ gap: 8, marginTop: 12, paddingTop: 18, borderTopWidth: 1, borderTopColor: color.border }}>
+        <Text style={ui.sectionTitle}>Informações do expositor</Text>
+        <Button variant="secondary" incomplete={!detailsComplete} icon={detailsComplete ? 'check-circle-outline' : 'pencil-outline'} onPress={() => setProfileSection('details')}>Editar informações</Button>
+        <Text style={ui.small}>WhatsApp, cidade, descrição e categorias</Text>
+      </View>
+      <View style={{ gap: 8, paddingVertical: 10 }}>
+        <Text style={ui.body}>{city ? `${city.name} · ${city.state}` : 'Adicionar cidade'} · {phone || 'Adicionar WhatsApp'}</Text>
+        <CategoryTags values={vendorCategories} /><Text style={ui.body}>{description || 'Conte sobre seu negócio'}</Text>
+      </View>
+      <Button variant="secondary" incomplete={!productsComplete} icon={productsComplete ? 'check-circle-outline' : 'pencil-outline'} onPress={() => setProfileSection('products')}>Editar produtos e fotos</Button>
+      {!!photos.length && <ProductCarousel profile={{ photos, product_descriptions: productDescriptions } as Profile} />}
+      <FormActions label="Publicar" busy={busy || photoBusy || avatarBusy} error={error} onSave={() => void save()} onCancel={cancel} />
+    </View>
+    {profileSection && <Sheet title={{ hero: 'Imagens da capa', identity: 'Perfil do expositor', details: 'Informações do expositor', products: 'Produtos', schedule: 'Agenda' }[profileSection]} onClose={() => setProfileSection(undefined)}>
+      {profileSection === 'hero' && <PhotoField profile maxPhotos={10} photos={heroPhotos} onChange={setHeroPhotos} onWorking={setPhotoBusy} title="Fotos da capa" hint="Escolha até 10 imagens para o topo do perfil." />}
+      {profileSection === 'identity' && <>
+        <Avatar name={name} photo={avatar} size={80} /><Button busy={avatarBusy} onPress={() => void pickAvatar()}>Escolher foto de perfil</Button>
+        <Field label="Nome de exposição" value={name} onChangeText={setName} /><Field label="Instagram" value={instagram} onChangeText={setInstagram} />
+        <Field label="Nome do responsável" value={ownerName} onChangeText={setOwnerName} />
+      </>}
+      {profileSection === 'details' && <>
+        <PhoneField business value={phone} onChange={setPhone} /><CityField city={city} onChange={setCity} />
+        <Field label="Sobre o negócio" multiline value={description} onChangeText={setDescription} maxLength={1500} />
+        <View style={circuit.row}>{categoryKeys.map(key => <Chip key={key} label={categories[key]} selected={vendorCategories.includes(key)} onPress={() => setVendorCategories(current => current.includes(key) ? current.filter(value => value !== key) : [...current, key])} />)}</View>
+      </>}
+      {profileSection === 'products' && <>
+        <PhotoField profile maxPhotos={100} photos={photos} onChange={next => { setProductDescriptions(next.map(photo => productDescriptions[photos.indexOf(photo)] ?? '')); setPhotos(next); }} onWorking={setPhotoBusy} />
+        {photos.map((photo,index) => <View key={photo} style={{ gap: 8 }}><Image source={{ uri: photoUri(photo) }} style={{ width: '100%', aspectRatio: 1.8, borderRadius: 12 }} /><Field label="Descrição deste produto" multiline value={productDescriptions[index] ?? ''} onChangeText={value => setProductDescriptions(current => photos.map((_,at) => at === index ? value : current[at] ?? ''))} /></View>)}
+      </>}
+      <Button disabled={photoBusy || avatarBusy} onPress={() => setProfileSection(undefined)}>Concluir</Button>
+    </Sheet>}
+  </>;
+
+  if (String(kind) === 'market') {
+    const identityReady = name.trim().length >= 2;
+    const informationReady = detailsComplete && address.trim().length >= 2;
+    const scheduleReady = validTime(starts) && validTime(ends) && starts < ends && (dateMode === 'weekly'
+      ? !!firstDay && firstDay >= today() && (!lastDay || lastDay >= firstDay) && weekdays.length > 0
+      : customDays.length > 0 && customDays.every(day => !!day && day >= today()) && new Set(customDays).size === customDays.length);
+    return <>
+      <Pressable accessibilityRole="button" accessibilityLabel="Adicionar ou editar imagens da capa da feira" onPress={() => setProfileSection('hero')} style={marketProfileStyles.hero}>
+        {heroPhotos.length ? <Image source={{ uri: photoUri(heroPhotos[0]) }} resizeMode="cover" style={marketProfileStyles.heroImage} /> :
+          <View style={marketProfileStyles.heroPlaceholder}><Icon name="image-multiple-outline" size={56} /><Text style={ui.body}>Sua feira começa aqui</Text></View>}
+        <View style={{ position: 'absolute', bottom: 44, alignSelf: 'center', backgroundColor: heroPhotos.length ? color.white : color.danger,
+          borderRadius: 24, paddingHorizontal: 16, paddingVertical: 12, flexDirection: 'row', gap: 8 }}>
+          <Icon name={heroPhotos.length ? 'check-circle-outline' : 'camera-plus-outline'} tint={heroPhotos.length ? color.green : color.white} />
+          <Text style={[ui.label, { color: heroPhotos.length ? color.ink : color.white }]}>{heroPhotos.length ? 'Toque para editar fotos da capa' : 'Adicionar fotos da capa'}</Text>
+        </View>
+      </Pressable>
+      <View style={marketProfileStyles.sheet}>
+        <Text style={ui.body}>Use o botão de cada seção para preencher ou editar.</Text>
+        <Text style={ui.small}>Vermelho: falta preencher. Branco com ✓: seção preenchida.</Text>
+        <Button variant="secondary" incomplete={!identityReady} icon={identityReady ? 'check-circle-outline' : 'pencil-outline'} onPress={() => setProfileSection('identity')}>Editar nome e foto da feira</Button>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}><Avatar name={name} photo={avatar} size={64} /><Text style={[ui.heading, { flex: 1 }]}>{name || 'Nome da feira'}</Text></View>
+        <SectionHeading>Informações da feira</SectionHeading>
+        <Button variant="secondary" incomplete={!informationReady} icon={informationReady ? 'check-circle-outline' : 'pencil-outline'} onPress={() => setProfileSection('details')}>Editar informações e localização</Button>
+        <Text style={ui.body}>{city ? `${city.name} · ${city.state}` : 'Cidade não informada'}</Text>
+        <Text style={ui.body}>{address || 'Endereço não informado'}</Text>
+        <CategoryTags values={vendorCategories} />
+        <Text style={ui.body}>{description || 'Conte sobre sua feira'}</Text>
+        {!!point && <MapPicker key={`${point.lat}/${point.lng}`} city={city} point={point} />}
+        <Button variant="secondary" incomplete={!photos.length} icon={photos.length ? 'check-circle-outline' : 'pencil-outline'} onPress={() => setProfileSection('products')}>Editar galeria da feira</Button>
+        {!!photos.length && <PhotoStrip photos={photos} />}
+        {!initial && <>
+          <SectionHeading>Datas e horários</SectionHeading>
+          <Button variant="secondary" incomplete={!scheduleReady} icon={scheduleReady ? 'check-circle-outline' : 'calendar-outline'} onPress={() => setProfileSection('schedule')}>Configurar agenda da feira</Button>
+          <Text style={ui.body}>{dateMode === 'weekly' ? 'Agenda semanal' : 'Datas personalizadas'} · {starts}–{ends}</Text>
+        </>}
+        <FormActions label="Publicar" busy={busy || photoBusy || avatarBusy} error={error} onSave={() => void save()} onCancel={cancel} />
+        {!!initial && <Button variant="danger" onPress={() => setConfirmDelete(true)}>Excluir esta feira</Button>}
+      </View>
+      {profileSection && <Sheet title={{ hero: 'Imagens da capa', identity: 'Perfil da feira', details: 'Informações e localização', products: 'Galeria da feira', schedule: 'Agenda da feira' }[profileSection]} onClose={() => setProfileSection(undefined)}>
+        {profileSection === 'hero' && <PhotoField profile maxPhotos={10} photos={heroPhotos} onChange={setHeroPhotos} onWorking={setPhotoBusy} title="Fotos da capa" hint="Escolha até 10 fotos para o topo da feira." />}
+        {profileSection === 'identity' && <>
+          <Avatar name={name} photo={avatar} size={80} /><Button busy={avatarBusy} onPress={() => void pickAvatar()}>Escolher foto de perfil</Button>
+          <Field label="Nome da feira" value={name} onChangeText={setName} maxLength={80} />
+        </>}
+        {profileSection === 'details' && <>
+          <PhoneField business value={phone} onChange={setPhone} />
+          <CityField city={city} onChange={value => { ++locationRevision.current; setLocationBusy(false); setCity(value); setPoint(null); setLookupPoint(undefined); setShowMap(true); }} />
+          <Field label="Sobre a feira" multiline value={description} onChangeText={setDescription} maxLength={1500} />
+          <SectionHeading>Categorias</SectionHeading>
+          <View style={circuit.row}>{categoryKeys.map(key => <Chip key={key} icon={categoryIcons[key]} label={categories[key]} selected={vendorCategories.includes(key)} onPress={() => setVendorCategories(current => current.includes(key) ? current.filter(value => value !== key) : [...current,key])} />)}</View>
+          <SectionHeading>Endereço</SectionHeading>
+          <Field label="Endereço da feira" value={address} maxLength={160} onChangeText={value => { ++locationRevision.current; setLocationBusy(false); setAddress(value); setAddressSearch(value); }} />
+          <Button variant="secondary" icon="crosshairs-gps" busy={locationBusy} onPress={() => void locateMarket()}>Usar meu endereço atual</Button>
+          <ErrorText>{locationError}</ErrorText>
+          {(city || point) && <MapPicker key={(city?.id ?? 'gps') + '/' + mapVersion} city={city} point={point} onChange={value => { ++locationRevision.current; setLocationBusy(false); setPoint(value); setLookupPoint(value); setLocationError(''); }} />}
+        </>}
+        {profileSection === 'products' && <PhotoField profile maxPhotos={10} photos={photos} onChange={setPhotos} onWorking={setPhotoBusy} title="Galeria da feira" hint="Adicione até 10 fotos da feira." />}
+        {profileSection === 'schedule' && <>
+          <View style={circuit.row}><Chip label="Agenda semanal" selected={dateMode === 'weekly'} onPress={() => setDateMode('weekly')} /><Chip label="Datas personalizadas" selected={dateMode === 'custom'} onPress={() => setDateMode('custom')} /></View>
+          {dateMode === 'weekly' ? <>
+            <DateField label="Primeira data" min={today()} value={firstDay} onChange={setFirstDay} /><DateField label="Última data (opcional)" min={firstDay || today()} value={lastDay} onChange={setLastDay} />
+            {!!lastDay && <Button variant="secondary" onPress={() => setLastDay('')}>Sem data de término</Button>}
+            {!lastDay && <Text style={ui.small}>Sem data de término. As datas dos próximos 12 meses serão geradas.</Text>}
+            <View style={circuit.row}>{['Dom','Seg','Ter','Qua','Qui','Sex','Sáb'].map((label,day) => <Chip key={day} label={label} selected={weekdays.includes(day)} onPress={() => setWeekdays(current => current.includes(day) ? current.filter(value => value !== day) : [...current,day])} />)}</View>
+          </> : <>
+            {customDays.map((day,index) => <View key={index} style={{ gap: 8 }}><DateField label={`Data ${index+1}`} min={today()} value={day} onChange={value => setCustomDays(current => current.map((item,at) => at === index ? value : item))} />{customDays.length > 1 && <Button variant="danger" onPress={() => setCustomDays(current => current.filter((_,at) => at !== index))}>Remover data</Button>}</View>)}
+            <Button variant="secondary" disabled={customDays.length >= 60} onPress={() => setCustomDays(current => [...current,''])}>Adicionar data</Button>
+          </>}
+          <Field label="Início (HH:MM)" value={starts} onChangeText={setStarts} maxLength={5} /><Field label="Fim (HH:MM)" value={ends} onChangeText={setEnds} maxLength={5} />
+        </>}
+        <Button disabled={photoBusy || avatarBusy} onPress={() => setProfileSection(undefined)}>Concluir</Button>
+      </Sheet>}
+      {confirmDelete && initial && <Sheet title="Excluir esta feira?" onClose={() => setConfirmDelete(false)}><Text style={ui.body}>{initial.name} e seus dados serão excluídos permanentemente.</Text><ErrorText>{deleteError}</ErrorText><Button variant="danger" busy={busy} onPress={() => void deleteStore()}>Confirmar exclusão da feira</Button></Sheet>}
+    </>;
   }
 
   return <>
@@ -1327,11 +1594,19 @@ export function ProfileEditor({ kind, initial, done, deleted, cancel }: {
 
     </>}
 
-    <PhotoField profile photos={photos} onChange={setPhotos} onWorking={setPhotoBusy} disabled={busy || avatarBusy}
+    <PhotoField profile showPreviews={kind !== 'vendor'} maxPhotos={kind === 'vendor' ? 100 : 10} photos={photos} onChange={next => {
+      setProductDescriptions(next.map(photo => productDescriptions[photos.indexOf(photo)] ?? ''));
+      setPhotos(next);
+    }} onWorking={setPhotoBusy} disabled={busy || avatarBusy}
 
       title={kind === 'vendor' ? 'Fotos dos produtos' : undefined}
 
-      hint={kind === 'vendor' ? 'Adicione até dez fotos dos produtos do seu negócio.' : undefined} />
+      hint={kind === 'vendor' ? 'Adicione até 100 fotos dos produtos do seu negócio.' : undefined} />
+    {kind === 'vendor' && photos.map((photo, index) => <View key={photo} style={{ gap: 8 }}>
+      <Image source={{ uri: photoUri(photo) }} resizeMode="cover" style={{ width: '100%', aspectRatio: 1.8, borderRadius: 14 }} />
+      <Field label={`Descrição do produto ${index + 1}`} multiline maxLength={2000} value={productDescriptions[index] ?? ''}
+        onChangeText={value => setProductDescriptions(current => photos.map((_, at) => at === index ? value : current[at] ?? ''))} />
+    </View>)}
 
     {kind === 'market' && !initial && <>
       <SectionHeading>Datas e horários da feira</SectionHeading>
@@ -1341,7 +1616,7 @@ export function ProfileEditor({ kind, initial, done, deleted, cancel }: {
       </View>
       {dateMode === 'weekly' ? <>
         <DateField label="Primeira data" min={today()} value={firstDay} onChange={setFirstDay} />
-        <DateField label="Última data" min={firstDay || today()} value={lastDay} onChange={setLastDay} />
+        <DateField label="Última data (opcional)" min={firstDay || today()} value={lastDay} onChange={setLastDay} />
         <Text style={ui.label}>Dias da semana</Text>
         <View style={circuit.row}>{['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'].map((label, day) =>
           <Chip key={day} label={label} selected={weekdays.includes(day)} onPress={() => setWeekdays(current => current.includes(day) ? current.filter(item => item !== day) : [...current, day])} />)}</View>
@@ -1424,7 +1699,7 @@ export function ScheduleEditor({ market, date, repeating, done, cancel }: {
 
   async function save(cancelDate = false) {
 
-    if (!cancelDate && (!from || !validTime(start) || !validTime(end) || start >= end || (repeating && (!until || !days.length)))) {
+    if (!cancelDate && (!from || !validTime(start) || !validTime(end) || start >= end || (repeating && (!days.length || (until && until < from))))) {
 
       return setError('Confira as datas, os dias e os horários.');
 
@@ -1455,7 +1730,9 @@ export function ScheduleEditor({ market, date, repeating, done, cancel }: {
 
     {repeating && <>
 
-      <DateField label="Última data" min={from && from > today() ? from : today()} value={until} onChange={setUntil} />
+      <DateField label="Última data (opcional)" min={from && from > today() ? from : today()} value={until} onChange={setUntil} />
+      {!!until && <Button variant="secondary" onPress={() => setUntil('')}>Sem data de término</Button>}
+      {!until && <Text style={ui.small}>Sem data de término. As datas dos próximos 12 meses serão geradas.</Text>}
 
       <SectionHeading>Dias da semana</SectionHeading>
 
@@ -1538,6 +1815,7 @@ export function Dashboard({ vendor, revision, open, listing, add, calendarOnly =
   const eventDays = [...new Set((result.value?.events ?? []).map(item => item.day))].slice(0, 14);
   const visibleEvents = calendarOnly && selectedDay ? result.value?.events.filter(item => item.day === selectedDay) : result.value?.events;
   const calendarMonth = new Intl.DateTimeFormat('pt-BR', { month: 'long', year: 'numeric', timeZone: 'UTC' });
+
 
   return <>
 
