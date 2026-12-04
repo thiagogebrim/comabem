@@ -81,6 +81,18 @@ export type ProfileDraft = {
 };
 export type Dashboard = { can_view_openings: boolean; can_manage_openings: boolean; openings: Opening[]; entries: Participation[] };
 export type ParticipationFilter = 'open' | 'canceled' | 'pending' | 'rejected' | 'roster';
+type DashboardQuery = {
+  section: 'openings' | 'entries' | 'both';
+  offset?: number; marketId?: string; status?: ParticipationFilter; openingId?: string;
+  openingStatus?: 'open' | 'closed'; openingDay?: string; openingEnd?: string; cityId?: number;
+  category?: OpeningCategory; signal?: AbortSignal;
+};
+type DashboardResponse = Omit<Dashboard, 'openings' | 'entries'> & {
+  openings: Omit<Opening, 'market_profile'>[];
+  entries: Omit<Participation, 'vendor_profile'>[];
+  market_profiles: Record<string, Profile>;
+  vendor_profiles: Record<string, Profile>;
+};
 export type ModerationProfileRef = { id: string; kind: Kind; name: string };
 export type ModerationProfile = ModerationProfileRef & {
   ticket: string | null; description: string; address: string | null; owner_name: string | null;
@@ -144,8 +156,9 @@ function asAccount(session: Session | null): CircuitoAccount | null {
   const user = session?.user;
   return user?.email ? { id: user.id, email: user.email, language: accountLanguage(user.user_metadata?.language) } : null;
 }
-async function rpc<T>(operation: string, args: Record<string, unknown> = {}) {
-  const { data, error } = await client().rpc('circuito_' + operation, args);
+async function rpc<T>(operation: string, args: Record<string, unknown> = {}, signal?: AbortSignal) {
+  const request = client().rpc('circuito_' + operation, args);
+  const { data, error } = await (signal ? request.abortSignal(signal) : request);
   if (error) throw error;
   return data as T;
 }
@@ -247,19 +260,27 @@ export const api = {
   removeMarketVendor(date: string, vendor: string, all: boolean) {
     return rpc<void>('remove_market_vendor', { p_date: date, p_vendor: vendor, p_all: all });
   },
-  async dashboard(offset = 0, marketId?: string, status?: ParticipationFilter, openingId?: string,
-    openingStatus: 'open' | 'closed' = 'open', openingDay?: string, openingEnd?: string, cityId?: number, category?: OpeningCategory) {
-    const load = () => rpc<Dashboard>(category ? 'category_dashboard' : 'dashboard', { p_offset: offset, p_market: marketId ?? null,
+  async dashboard({ section, offset = 0, marketId, status, openingId, openingStatus = 'open',
+    openingDay, openingEnd, cityId, category, signal }: DashboardQuery): Promise<Dashboard> {
+    const filters = { p_offset: offset, p_market: marketId ?? null,
       p_entry_status: status ?? null, p_opening: openingId ?? null, p_opening_status: openingStatus,
-      p_opening_day: openingDay || null, p_opening_end: openingEnd || null, p_city: cityId ?? null, ...(category ? { p_category: category } : {}) });
-    try { return await load(); }
-    catch (failure) {
-      if (!failure || typeof failure !== 'object' || !('code' in failure) || failure.code !== '57014') throw failure;
-      await new Promise(resolve => setTimeout(resolve, 400));
-      return load();
+      p_opening_day: openingDay || null, p_opening_end: openingEnd || null, p_city: cityId ?? null };
+    try {
+      const { openings, entries, market_profiles, vendor_profiles, ...permissions } =
+        await rpc<DashboardResponse>('participation_dashboard', { ...filters, p_category: category ?? null, p_section: section }, signal);
+      return {
+        ...permissions,
+        openings: openings.map(item => ({ ...item, market_profile: market_profiles[item.market_id] })),
+        entries: entries.map(item => ({ ...item, vendor_profile: vendor_profiles[item.vendor_id] })),
+      };
+    } catch (failure) {
+      if (!failure || typeof failure !== 'object' || !('code' in failure) || failure.code !== 'PGRST202') throw failure;
+      // Support an app rollout while an older backend still serves the previous RPCs.
+      return rpc<Dashboard>(category ? 'category_dashboard' : 'dashboard',
+        { ...filters, ...(category ? { p_category: category } : {}) }, signal);
     }
   },
-  listingMarkets() { return rpc<{ id: string; name: string; city_id: number }[]>('listing_markets'); },
+  listingMarkets(signal?: AbortSignal) { return rpc<{ id: string; name: string; city_id: number }[]>('listing_markets', {}, signal); },
   setOpeningState(id: string, action: 'open' | 'close' | 'remove') {
     return rpc<void>('set_opening_state', { p_id: id, p_action: action });
   },

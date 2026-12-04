@@ -37,10 +37,10 @@ function defaultEndDate(start: string) {
   return date.toISOString().slice(0, 10);
 }
 
-export async function loadOrganizerApplications(marketId?: string) {
+export async function loadOrganizerApplications(marketId?: string, signal?: AbortSignal) {
   const applications = new Map<string, Participation>();
   for (let offset = 0; ; offset += 60) {
-    const { entries } = await api.dashboard(offset, marketId, 'pending');
+    const { entries } = await api.dashboard({ section: 'entries', offset, marketId, status: 'pending', signal });
     const groups = new Set<string>();
     for (const entry of entries) {
       groups.add(entry.series_id + '/' + entry.vendor_id);
@@ -54,7 +54,7 @@ export function OrganizerApprovals({ marketId, day, category, revision, onChange
   marketId: string; day: string; category?: OpeningCategory; revision: number; onChange: () => void;
   openVendor: (id: string) => void; openListing: (id: string) => void;
 }) {
-  const load = useCallback(() => loadOrganizerApplications(marketId), [marketId]);
+  const load = useCallback((signal: AbortSignal) => loadOrganizerApplications(marketId, signal), [marketId]);
   const result = useResource(load, revision);
   const entries = result.value?.filter(item =>
     (item.day === day || item.scope_days.includes(day)) && (!category || item.category === category));
@@ -88,19 +88,22 @@ export function ParticipationHub({ marketId, initialSection = 'entries', listing
 
   const [requestedSection, setSection] = useState(initialSection);
 
-  const [range, setRange] = useState(() => { const start = marketId ? '' : today(); return { start, end: defaultEndDate(start) }; });
+  const defaultCity = useDefaultCity();
+  const [range, setRange] = useState(() => {
+    const start = marketId ? '' : today(defaultCity);
+    return { start, end: defaultEndDate(start) };
+  });
 
   const [statusFilter, setStatusFilter] = useState<ParticipationFilter | undefined>('open');
 
   const [selected, setSelected] = useState<{ opening: Opening }>();
 
-  const defaultCity = useDefaultCity();
   const [cityOverride, setCityOverride] = useState<{ city?: City; defaultId?: number }>();
   const filterCity = cityOverride && cityOverride.defaultId === defaultCity?.id ? cityOverride.city : defaultCity;
   function setFilterCity(city?: City) { setCityOverride({ city, defaultId: defaultCity?.id }); }
   const [filterMarket, setFilterMarket] = useState<string | null>();
   const [choosingMarket, setChoosingMarket] = useState(false);
-  const loadMarkets = useCallback(() => api.listingMarkets(), []);
+  const loadMarkets = useCallback((signal: AbortSignal) => listingId ? Promise.resolve([]) : api.listingMarkets(signal), [listingId]);
   const marketOptions = useResource(loadMarkets, revision);
   const defaultAdminMarket = !vendorMode && requestedSection === 'openings' ? marketOptions.value?.[0]?.id : undefined;
   const effectiveMarket = marketId ?? (filterMarket === undefined ? defaultAdminMarket : filterMarket ?? undefined);
@@ -122,9 +125,12 @@ export function ParticipationHub({ marketId, initialSection = 'entries', listing
   const marketAdsId = !listingId && requestedSection === 'openings' ? marketId : undefined;
   const loadMarketHeader = useCallback(() => marketAdsId ? api.market(marketAdsId) : Promise.resolve(null), [marketAdsId]);
   const marketHeader = useResource(loadMarketHeader, revision);
-  const load = useCallback(() => api.dashboard(page * 60, effectiveMarket, entryStatus, listingId, openingStatus, openingDay, openingEnd, !listingId && !marketId && vendorMode && requestedSection === 'openings' ? filterCity?.id : undefined, activeCategory),
-
-    [effectiveMarket, listingId, page, entryStatus, openingDay, openingEnd, filterCity?.id, marketId, vendorMode, requestedSection, openingStatus, activeCategory]);
+  const cityId = !listingId && !marketId && vendorMode && requestedSection === 'openings' ? filterCity?.id : undefined;
+  const load = useCallback((signal: AbortSignal) => api.dashboard({
+    section: listingId ? 'both' : requestedSection, offset: page * 60, marketId: effectiveMarket,
+    status: entryStatus, openingId: listingId, openingStatus, openingDay, openingEnd, cityId,
+    category: activeCategory, signal,
+  }), [activeCategory, cityId, effectiveMarket, entryStatus, listingId, openingDay, openingEnd, openingStatus, page, requestedSection]);
 
   const result = useResource(load, revision);
 
@@ -155,14 +161,14 @@ export function ParticipationHub({ marketId, initialSection = 'entries', listing
 
   }
 
-  const canViewOpenings = result.value?.can_view_openings === true;
 
   const vendorMarketView = !!marketId && vendorMode;
 
-  const section = canViewOpenings || !vendorMode ? requestedSection : 'entries';
+  const section = requestedSection;
   const marketAdsPage = !!marketAdsId && (section === 'openings' || !result.value);
   const marketProfile = marketHeader.value ?? openings[0]?.market_profile;
   const marketPhoto = marketProfile?.hero_photos?.[0] ?? marketProfile?.cover ?? marketProfile?.photos?.[0];
+  const minimumDay = today(marketHeader.value?.city ?? filterCity);
 
   const showOpeningResults = !vendorMode || !!marketId || rangeReady;
 
@@ -227,6 +233,20 @@ export function ParticipationHub({ marketId, initialSection = 'entries', listing
 
     {!listingId && section === 'openings' && <CategoryField optional allLabel={t('Todas as categorias')} value={categoryFilter}
       onChange={value => { setCategoryFilter(value); setPage(0); }} />}
+    {!listingId && vendorMode && section === 'openings' && <>
+      <Text style={ui.body}>{marketId ? t('Selecione as duas datas para filtrar os anúncios desta feira.') :
+        t('Selecione a data inicial e a data final para ver os anúncios.')}</Text>
+      <DateField label={t('Data inicial')} value={range.start} min={minimumDay} onChange={start => {
+        setRange(current => ({ start, end: !current.end || !current.start || current.end === defaultEndDate(current.start) || current.end < start ? defaultEndDate(start) : current.end }));
+        setPage(0);
+      }} />
+      <DateField label={t('Data final')} value={range.end} min={range.start || minimumDay}
+        onChange={end => { setRange(current => ({ ...current, end })); setPage(0); }} />
+      {marketId && (range.start || range.end) && <Button variant="secondary" onPress={() => {
+        setRange({ start: '', end: '' });
+        setPage(0);
+      }}>{t('Limpar filtro de datas')}</Button>}
+    </>}
     <NetworkState {...result} retry={result.reload} />
     {listingId && openings[0] && <View style={circuit.row}>
       <Chip label={t('Detalhes da vaga')} selected={activeDetailTab === 'details'} onPress={() => setDetailTab('details')} />
@@ -239,34 +259,6 @@ export function ParticipationHub({ marketId, initialSection = 'entries', listing
     </View>}
 
     {result.value && (listingId ? activeDetailTab === 'details' : section === 'openings') && <>
-
-      {!listingId && vendorMode && <>
-
-        <Text style={ui.body}>{marketId ? t('Selecione as duas datas para filtrar os anúncios desta feira.') :
-
-          t('Selecione a data inicial e a data final para ver os anúncios.')}</Text>
-
-        <DateField label={t('Data inicial')} value={range.start} min={today()} onChange={start => {
-
-          setRange(current => ({ start, end: !current.end || !current.start || current.end === defaultEndDate(current.start) || current.end < start ? defaultEndDate(start) : current.end }));
-
-          setPage(0);
-
-        }} />
-
-        <DateField label={t('Data final')} value={range.end} min={range.start || today()}
-
-          onChange={end => { setRange(current => ({ ...current, end })); setPage(0); }} />
-
-        {marketId && (range.start || range.end) && <Button variant="secondary" onPress={() => {
-
-          setRange({ start: '', end: '' });
-
-          setPage(0);
-
-        }}>{t('Limpar filtro de datas')}</Button>}
-
-      </>}
 
       {showOpeningResults && openings.length === 0 && <Text style={ui.body}>{listingId ? t('Vaga indisponível.') :
 
@@ -763,7 +755,7 @@ function BatchForm({ selected, cancel, done, renderPage }: {
 
     matches.length === 1 ? matches[0].id : '';
 
-  const loadDates = useCallback(() => api.dashboard(0, opening.market_id), [opening.market_id]);
+  const loadDates = useCallback((signal: AbortSignal) => api.dashboard({ section: 'openings', marketId: opening.market_id, signal }), [opening.market_id]);
 
   const dates = useResource(loadDates);
 

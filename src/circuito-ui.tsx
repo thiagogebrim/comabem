@@ -67,7 +67,7 @@ export const validTime = (value: string) => /^([01]\d|2[0-3]):[0-5]\d$/.test(val
 
 export const openUrl = (url: string) => { void Linking.openURL(url).catch(() => undefined); };
 
-export function useResource<T>(load: () => Promise<T>, refreshKey = 0) {
+export function useResource<T>(load: (signal: AbortSignal) => Promise<T>, refreshKey = 0) {
 
   const [result, setResult] = useState<{ source: typeof load; revision: number; refreshKey: number; value?: T; error?: string }>();
 
@@ -75,13 +75,11 @@ export function useResource<T>(load: () => Promise<T>, refreshKey = 0) {
 
   useEffect(() => {
 
-    let live = true;
+    const controller = new AbortController();
+    load(controller.signal).then(value => { if (!controller.signal.aborted) setResult({ source: load, revision, refreshKey, value }); })
+      .catch(error => { if (!controller.signal.aborted) setResult({ source: load, revision, refreshKey, error: errorMessage(error) }); });
 
-    load().then(value => { if (live) setResult({ source: load, revision, refreshKey, value }); })
-
-      .catch(error => { if (live) setResult({ source: load, revision, refreshKey, error: errorMessage(error) }); });
-
-    return () => { live = false; };
+    return () => controller.abort();
 
   }, [load, refreshKey, revision]);
 

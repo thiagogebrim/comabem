@@ -303,7 +303,7 @@ export function MyMarkets({ revision, manage, add, fullWidthActions = false }: {
   revision: number; manage: (id: string, pendingDay?: string) => void; add: () => void; fullWidthActions?: boolean;
 }) {
   const load = useCallback(() => api.mine(), []);
-  const loadPending = useCallback(() => loadOrganizerApplications(), []);
+  const loadPending = useCallback((signal: AbortSignal) => loadOrganizerApplications(undefined, signal), []);
   const result = useResource(load, revision);
   const applications = useResource(loadPending, revision);
   const pendingByMarket = new Map<string, { day: string; count: number }>();
@@ -1844,8 +1844,8 @@ export function ScheduleEditor({ market, date, repeating, done, cancel }: {
 
 export type AgendaSelection = { status?: 'roster' | 'canceled'; day?: string };
 
-export async function loadVendorAgenda(status: AgendaSelection['status']) {
-  const result = await api.dashboard(0, undefined, status);
+export async function loadVendorAgenda(status: AgendaSelection['status'], signal?: AbortSignal) {
+  const result = await api.dashboard({ section: 'entries', status, signal });
   const events = result.entries.filter(entry => entry.status === 'confirmed' || entry.status === 'canceled')
     .sort((a, b) => a.day.localeCompare(b.day) || a.starts.localeCompare(b.starts));
   return { registered: result.can_view_openings, events };
@@ -1856,7 +1856,7 @@ export function VendorAgenda({ revision, selection, select, listing, add }: {
   listing: (marketId: string, openingId: string, day: string) => void; add: () => void;
 }) {
   const { status, day } = selection;
-  const load = useCallback(() => loadVendorAgenda(status), [status]);
+  const load = useCallback((signal: AbortSignal) => loadVendorAgenda(status, signal), [status]);
   const result = useResource(load, revision);
   const eventDays = [...new Set(result.value?.events.map(event => event.day))].slice(0, 14);
   const selectedDay = day && eventDays.includes(day) ? day : undefined;

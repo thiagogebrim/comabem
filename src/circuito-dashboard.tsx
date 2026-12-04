@@ -74,7 +74,7 @@ export function OrganizerUpcoming({ revision, open }: { revision: number; open: 
   </>;
 }
 
-function loadUpcomingBookings() { return loadVendorAgenda('roster'); }
+function loadUpcomingBookings(signal: AbortSignal) { return loadVendorAgenda('roster', signal); }
 
 export function VendorUpcoming({ revision, open, agenda }: {
   revision: number; open: (marketId: string, openingId: string, day: string) => void; agenda: () => void;

@@ -31,6 +31,7 @@
   "ComaBem ainda não está configurado": "ComaBem setup is incomplete",
   "Configure a conexão com o projeto Supabase do ComaBem para abrir a prévia.": "Connect ComaBem to its Supabase project to open the preview.",
   "Tentar novamente": "Try again",
+  "O servidor demorou para responder. Tente novamente.": "The server took too long to respond. Please try again.",
   "Feira excluída.": "Market deleted.",
   "Negócio excluído.": "Business deleted.",
   "Cadastro atualizado.": "Profile updated.",

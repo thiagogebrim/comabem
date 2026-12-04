@@ -673,18 +673,20 @@ function PageHeader({ title, compact, backdrop, onHeightChange }: {
   title: string; compact: boolean;
   backdrop: BlurViewProps['blurTarget']; onHeightChange: (height: number) => void;
 }) {
+  const sideStyle = [styles.pageHeaderSide, compact && styles.compactPageHeaderSide];
   return <View testID="page-header" style={[styles.pageHeader, compact && styles.compactPageHeader]}
     onLayout={event => onHeightChange(event.nativeEvent.layout.height)}>
     <HeaderBackdrop target={backdrop} style={styles.headerBackdrop} />
-    <Text allowFontScaling={false} style={[styles.brand, styles.headerText, compact && styles.compactBrand]}>
-      Coma<Text style={styles.brandAccent}>Bem</Text>
-    </Text>
-    <View style={styles.pageTitleGroup}>
-      <Text accessibilityRole="header" accessibilityLabel={title} numberOfLines={2}
-        style={[styles.pageTitle, styles.headerText, compact && styles.compactPageTitle]}>
-        {title}
+    <View style={sideStyle}>
+      <Text allowFontScaling={false} style={[styles.brand, styles.headerText, compact && styles.compactBrand]}>
+        Coma<Text style={styles.brandAccent}>Bem</Text>
       </Text>
     </View>
+    <Text accessibilityRole="header" accessibilityLabel={title} numberOfLines={2}
+      style={[styles.pageTitle, styles.headerText, compact && styles.compactPageTitle]}>
+      {title}
+    </Text>
+    <View style={sideStyle} />
   </View>;
 }
 
@@ -921,11 +923,12 @@ const styles = StyleSheet.create({
     gap: 12, paddingHorizontal: layout.pagePadding, paddingVertical: 6, minHeight: headerMinHeight },
   headerText: { textShadowColor: 'rgba(255, 250, 247, 0.9)', textShadowOffset: { width: 0, height: 0 }, textShadowRadius: 5 },
   compactPageHeader: { gap: 7, paddingHorizontal: layout.compactPagePadding },
+  pageHeaderSide: { width: 104, alignItems: 'flex-start' },
+  compactPageHeaderSide: { width: 88 },
   brand: { fontSize: 21, fontWeight: '900', color: color.ink, letterSpacing: -0.8, flexShrink: 0 },
   compactBrand: { fontSize: 18 },
   brandAccent: { color: color.green },
-  pageTitleGroup: { flex: 1, minWidth: 0, flexDirection: 'row', gap: 8, alignItems: 'center', justifyContent: 'center' },
-  pageTitle: { minWidth: 0, flexShrink: 1, fontSize: 21, lineHeight: 25, fontWeight: '800', color: color.ink, textAlign: 'center' },
+  pageTitle: { flex: 1, minWidth: 0, fontSize: 21, lineHeight: 25, fontWeight: '800', color: color.ink, textAlign: 'center' },
   compactPageTitle: { fontSize: 17, lineHeight: 21 },
 
   content: { width: '100%', maxWidth: 760, alignSelf: 'center', paddingBottom: 30, gap: 14 },

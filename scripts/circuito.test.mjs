@@ -111,6 +111,18 @@ test('Circuito enforces dates, participation privacy, capacity and ratings', asy
   const vendorListings = (await dashboard(market)).openings;
   assert.equal(vendorListings.find(row => row.id === musicOpening).can_apply, false);
   assert.equal(vendorListings.find(row => row.id === openingA).can_apply, true);
+  const compactListings = await value(
+    "select public.circuito_participation_dashboard(p_market=>$1,p_section=>'openings') value", [market],
+  );
+  assert.deepEqual(compactListings.openings.map(item => item.id), vendorListings.map(item => item.id));
+  assert.deepEqual(Object.keys(compactListings.market_profiles), [market]);
+  assert.deepEqual(compactListings.market_profiles[market], vendorListings[0].market_profile);
+  assert.equal(compactListings.openings[0].market_profile, undefined);
+  assert.deepEqual(compactListings.entries, []);
+  const foodListings = await value(
+    "select public.circuito_participation_dashboard(p_market=>$1,p_category=>'food',p_section=>'openings') value", [market],
+  );
+  assert.deepEqual(new Set(foodListings.openings.map(item => item.id)), new Set([openingA, openingB]));
   await send([openingA, openingB], vendorA, false);
   assert.equal((await dashboard(market)).openings.find(item => item.id === openingA).application_pending, true);
   await assert.rejects(send([openingA], vendorA, false), /participation_exists/);
@@ -126,10 +138,21 @@ test('Circuito enforces dates, participation privacy, capacity and ratings', asy
   await assert.rejects(send([openingB], vendorB, false), /role_required/);
   await assert.rejects(directory(), /role_required/);
   assert.equal((await dashboard(market)).entries.length, 0);
+  const consumerDashboard = await value('select public.circuito_participation_dashboard(p_market=>$1) value', [market]);
+  assert.equal(consumerDashboard.can_view_openings, false);
+  assert.deepEqual(consumerDashboard.market_profiles, {});
+  assert.deepEqual(consumerDashboard.vendor_profiles, {});
   await as(owner);
   assert.equal((await marketDetails(market)).can_view_openings, true);
   assert.equal((await directory()).find(item => item.id === vendorB).phone, undefined);
   const pending = (await dashboard(market)).entries;
+  const compactApplications = await value(
+    "select public.circuito_participation_dashboard(p_market=>$1,p_entry_status=>'pending',p_section=>'entries') value", [market],
+  );
+  assert.deepEqual(compactApplications.openings, []);
+  assert.deepEqual(compactApplications.entries.map(item => item.id), pending.map(item => item.id));
+  assert.deepEqual(compactApplications.vendor_profiles[vendorA], pending.find(item => item.vendor_id === vendorA).vendor_profile);
+  assert.equal(compactApplications.entries[0].vendor_profile, undefined);
   const application = (opening, vendor) => pending.find(row => row.opening_id === opening && row.vendor_id === vendor).id;
   await decide(application(openingA, vendorA), 'confirm');
   await assert.rejects(decide(application(openingA, vendorB), 'confirm'), /participation_unavailable/);
