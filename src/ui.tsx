@@ -1,9 +1,10 @@
+import { t } from './circuito-language';
 import MaterialCommunityIcons from './icons';
 import { MapScrollView } from './map-gestures';
 import { useState } from 'react';
 import type { ComponentProps, ComponentRef, ReactNode, Ref } from 'react';
 import {
-  ActivityIndicator, Image, Modal, Platform, Pressable, StyleSheet, Text, TextInput, View,
+  ActivityIndicator, Image, Modal, Platform, Pressable, StyleSheet, Text, TextInput, View, useWindowDimensions,
   type TextInputProps,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -15,6 +16,17 @@ export const color = {
   dangerSurface: '#FFF0EF', goldInk: '#966500', goldSurface: '#FFF5D8', brandCream: '#FFF0E8',
   surface: '#FAFAFA', surfaceStrong: '#EFEFEF', focus: '#D94312',
 };
+
+export const layout = {
+  compactWidth: 520,
+  pagePadding: 16,
+  compactPagePadding: 8,
+  compactSurfacePadding: 12,
+} as const;
+
+export function useCompactLayout() {
+  return useWindowDimensions().width < layout.compactWidth;
+}
 
 const socialStyles = {
   instagram: { icon: 'instagram', ink: '#9A2457', surface: '#FCE8F1' },
@@ -57,10 +69,12 @@ export function IconButton({ name, label, onPress, disabled = false }: { name: I
   );
 }
 
-export function Chip({ label, icon, selected, onPress }: { label: string; icon?: IconName; selected?: boolean; onPress: () => void }) {
+export function Chip({ label, icon, selected, disabled = false, onPress }: {
+  label: string; icon?: IconName; selected?: boolean; disabled?: boolean; onPress: () => void;
+}) {
   return (
-    <Pressable accessibilityRole="button" aria-pressed={selected} onPress={onPress}
-      style={({ pressed }) => [styles.chip, selected && styles.selectedChip, pressed && styles.pressed]}>
+    <Pressable accessibilityRole="button" aria-pressed={selected} disabled={disabled} onPress={onPress}
+      style={({ pressed }) => [styles.chip, selected && styles.selectedChip, (pressed || disabled) && styles.pressed]}>
       {icon && <Icon name={icon} size={16} tint={selected ? color.white : color.green} />}
       <Text style={[styles.chipText, selected && styles.selectedChipText]}>{label}</Text>
     </Pressable>
@@ -107,7 +121,8 @@ export function ErrorText({ children }: { children: ReactNode }) {
 }
 
 export function Empty({ title, body, icon = 'storefront-outline' }: { title: string; body: string; icon?: IconName }) {
-  return <View style={styles.empty}>
+  const compact = useCompactLayout();
+  return <View style={[styles.empty, compact && styles.compactSurface]}>
     <Icon name={icon} size={31} />
     <Text style={styles.emptyTitle}>{title}</Text>
     <Text style={[styles.body, { textAlign: 'center' }]}>{body}</Text>
@@ -118,11 +133,11 @@ export function Avatar({ photo, name, size = 44, onPress }: {
   photo?: string | null; name?: string | null; size?: number; onPress?: () => void;
 }) {
   const shape = { width: size, height: size, borderRadius: size / 2 };
-  const portrait = photo ? <Image accessibilityLabel={name ? 'Foto de perfil de ' + name : 'Foto de perfil'}
+  const portrait = photo ? <Image accessibilityLabel={name ? t('Foto de perfil de ') + name : t('Foto de perfil')}
     source={{ uri: photoUri(photo) }} accessibilityIgnoresInvertColors resizeMode="cover" style={[styles.avatar, shape]} />
     : <View style={[styles.avatar, shape]}><Icon name="storefront-outline" size={size / 2} /></View>;
   return onPress ? <Pressable accessibilityRole="button"
-    accessibilityLabel={name ? 'Abrir perfil de ' + name : 'Abrir perfil do negócio'} onPress={onPress}
+    accessibilityLabel={name ? t('Abrir perfil de ') + name : t('Abrir perfil do negócio')} onPress={onPress}
     style={({ pressed }) => pressed && styles.pressed}>{portrait}</Pressable> : portrait;
 }
 
@@ -170,21 +185,24 @@ export function ListingCard({ ad, onPress, onProfilePress, owner = false }: {
   );
 }
 
-export function Sheet({ title, children, onClose, controls, footer, contentKey }: {
+export function Sheet({ title, children, onClose, controls, footer, contentKey, adjustForKeyboard = false }: {
   title: string; children: ReactNode; onClose: () => void;
-  controls?: ReactNode; footer?: ReactNode; contentKey?: string;
+  controls?: ReactNode; footer?: ReactNode; contentKey?: string; adjustForKeyboard?: boolean;
 }) {
+  const horizontalPadding = useCompactLayout() && styles.compactSurface;
   return (
     <Modal visible animationType="slide" onRequestClose={onClose} presentationStyle="pageSheet">
       <SafeAreaView style={styles.sheet}>
         <View style={styles.sheetHandle} />
-        <View style={styles.sheetHeader}>
+        <View style={[styles.sheetHeader, horizontalPadding]}>
           <Text accessibilityRole="header" style={[styles.sectionTitle, { flex: 1 }]}>{title}</Text>
-          <IconButton name="close" label="Fechar" onPress={onClose} />
+          <IconButton name="close" label={t('Fechar')} onPress={onClose} />
         </View>
-        {controls && <View style={styles.sheetControls}>{controls}</View>}
-        <MapScrollView key={contentKey} keyboardShouldPersistTaps="handled" contentContainerStyle={styles.sheetBody}>{children}</MapScrollView>
-        {footer && <View style={styles.sheetFooter}>{footer}</View>}
+        {controls && <View style={[styles.sheetControls, horizontalPadding]}>{controls}</View>}
+        <MapScrollView key={contentKey} keyboardShouldPersistTaps="handled"
+          automaticallyAdjustKeyboardInsets={adjustForKeyboard && Platform.OS === 'ios'}
+          contentContainerStyle={[styles.sheetBody, horizontalPadding]}>{children}</MapScrollView>
+        {footer && <View style={[styles.sheetFooter, horizontalPadding]}>{footer}</View>}
       </SafeAreaView>
     </Modal>
   );
@@ -197,6 +215,7 @@ export function SectionHeading({ children }: { children?: ReactNode }) {
 }
 
 export const styles = StyleSheet.create({
+  compactSurface: { paddingHorizontal: layout.compactSurfacePadding },
   body: { color: color.muted, fontSize: 16, lineHeight: 24 },
   heading: { color: color.ink, fontSize: 32, lineHeight: 38, letterSpacing: -1.1, fontWeight: '800' },
   sectionTitle: { color: color.ink, fontSize: 21, lineHeight: 27, letterSpacing: -0.45, fontWeight: '800' },
@@ -233,7 +252,7 @@ export const styles = StyleSheet.create({
     minHeight: 47, paddingHorizontal: 13, paddingVertical: 10, fontSize: 16 },
   inputError: { borderColor: color.danger },
   error: { color: color.danger, fontSize: 14, lineHeight: 20, fontWeight: '600' },
-  empty: { alignItems: 'center', gap: 9, padding: 28, borderWidth: 1, borderColor: color.border, borderRadius: 22, backgroundColor: color.white,
+  empty: { alignItems: 'center', gap: 9, paddingHorizontal: 28, paddingVertical: 28, borderWidth: 1, borderColor: color.border, borderRadius: 22, backgroundColor: color.white,
     shadowColor: color.ink, shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.05, shadowRadius: 12, elevation: 1 },
   emptyTitle: { color: color.ink, fontWeight: '800', fontSize: 18, textAlign: 'center' },
   card: { flexDirection: 'row', alignItems: 'flex-start', gap: 13, padding: 16, backgroundColor: color.white,
@@ -262,6 +281,6 @@ export const styles = StyleSheet.create({
   sheetControls: { width: '100%', maxWidth: 580, alignSelf: 'center', paddingHorizontal: 20, paddingTop: 12, gap: 8 },
   sheetFooter: { width: '100%', maxWidth: 580, alignSelf: 'center', paddingHorizontal: 20, paddingVertical: 14, backgroundColor: color.white,
     borderTopWidth: 1, borderColor: color.border },
-  sheetBody: { padding: 20, gap: 14, paddingBottom: 38, width: '100%', maxWidth: 580, alignSelf: 'center' },
+  sheetBody: { paddingHorizontal: 20, paddingTop: 20, gap: 14, paddingBottom: 38, width: '100%', maxWidth: 580, alignSelf: 'center' },
 });
 

@@ -1,0 +1,698 @@
+{
+  "markets": [
+    {
+      "key": "boston-public-market",
+      "name": "Boston Public Market",
+      "categories": [
+        "food",
+        "retail",
+        "crafts"
+      ],
+      "address": "100 Hanover Street, Boston, MA 02108",
+      "lat": 42.36208,
+      "lng": -71.05788,
+      "description": "Year-round indoor food hall and market with New England producers, prepared foods, farm stands and small shops.",
+      "season": "Daily; see operator for current seasonal and vendor hours.",
+      "source": "https://bostonpublicmarket.org/visit/",
+      "photos": [
+        "https://bostonpublicmarket.org/wp-content/uploads/2024/06/Bearwalk-BPM-12-2023-147.jpg"
+      ],
+      "photoSource": "https://bostonpublicmarket.org/visit/",
+      "start": "09:00",
+      "end": "18:00",
+      "vendors": [
+        "bagel-guild",
+        "siena-farms",
+        "george-howell-coffee",
+        "laurel-greenfield-art",
+        "red-apple-farm",
+        "beantown-pastrami-company",
+        "bon-appetit-creperie",
+        "bon-me",
+        "boston-beer-alley",
+        "casifit-meal-prep",
+        "crescent-ridge",
+        "curio-spice-co",
+        "jennifer-lees-allergen-friendly-vegan-shoppe",
+        "marzae-cellar-provisions",
+        "morockin-fusion",
+        "mother-juice"
+      ]
+    },
+    {
+      "key": "copley",
+      "name": "Copley Square Farmers Market",
+      "categories": [
+        "food",
+        "crafts"
+      ],
+      "address": "Copley Square, 560 Boylston Street, Boston, MA 02116",
+      "lat": 42.34993,
+      "lng": -71.07666,
+      "description": "Back Bay farmers market with produce, baked goods and prepared foods. The market participates in SNAP and HIP.",
+      "season": "Published 2026 season: Tuesdays and Fridays.",
+      "source": "https://www.massfarmersmarkets.org/copley",
+      "photos": [
+        "https://static1.squarespace.com/static/5d183cf914dfc40001e41d3a/t/624f43c890ed2417f975ba3e/1649361867015/Copley%2BIG.jpg?format=1500w"
+      ],
+      "photoSource": "https://www.massfarmersmarkets.org/copley",
+      "start": "11:00",
+      "end": "18:00",
+      "vendors": [
+        "langwater",
+        "bakey",
+        "casba",
+        "craic",
+        "qs-nuts"
+      ]
+    },
+    {
+      "key": "fish-farm",
+      "name": "Fish & Farm Market at Boston Fish Pier",
+      "categories": [
+        "food",
+        "entertainment"
+      ],
+      "address": "Boston Fish Pier, 212 Northern Avenue, Boston, MA 02210",
+      "lat": 42.35032,
+      "lng": -71.03814,
+      "description": "Seasonal waterfront farmers market at Boston Fish Pier with seafood, produce and market programming.",
+      "season": "Published 2026 season: Saturday mornings, June through October.",
+      "source": "https://www.massfarmersmarkets.org/fishandfarmmarket",
+      "photos": [
+        "https://images.squarespace-cdn.com/content/v1/5d183cf914dfc40001e41d3a/1719512220354-7UJPTYY7GN3ZIXV2OSBG/FarmersMarket_exterior-2.jpg",
+        "https://images.squarespace-cdn.com/content/v1/5d183cf914dfc40001e41d3a/1719512220784-F7SZTDYOIG5XUGRVMOGI/FarmersMarket-2.jpg"
+      ],
+      "photoSource": "https://www.massfarmersmarkets.org/fishandfarmmarket",
+      "start": "09:00",
+      "end": "13:00",
+      "vendors": [
+        "reds-best",
+        "bagel-guild",
+        "casba",
+        "lilac-hedge"
+      ]
+    },
+    {
+      "key": "roslindale",
+      "name": "Roslindale Village Farmers Market",
+      "categories": [
+        "food",
+        "crafts",
+        "music"
+      ],
+      "address": "Adams Park, Washington Street and Cummins Highway, Boston, MA 02131",
+      "lat": 42.28638,
+      "lng": -71.12835,
+      "description": "Neighborhood farmers market organized by Roslindale Village Main Street. The summer market is in Adams Park and offers community programming.",
+      "season": "Published 2026 outdoor season: Saturdays, June through November.",
+      "source": "https://www.roslindale.net/this-weeks-market",
+      "photos": [
+        "https://static.wixstatic.com/media/3f26e5_d1c3461adde74347a525d19ee6fa3f8d~mv2.jpeg/v1/crop/x_0,y_0,w_1090,h_728/fill/w_535,h_357,al_c,q_80,usm_0.66_1.00_0.01,enc_avif,quality_auto/9FE7ED9F-A493-403F-B6BB-9806B5336FF4.jpeg"
+      ],
+      "photoSource": "https://www.roslindale.net/our-work",
+      "start": "09:00",
+      "end": "13:30",
+      "vendors": [
+        "lilac-hedge",
+        "casba",
+        "siena-farms",
+        "ash-rose"
+      ]
+    },
+    {
+      "key": "sowa-open",
+      "name": "SoWa Open Market",
+      "categories": [
+        "crafts",
+        "food",
+        "retail"
+      ],
+      "address": "500 Harrison Avenue, Boston, MA 02118",
+      "lat": 42.34238,
+      "lng": -71.06587,
+      "description": "South End outdoor market with independent artists, handmade goods, farm products and food stalls.",
+      "season": "The seasonal open market typically runs Sundays.",
+      "source": "https://www.sowaboston.com/sowa-open-market/",
+      "photos": [
+        "https://www.sowaboston.com/wp-content/uploads/2023/01/sowa-open-market-slide-1.jpg"
+      ],
+      "photoSource": "https://www.sowaboston.com/sowa-open-market/",
+      "start": "11:00",
+      "end": "17:00",
+      "vendors": [
+        "porcelain-stone",
+        "ash-rose",
+        "life-bloom",
+        "craic",
+        "casba"
+      ]
+    },
+    {
+      "key": "sowa-christmas",
+      "name": "SoWa Christmas Market",
+      "categories": [
+        "crafts",
+        "food",
+        "retail",
+        "entertainment"
+      ],
+      "address": "SoWa Power Station, 550 Harrison Avenue, Boston, MA 02118",
+      "lat": 42.34106,
+      "lng": -71.06631,
+      "description": "Indoor holiday market in the SoWa Power Station featuring makers, jewelry, artwork, holiday gifts and specialty food.",
+      "season": "Published 2026 event: November 20 through December 27.",
+      "source": "https://www.sowaboston.com/sowa-christmas-market/",
+      "photos": [
+        "https://www.sowaboston.com/wp-content/uploads/2026/11/sowa-cm-slider-5.jpg",
+        "https://www.sowaboston.com/wp-content/uploads/2026/11/sowa-cm-slider-4.jpg"
+      ],
+      "photoSource": "https://www.sowaboston.com/sowa-christmas-market/",
+      "start": "16:00",
+      "end": "21:00",
+      "vendors": [
+        "ash-rose",
+        "porcelain-stone",
+        "life-bloom",
+        "parlott-chocolatier"
+      ]
+    },
+    {
+      "key": "sowa-vintage",
+      "name": "SoWa Vintage Market",
+      "categories": [
+        "retail",
+        "crafts"
+      ],
+      "address": "450 Harrison Avenue, Boston, MA 02118",
+      "lat": 42.34303,
+      "lng": -71.06496,
+      "description": "Indoor vintage market with antiques, collectibles and secondhand goods in the lower level of the South End building.",
+      "season": "Weekly Sunday market; verify special-event hours with the operator.",
+      "source": "https://www.sowaboston.com/sowa-vintage-market/",
+      "photos": [
+        "https://www.sowaboston.com/wp-content/uploads/2022/04/suitcases.png"
+      ],
+      "photoSource": "https://www.sowaboston.com/sowa-vintage-market/",
+      "start": "11:00",
+      "end": "16:00",
+      "vendors": [
+        "ninawa-zero-waste-clothes",
+        "porcelain-stone",
+        "petermans-boards-bowls"
+      ]
+    },
+    {
+      "key": "greenway",
+      "name": "Greenway Artisan Market",
+      "categories": [
+        "crafts",
+        "retail",
+        "food"
+      ],
+      "address": "Rose Kennedy Greenway, Rings Fountain, Atlantic Avenue, Boston, MA 02110",
+      "lat": 42.35957,
+      "lng": -71.0517,
+      "description": "Outdoor market along the Greenway showcasing local makers near the waterfront and Rings Fountain.",
+      "season": "Seasonal programming varies; see the Greenway calendar.",
+      "source": "https://www.rosekennedygreenway.org/events/greenway-artisan-market/",
+      "photos": [
+        "https://www.rosekennedygreenway.org/wp-content/uploads/2024/05/unnamed.webp?wsr"
+      ],
+      "photoSource": "https://www.rosekennedygreenway.org/events/greenway-artisan-market/",
+      "start": "11:00",
+      "end": "17:00",
+      "vendors": [
+        "laurel-greenfield-art",
+        "oohjacquelina-permanent-jewelry",
+        "life-bloom",
+        "ash-rose"
+      ]
+    },
+    {
+      "key": "snowport",
+      "name": "The Holiday Market at Snowport",
+      "categories": [
+        "retail",
+        "crafts",
+        "food",
+        "entertainment"
+      ],
+      "address": "100 Seaport Boulevard, Boston, MA 02210",
+      "lat": 42.35175,
+      "lng": -71.0436,
+      "description": "Holiday market in the Seaport with independent makers, gifts, outdoor stalls and food and beverage vendors.",
+      "season": "Published 2026 event: November 6 through December 27; Christmas Day closed.",
+      "source": "https://www.bostonseaport.xyz/holiday-market/",
+      "photos": [
+        "https://cdn.sanity.io/images/kq1uckxx/production/86b87cb2779a6c0d5f0787fa1066ee5a1877978c-2700x2700.png?auto=format&fit=max&q=75&w=960"
+      ],
+      "photoSource": "https://www.bostonseaport.xyz/snowport",
+      "start": "15:00",
+      "end": "20:00",
+      "vendors": [
+        "life-bloom",
+        "craic",
+        "porcelain-stone",
+        "george-howell-coffee"
+      ]
+    },
+    {
+      "key": "haymarket",
+      "name": "Haymarket",
+      "categories": [
+        "food"
+      ],
+      "address": "Blackstone Street at Hanover Street, Boston, MA 02109",
+      "lat": 42.36187,
+      "lng": -71.05643,
+      "description": "Long-running outdoor pushcart market in downtown Boston, known for produce sold along Blackstone and Hanover streets.",
+      "season": "The pushcart market operates Fridays and Saturdays.",
+      "source": "https://www.haymarketboston.org/new-page",
+      "photos": [
+        "https://upload.wikimedia.org/wikipedia/commons/d/db/Haymarket_Pushcart_Market_on_Hanover_Street_outside_of_the_Boston_Public_Market.jpg"
+      ],
+      "photoSource": "https://commons.wikimedia.org/wiki/File:Haymarket_Pushcart_Market_on_Hanover_Street_outside_of_the_Boston_Public_Market.jpg",
+      "start": "08:00",
+      "end": "16:00",
+      "vendors": [
+        "langwater",
+        "red-apple-farm",
+        "siena-farms"
+      ],
+      "photoCredit": "NewtonCourt, Wikimedia Commons, CC BY-SA 4.0; resized"
+    }
+  ],
+  "vendors": [
+    {
+      "key": "bagel-guild",
+      "name": "Bagel Guild",
+      "categories": [
+        "food"
+      ],
+      "description": "Sourdough bagels and sandwiches from the Boston Public Market stand.",
+      "product": "Sourdough bagel",
+      "source": "https://bostonpublicmarket.org/vendors/bagel-guild/",
+      "photos": [
+        "https://bostonpublicmarket.org/wp-content/uploads/2024/06/Bagel-Guild-3.png"
+      ]
+    },
+    {
+      "key": "beantown-pastrami-company",
+      "name": "Beantown Pastrami Company",
+      "categories": [
+        "food"
+      ],
+      "description": "Made-to-order sandwiches with hand-carved pastrami and deli meats.",
+      "product": "Hand-carved pastrami sandwich",
+      "source": "https://bostonpublicmarket.org/vendors/beantown-pastrami-company/",
+      "photos": [
+        "https://bostonpublicmarket.org/wp-content/uploads/2024/06/Beantown-Pastrami-3.png"
+      ]
+    },
+    {
+      "key": "bon-appetit-creperie",
+      "name": "Bon Appétit Crêperie",
+      "categories": [
+        "food"
+      ],
+      "description": "Made-to-order sweet and savory crêpes at Boston Public Market.",
+      "product": "Sweet and savory crêpes",
+      "source": "https://bostonpublicmarket.org/vendors/bon-appetit-creperie/",
+      "photos": [
+        "https://bostonpublicmarket.org/wp-content/uploads/2024/06/Bon-Appetit-Creperie.png"
+      ]
+    },
+    {
+      "key": "bon-me",
+      "name": "Bon Me",
+      "categories": [
+        "food"
+      ],
+      "description": "Boston-born restaurant and food truck business serving Asian-inspired bowls and sandwiches.",
+      "product": "Asian-inspired bowls and sandwiches",
+      "source": "https://bostonpublicmarket.org/vendors/bon-me/",
+      "photos": [
+        "https://bostonpublicmarket.org/wp-content/uploads/2024/06/Bon-Me-2-1.png"
+      ]
+    },
+    {
+      "key": "boston-beer-alley",
+      "name": "Boston Beer Alley",
+      "categories": [
+        "retail",
+        "food"
+      ],
+      "description": "Shop at Boston Public Market carrying craft beer, wine and spirits.",
+      "product": "Craft beverages",
+      "source": "https://bostonpublicmarket.org/vendors/boston-beer-alley/",
+      "photos": [
+        "https://bostonpublicmarket.org/wp-content/uploads/2024/06/Boston-Beer-Alley-1-1.png"
+      ]
+    },
+    {
+      "key": "casifit-meal-prep",
+      "name": "CasiFit Meal Prep",
+      "categories": [
+        "food"
+      ],
+      "description": "Afro-Caribbean prepared meals and meal prep sold at Boston Public Market.",
+      "product": "Afro-Caribbean prepared meals",
+      "source": "https://bostonpublicmarket.org/vendors/casifit-meal-prep/",
+      "photos": [
+        "https://bostonpublicmarket.org/wp-content/uploads/2026/09/CasiFit-Chicken-Meal-Prep.png"
+      ]
+    },
+    {
+      "key": "crescent-ridge",
+      "name": "Crescent Ridge",
+      "categories": [
+        "food",
+        "retail"
+      ],
+      "description": "Massachusetts creamery offering ice cream and dairy products at the market.",
+      "product": "Creamery ice cream",
+      "source": "https://bostonpublicmarket.org/vendors/crescent-ridge/",
+      "photos": [
+        "https://bostonpublicmarket.org/wp-content/uploads/2024/06/Crescent-Ridge-4.png"
+      ]
+    },
+    {
+      "key": "curio-spice-co",
+      "name": "Curio Spice Co.",
+      "categories": [
+        "retail",
+        "food"
+      ],
+      "description": "Independent spice shop featuring spices, tea and house blends.",
+      "product": "Spices and house blends",
+      "source": "https://bostonpublicmarket.org/vendors/curio-spice-co/",
+      "photos": [
+        "https://bostonpublicmarket.org/wp-content/uploads/2024/06/IMG_6814.jpg"
+      ]
+    },
+    {
+      "key": "george-howell-coffee",
+      "name": "George Howell Coffee",
+      "categories": [
+        "food",
+        "retail"
+      ],
+      "description": "Massachusetts specialty coffee roaster with espresso and packaged coffees.",
+      "product": "Specialty coffee and espresso",
+      "source": "https://bostonpublicmarket.org/vendors/george-howell-coffee/",
+      "photos": [
+        "https://bostonpublicmarket.org/wp-content/uploads/2024/06/George-Howell-Coffee-Espresso-Pour-Shot.png"
+      ]
+    },
+    {
+      "key": "jennifer-lees-allergen-friendly-vegan-shoppe",
+      "name": "Jennifer Lee’s Shoppe",
+      "categories": [
+        "food"
+      ],
+      "description": "Vegan bakery specializing in allergen-conscious baked goods. Confirm individual ingredients with the bakery.",
+      "product": "Allergen-conscious bakery items",
+      "source": "https://bostonpublicmarket.org/vendors/jennifer-lees-allergen-friendly-vegan-shoppe/",
+      "photos": [
+        "https://bostonpublicmarket.org/wp-content/uploads/2024/06/Jennifer-Lees-3.png"
+      ]
+    },
+    {
+      "key": "laurel-greenfield-art",
+      "name": "Laurel Greenfield Art",
+      "categories": [
+        "crafts",
+        "retail",
+        "entertainment"
+      ],
+      "description": "Local artist producing food-themed original art, prints and creative experiences.",
+      "product": "Original art and prints",
+      "source": "https://bostonpublicmarket.org/vendors/laurel-greenfield-art/",
+      "photos": [
+        "https://bostonpublicmarket.org/wp-content/uploads/2024/06/Laurel-Greenfield-1.png"
+      ]
+    },
+    {
+      "key": "marzae-cellar-provisions",
+      "name": "Marzae Cellar + Provisions",
+      "categories": [
+        "food",
+        "retail"
+      ],
+      "description": "Massachusetts natural wine producer with a Boston Public Market tasting room.",
+      "product": "Natural wine",
+      "source": "https://bostonpublicmarket.org/vendors/marzae-cellar-provisions/",
+      "photos": [
+        "https://bostonpublicmarket.org/wp-content/uploads/2026/01/Marzae-3.avif"
+      ]
+    },
+    {
+      "key": "morockin-fusion",
+      "name": "Mo’Rockin Fusion",
+      "categories": [
+        "food"
+      ],
+      "description": "Boston vendor serving Moroccan-inspired dishes from its market stand.",
+      "product": "Moroccan-inspired cooking",
+      "source": "https://bostonpublicmarket.org/vendors/morockin-fusion/",
+      "photos": [
+        "https://bostonpublicmarket.org/wp-content/uploads/2024/06/MoRockin-Fusion-2.png"
+      ]
+    },
+    {
+      "key": "mother-juice",
+      "name": "Mother Juice",
+      "categories": [
+        "food"
+      ],
+      "description": "Boston plant-focused juice and food business offering juices and bowls.",
+      "product": "Cold-pressed juice",
+      "source": "https://bostonpublicmarket.org/vendors/mother-juice/",
+      "photos": [
+        "https://bostonpublicmarket.org/wp-content/uploads/2024/06/Mother-Juice-2.png"
+      ]
+    },
+    {
+      "key": "ninawa-zero-waste-clothes",
+      "name": "Ninawa Zero-Waste Clothes",
+      "categories": [
+        "crafts",
+        "retail"
+      ],
+      "description": "Upcycled clothing and home accessories made using repurposed textiles.",
+      "product": "Upcycled accessories",
+      "source": "https://bostonpublicmarket.org/vendors/ninawa-zero-waste-clothes/",
+      "photos": [
+        "https://bostonpublicmarket.org/wp-content/uploads/2025/10/Ninawa-Zero-Waste-Clothes-Tote-2-Web.avif"
+      ]
+    },
+    {
+      "key": "oohjacquelina-permanent-jewelry",
+      "name": "OohJacquelina Jewelry",
+      "categories": [
+        "crafts",
+        "retail"
+      ],
+      "description": "Jewelry business offering handmade pieces and permanent jewelry at Boston Public Market.",
+      "product": "Jewelry",
+      "source": "https://bostonpublicmarket.org/vendors/oohjacquelina-permanent-jewelry/",
+      "photos": [
+        "https://bostonpublicmarket.org/wp-content/uploads/2024/06/OOHJACQUELINA-2.png"
+      ]
+    },
+    {
+      "key": "parlott-chocolatier",
+      "name": "Parlott Chocolatier",
+      "categories": [
+        "food",
+        "retail"
+      ],
+      "description": "Artisan chocolatier selling specialty chocolates from its market stand.",
+      "product": "Chocolate truffles and assortments",
+      "source": "https://bostonpublicmarket.org/vendors/parlott-chocolatier/",
+      "photos": [
+        "https://bostonpublicmarket.org/wp-content/uploads/2024/06/Truffles-Parlott.png"
+      ]
+    },
+    {
+      "key": "petermans-boards-bowls",
+      "name": "Peterman’s Boards and Bowls",
+      "categories": [
+        "crafts",
+        "retail"
+      ],
+      "description": "Massachusetts woodworkers producing bowls and boards from salvaged fallen timber.",
+      "product": "Wooden serving pieces",
+      "source": "https://bostonpublicmarket.org/vendors/petermans-boards-bowls/",
+      "photos": [
+        "https://bostonpublicmarket.org/wp-content/uploads/2024/06/Petermans-e1722886871504.png"
+      ]
+    },
+    {
+      "key": "qs-nuts",
+      "name": "Q’s Nuts",
+      "categories": [
+        "food",
+        "retail"
+      ],
+      "description": "Small-batch roasted nuts with sweet and savory seasonings.",
+      "product": "Small-batch roasted nuts",
+      "source": "https://bostonpublicmarket.org/vendors/qs-nuts/",
+      "photos": [
+        "https://bostonpublicmarket.org/wp-content/uploads/2024/06/Qs-Nuts-1-1.png"
+      ]
+    },
+    {
+      "key": "red-apple-farm",
+      "name": "Red Apple Farm",
+      "categories": [
+        "food",
+        "retail"
+      ],
+      "description": "Phillipston orchard operating a Boston stall with cider and orchard treats.",
+      "product": "Apple cider and cider doughnuts",
+      "source": "https://bostonpublicmarket.org/vendors/red-apple-farm/",
+      "photos": [
+        "https://bostonpublicmarket.org/wp-content/uploads/2024/06/mini-cider-donuts-red-apple-farm-png.avif"
+      ]
+    },
+    {
+      "key": "reds-best",
+      "name": "Red’s Best",
+      "categories": [
+        "food",
+        "retail"
+      ],
+      "description": "Boston seafood business sourcing catches from New England fishing boats.",
+      "product": "New England seafood",
+      "source": "https://bostonpublicmarket.org/vendors/reds-best/",
+      "photos": [
+        "https://bostonpublicmarket.org/wp-content/uploads/2024/06/Reds-Best-2.png"
+      ]
+    },
+    {
+      "key": "siena-farms",
+      "name": "Siena Farms",
+      "categories": [
+        "food",
+        "retail"
+      ],
+      "description": "Massachusetts farm with seasonal produce and a Boston Public Market location.",
+      "product": "Seasonal produce",
+      "source": "https://bostonpublicmarket.org/vendors/siena-farms/",
+      "photos": [
+        "https://bostonpublicmarket.org/wp-content/uploads/2024/06/Siena-Farms-1-1.png"
+      ]
+    },
+    {
+      "key": "porcelain-stone",
+      "name": "Porcelain and Stone",
+      "categories": [
+        "crafts",
+        "retail"
+      ],
+      "description": "Jewelry and ceramics studio listed among SoWa Open Market seasonal makers.",
+      "product": "Handmade jewelry",
+      "source": "https://porcelainandstone.com/",
+      "photos": [
+        "https://porcelainandstone.com/cdn/shop/files/Firefly_900x.jpg?v=1792431980"
+      ]
+    },
+    {
+      "key": "ash-rose",
+      "name": "Ash & Rose",
+      "categories": [
+        "crafts",
+        "retail"
+      ],
+      "description": "New England maker of accessories and goods, listed as a seasonal SoWa vendor.",
+      "product": "Embroidered accessories",
+      "source": "https://www.ashandrose.com/",
+      "photos": [
+        "https://www.ashandrose.com/cdn/shop/files/Enchanting_Azure_Embroidered_Wristlet_and_Mini_Pouch_Group_Lifestyle_Horizontal_1_2128e4ed-3304-49e8-8ea1-75e47c260f94.jpg?v=1717901397&width=1000"
+      ]
+    },
+    {
+      "key": "life-bloom",
+      "name": "LifeBloom",
+      "categories": [
+        "crafts",
+        "retail"
+      ],
+      "description": "Boston-area candle business represented in the SoWa seasonal vendor directory.",
+      "product": "Hand-poured candles",
+      "source": "https://lifebloomcandles.com/",
+      "photos": [
+        "https://lifebloomcandles.com/cdn/shop/files/DSC08600.jpg?crop=center&height=703&v=1789159538&width=1758"
+      ]
+    },
+    {
+      "key": "craic",
+      "name": "Craic Sauce",
+      "categories": [
+        "food",
+        "retail"
+      ],
+      "description": "Massachusetts hot sauce business listed at SoWa and Copley Square markets.",
+      "product": "Small-batch hot sauce",
+      "source": "https://craicsauce.com/",
+      "photos": [
+        "https://craicsauce.com/cdn/shop/files/craic_sauce_booth_welcome.jpg?v=1791861915&width=3840"
+      ]
+    },
+    {
+      "key": "casba",
+      "name": "CASBA Food and Pastries",
+      "categories": [
+        "food"
+      ],
+      "description": "Mediterranean prepared foods and pastries from a vendor listed at SoWa and Copley.",
+      "product": "Mediterranean prepared foods",
+      "source": "https://casbafoodboston.com/",
+      "photos": [
+        "https://static-content.owner.com/funnel/images/fc99ea09-6a05-4a93-8500-b549033cfa9d?v=5327647776"
+      ]
+    },
+    {
+      "key": "lilac-hedge",
+      "name": "Lilac Hedge Farm",
+      "categories": [
+        "food",
+        "retail"
+      ],
+      "description": "Massachusetts pasture-based farm listed by the Roslindale market.",
+      "product": "Pasture-raised meat",
+      "source": "https://lilachedgefarm.com/",
+      "photos": [
+        "https://s3.amazonaws.com/grazecart/lilachedgefarm/images/1613066557_6025713d46a54.jpg"
+      ]
+    },
+    {
+      "key": "langwater",
+      "name": "Langwater Farm",
+      "categories": [
+        "food"
+      ],
+      "description": "Easton farm with certified organic produce and a listed Copley Square market stand.",
+      "product": "Organic seasonal vegetables",
+      "source": "https://langwaterfarm.com/",
+      "photos": [
+        "https://i0.wp.com/langwaterfarm.com/wp-content/uploads/2023/05/farm-store-edited.jpg?fit=1200%2C924&ssl=1"
+      ]
+    },
+    {
+      "key": "bakey",
+      "name": "Bakey Babka",
+      "categories": [
+        "food"
+      ],
+      "description": "Boston bakery making babka, challah and other baked goods, listed at Copley Square.",
+      "product": "Babka",
+      "source": "https://bakeybabka.com/",
+      "photos": [
+        "https://d1w7312wesee68.cloudfront.net/LW4y6gm8uCbyUYhWiW3N5v-hqJuhldu9aIwH8iSoSQc/ext:webp/quality:85/plain/s3://toast-sites-resources-prod/restaurantImages/83f368a3-b153-4b3a-968c-47c4298a4fbc/bakeybyadirnaphotography57.JPG"
+      ]
+    }
+  ]
+}

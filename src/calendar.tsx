@@ -1,17 +1,16 @@
+import { displayDate, getLanguage, locale, t } from './circuito-language';
 import { useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
-import { displayDate } from './model';
 import { Button, color, IconButton, PickerField, Sheet, styles as ui } from './ui';
 
 const weeks = ['D', 'S', 'T', 'Q', 'Q', 'S', 'S'];
-const monthName = new Intl.DateTimeFormat('pt-BR', { month: 'long', year: 'numeric', timeZone: 'UTC' });
 const isoDate = (day: Date) => day.toISOString().slice(0, 10);
 export function DateField({ label, value, min, max, optional, locked, onChange }:
   { label: string; value: string; min: string; max?: string; optional?: boolean; locked?: boolean; onChange: (date: string) => void }) {
   const [open, setOpen] = useState(false);
   return <View style={ui.field}>
     <PickerField icon={locked ? 'lock-outline' : 'calendar-blank-outline'} disabled={locked} onPress={() => setOpen(true)}
-      value={value ? displayDate(value) + ' · ' + label : 'Escolher ' + label.toLocaleLowerCase('pt-BR')} />
+      value={value ? displayDate(value) + ' · ' + label : t('Escolher {0}', label.toLocaleLowerCase(locale()))} />
     {open && <Calendar label={label} value={value} min={min} max={max} optional={optional} onClose={() => setOpen(false)}
       onChange={date => { onChange(date); setOpen(false); }} />}
   </View>;
@@ -28,17 +27,19 @@ function Calendar({ label, value, min, max, optional, onChange, onClose }:
   const currentMonth = isoDate(month).slice(0, 7);
   const previousAllowed = currentMonth > min.slice(0, 7);
   const nextAllowed = !max || currentMonth < max.slice(0, 7);
+  const monthName = new Intl.DateTimeFormat(locale(), { month: 'long', year: 'numeric', timeZone: 'UTC' });
+  const weekdays = getLanguage() === 'en' ? ['S', 'M', 'T', 'W', 'T', 'F', 'S'] : weeks;
   function move(amount: number) { setMonth(new Date(Date.UTC(year, index + amount, 1))); }
   return <Sheet title={label} onClose={onClose} footer={
-    <Button disabled={!picked || picked < min || (!!max && picked > max)} onPress={() => onChange(picked)}>Confirmar data</Button>
+    <Button disabled={!picked || picked < min || (!!max && picked > max)} onPress={() => onChange(picked)}>{t('Confirmar data')}</Button>
   }>
     <View style={styles.month}>
-      <IconButton name="chevron-left" label="Mês anterior" disabled={!previousAllowed} onPress={() => move(-1)} />
+      <IconButton name="chevron-left" label={t('Mês anterior')} disabled={!previousAllowed} onPress={() => move(-1)} />
       <Text style={ui.sectionTitle}>{monthName.format(month)}</Text>
-      <IconButton name="chevron-right" label="Próximo mês" disabled={!nextAllowed} onPress={() => move(1)} />
+      <IconButton name="chevron-right" label={t('Próximo mês')} disabled={!nextAllowed} onPress={() => move(1)} />
     </View>
     <View style={styles.grid}>
-      {weeks.map((name, day) => <Text key={day} style={styles.weekday}>{name}</Text>)}
+      {weekdays.map((name, day) => <Text key={day} style={styles.weekday}>{name}</Text>)}
       {Array.from({ length: startDay }, (_, day) => <View key={'empty-' + day} style={styles.cell} />)}
       {Array.from({ length: lastDay }, (_, n) => {
         const date = isoDate(new Date(Date.UTC(year, index, n + 1)));
@@ -50,7 +51,7 @@ function Calendar({ label, value, min, max, optional, onChange, onClose }:
         </Pressable>;
       })}
     </View>
-    {optional && <Button variant="secondary" onPress={() => onChange('')}>Limpar data</Button>}
+    {optional && <Button variant="secondary" onPress={() => onChange('')}>{t('Limpar data')}</Button>}
   </Sheet>;
 }
 

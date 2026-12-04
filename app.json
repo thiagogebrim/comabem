@@ -6,9 +6,11 @@
     "orientation": "portrait",
     "icon": "./assets/comabem-icon.png",
     "userInterfaceStyle": "light",
+    "scheme": "app.circuito.feiras",
     "ios": {
       "supportsTablet": false,
       "bundleIdentifier": "app.circuito.feiras",
+      "usesAppleSignIn": true,
       "config": {
         "usesNonExemptEncryption": false
       }
@@ -20,7 +22,6 @@
       },
       "predictiveBackGestureEnabled": false,
       "package": "app.circuito.feiras",
-      "scheme": "app.circuito.feiras",
       "permissions": [
         "android.permission.ACCESS_COARSE_LOCATION",
         "android.permission.ACCESS_FINE_LOCATION"
@@ -30,6 +31,7 @@
       "favicon": "./assets/comabem-favicon.png"
     },
     "plugins": [
+      "expo-apple-authentication",
       "expo-font",
       [
         "expo-image-picker",

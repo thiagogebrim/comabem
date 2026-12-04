@@ -1,34 +1,42 @@
+import { getLanguage, loadLanguagePreference, saveLanguagePreference, setLanguage, t, useLanguage, type Language } from './src/circuito-language';
 import { DefaultCityContext } from './src/circuito-preferences';
+import HeaderBackdrop from './src/header-backdrop';
 import { MapScrollView } from './src/map-gestures';
+import { BlurTargetView, BlurView, type BlurViewProps } from 'expo-blur';
 import { StatusBar } from 'expo-status-bar';
 
-import { useCallback, useEffect, useRef, useState, type ComponentRef, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type ComponentRef } from 'react';
 
-import { ActivityIndicator, BackHandler, Image, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { ActivityIndicator, BackHandler, Image, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, type TextInput, View } from 'react-native';
 
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 
-import { api, configured, errorMessage, googleLoginEnabled, guestPreview, type AccountRole, type Kind, type Market, type MarketDate, type Opening, type OpeningCategory, type Profile, type VisitFilters } from './src/circuito-api';
+import { api, bostonQaEnabled, configured, errorMessage, googleLoginEnabled, guestPreview, type AccountRole, type BostonQaRole, type CircuitoAccount, type Kind, type Market, type MarketDate, type Opening, type OpeningCategory, type Profile, type VisitFilters } from './src/circuito-api';
+import { AppleSignInButton } from './src/apple-sign-in';
+import { AccountSafety } from './src/circuito-moderation';
+
+import { OrganizerUpcoming, RoleDashboard, VendorUpcoming, type DashboardSection } from './src/circuito-dashboard';
 
 import { CategoryBrowser, Explore, EntityDetail, MyBusinesses, MyMarkets, ProfileEditor, ScheduleEditor, VendorAgenda, type AgendaSelection, type ManageMarket, type RosterFilter, type RosterSection } from './src/circuito-markets';
 
 import { readDevicePoint } from './src/circuito-location';
+import { cityAtDevicePoint } from './src/locations';
 
 import { OpeningEditor, ParticipationHub } from './src/circuito-participation';
 
 import { CityField, openUrl, Panel, PhoneField, type RenderPage } from './src/circuito-ui';
 
-import { normalizePhone, type Account, type City } from './src/model';
+import { bostonCity, cityCountry, normalizeCircuitoPhone, type City } from './src/model';
 
-import { Button, color, Empty, ErrorText, Field, Icon, IconButton, SectionHeading, Sheet, styles as ui, type IconName } from './src/ui';
+import { Button, Chip, color, Empty, ErrorText, Field, Icon, layout, SectionHeading, Sheet, styles as ui, useCompactLayout, type IconName } from './src/ui';
 
-type Tab = 'explore' | 'markets' | 'account' | 'calendar' | 'ads';
+type Tab = 'dashboard' | 'explore' | 'markets' | 'account' | 'calendar' | 'ads';
 type RosterPage = { type: 'roster'; kind: 'market'; id: string; section: RosterSection; filter?: RosterFilter };
 type Navigation = { tab: Tab; stacks: Partial<Record<Tab, Page[]>> };
 
 type Page =
 
-  | { type: 'detail'; kind: Kind; id: string }
+  | { type: 'detail'; kind: Kind; id: string; dateId?: string }
 
   | RosterPage
 
@@ -42,15 +50,25 @@ type Page =
   | { type: 'categories' | 'businesses' };
 
 const tabs: { id: Tab; label: string; icon: IconName; role?: AccountRole }[] = [
+  { id: 'dashboard', label: 'Painel', icon: 'view-dashboard-outline' },
   { id: 'explore', label: 'Feiras', icon: 'map-marker-radius-outline' },
   { id: 'ads', label: 'Anúncios', icon: 'bullhorn-outline', role: 'vendor' },
   { id: 'calendar', label: 'Agenda', icon: 'calendar-month-outline', role: 'vendor' },
   { id: 'markets', label: 'Minhas feiras', icon: 'storefront-outline', role: 'admin' },
   { id: 'account', label: 'Conta', icon: 'account-circle-outline' },
 ];
-const homeTab: Record<AccountRole, Tab> = { admin: 'markets', vendor: 'calendar', consumer: 'explore' };
+const homeTab: Record<AccountRole, Tab> = { admin: 'dashboard', vendor: 'dashboard', consumer: 'explore' };
+const languages = [
+  { id: 'pt-BR', label: 'Português (Brasil)' },
+  { id: 'en', label: 'English' },
+] as const;
+const defaultCityForLanguage = (value: Language = getLanguage()) => value === 'en' ? bostonCity : undefined;
+const navBottom = 10;
+const headerMinHeight = 57;
+const backButtonSize = 52;
+const backButtonOffset = 16;
 const tabTitles: Record<Tab, string> = {
-  explore: 'Feiras próximas', ads: 'Anúncios', calendar: 'Agenda', markets: 'Minhas feiras', account: 'Minha conta',
+  dashboard: 'Meu painel', explore: 'Feiras próximas', ads: 'Anúncios', calendar: 'Agenda', markets: 'Minhas feiras', account: 'Minha conta',
 };
 
 const roles: { id: AccountRole; label: string; description: string; icon: IconName }[] = [
@@ -64,20 +82,20 @@ const roles: { id: AccountRole; label: string; description: string; icon: IconNa
 ];
 
 function currentPageTitle(tab: Tab, page: Page | undefined, role: AccountRole | null | undefined): string {
-  if (!page) return tabTitles[tab];
+  if (!page) return t(tabTitles[tab]);
   switch (page.type) {
-    case 'detail': return page.kind === 'market' ? 'Feira' : 'Perfil do expositor';
+    case 'detail': return page.kind === 'market' ? t('Feira') : t('Perfil do expositor');
     case 'roster':
-      return { overview: 'Gerenciar feira', dates: 'Datas da feira', exhibitors: 'Expositores' }[page.section];
+      return { overview: t('Gerenciar feira'), dates: t('Datas da feira'), exhibitors: t('Expositores') }[page.section];
     case 'profile':
-      if (page.kind === 'market') return page.profile ? 'Editar feira' : 'Cadastrar feira';
-      return page.profile ? 'Editar expositor' : 'Cadastrar expositor';
-    case 'schedule': return 'Agenda semanal';
-    case 'date': return page.date ? 'Editar data da feira' : 'Nova data da feira';
-    case 'opening': return page.opening ? 'Editar vaga' : 'Criar vaga para expositor';
-    case 'participations': return page.listingId ? 'Vaga' : page.section === 'openings' || role === 'vendor' ? 'Anúncios' : 'Expositores';
-    case 'categories': return 'Categorias';
-    case 'businesses': return 'Meus negócios';
+      if (page.kind === 'market') return page.profile ? t('Editar feira') : t('Cadastrar feira');
+      return page.profile ? t('Editar expositor') : t('Cadastrar expositor');
+    case 'schedule': return t('Agenda semanal');
+    case 'date': return page.date ? t('Editar data da feira') : t('Nova data da feira');
+    case 'opening': return page.opening ? t('Editar vaga') : t('Criar vaga para expositor');
+    case 'participations': return page.listingId ? t('Vaga') : page.section === 'openings' || role === 'vendor' ? t('Anúncios') : t('Expositores');
+    case 'categories': return t('Categorias');
+    case 'businesses': return t('Meus negócios');
   }
 }
 
@@ -98,13 +116,20 @@ export default function App() {
 
 function ComaBem() {
 
-  const [account, setAccount] = useState<Account | null>(null);
+  const language = useLanguage();
+  const compact = useCompactLayout();
+  const pagePadding = compact ? layout.compactPagePadding : layout.pagePadding;
+
+  const [account, setAccount] = useState<CircuitoAccount | null>(null);
 
   const [ready, setReady] = useState(false);
+  const [hasLanguagePreference, setHasLanguagePreference] = useState<boolean>();
+  const [savingLanguage, setSavingLanguage] = useState<Language>();
 
   const [navigation, setNavigation] = useState<Navigation>(() => ({ tab: 'explore', stacks: { explore: initialProfilePages() } }));
   const [marketDates, setMarketDates] = useState<Record<string, { id?: string; day?: string }>>({});
   const [agendaSelection, setAgendaSelection] = useState<AgendaSelection>({ status: 'roster' });
+  const [dashboardSection, setDashboardSection] = useState<DashboardSection>('profiles');
 
   const [modal, setModal] = useState<'login' | 'delete' | 'role'>();
 
@@ -130,6 +155,10 @@ function ComaBem() {
   const [notice, setNotice] = useState('');
 
   const scroll = useRef<ComponentRef<typeof ScrollView>>(null);
+  const navBackdrop = useRef<ComponentRef<typeof View>>(null);
+  const pageBackdrop = useRef<ComponentRef<typeof View>>(null);
+  const [navHeight, setNavHeight] = useState(62);
+  const [headerHeight, setHeaderHeight] = useState(headerMinHeight);
 
   const accountId = useRef<string | undefined>(undefined);
 
@@ -142,6 +171,7 @@ function ComaBem() {
   const needsRole = !!account && !role;
   const showHeader = configured && ready && !needsRole;
   const showNavigation = showHeader && !editing;
+  const hasDashboard = role === 'admin' || role === 'vendor';
 
   const exploreVisible = configured && ready && !needsRole && tab === 'explore' && !page;
 
@@ -159,11 +189,11 @@ function ComaBem() {
 
       const point = await readDevicePoint();
 
-      if (request === locationRequest.current) setFilters(current => ({ ...current, city: undefined, point }));
+      if (request === locationRequest.current) setFilters(current => ({ ...current, city: cityAtDevicePoint(point), point }));
 
     } catch (failure) {
 
-      if (request === locationRequest.current) setLocationError(failure instanceof Error ? failure.message : 'Escolha uma cidade para encontrar feiras.');
+      if (request === locationRequest.current) setLocationError(failure instanceof Error ? failure.message : t('Escolha uma cidade para encontrar feiras.'));
 
     } finally {
 
@@ -192,37 +222,76 @@ function ComaBem() {
   }
 
   useEffect(() => {
-    function showLoginError(message: string) {
-      setNotice(message);
-      setNavigation({ tab: 'account', stacks: {} });
-      setModal('login');
+    let active = true;
+    void loadLanguagePreference().then(saved => {
+      if (!active) return;
+      if (saved) {
+        setLanguage(saved);
+        setFilters(current => ({ ...current, city: defaultCityForLanguage(saved) }));
+      }
+      setHasLanguagePreference(saved !== null);
+    });
+    return () => { active = false; };
+  }, []);
+
+  async function chooseLanguage(next: Language) {
+    if (savingLanguage || (hasLanguagePreference && next === language)) return;
+    setSavingLanguage(next);
+    const saved = await saveLanguagePreference(next).then(() => true, () => false);
+    setLanguage(next);
+    if (next === 'en') chooseCity(bostonCity);
+    setHasLanguagePreference(true);
+    setNotice(saved ? '' : t('Não foi possível salvar o idioma neste dispositivo.'));
+    setSavingLanguage(undefined);
+  }
+
+  const showLoginError = useCallback((message: string) => {
+    setNotice(message);
+    setNavigation({ tab: 'account', stacks: {} });
+    setModal('login');
+  }, []);
+
+  const handleAccount = useCallback((current: CircuitoAccount | null) => {
+
+    if (accountId.current !== current?.id) {
+
+      const previousAccount = accountId.current;
+      accountId.current = current?.id;
+
+      setRole(undefined);
+      setMarketDates({});
+      setAgendaSelection({ status: 'roster' });
+      setDashboardSection('profiles');
+      setDefaultCity(undefined);
+      ++locationRequest.current;
+      setLocating(false);
+      setLocationError('');
+      setFilters({ radius: 50, city: defaultCityForLanguage() });
+
+      setRoleError('');
+
+      if (!current || previousAccount) setNavigation({ tab: 'explore', stacks: {} });
+
+      setRevision(value => value + 1);
+
     }
 
-    return api.subscribe(current => {
-      if (accountId.current !== current?.id) {
+    setAccount(current);
 
-        const previousAccount = accountId.current;
-        accountId.current = current?.id;
+    setReady(true);
+    const message = api.consumeOAuthError();
+    if (message) showLoginError(t(message));
 
-        setRole(undefined);
-        setMarketDates({});
-        setAgendaSelection({ status: 'roster' });
-        setDefaultCity(undefined);
-        setFilters({ radius: 50 });
+  }, [showLoginError]);
 
-        setRoleError('');
+  useEffect(() => {
+    if (!hasLanguagePreference) return;
+    return api.subscribe(handleAccount, failure => showLoginError(errorMessage(failure)));
+  }, [hasLanguagePreference, handleAccount, showLoginError]);
 
-        if (!current || previousAccount) setNavigation({ tab: 'explore', stacks: {} });
-
-        setRevision(value => value + 1);
-      }
-
-      setAccount(current);
-      setReady(true);
-      const message = api.consumeOAuthError();
-      if (message) showLoginError(message);
-    }, error => showLoginError(errorMessage(error)));
-  }, []);
+  useEffect(() => {
+    if (Platform.OS === 'web') document.documentElement.lang = language;
+  }, [language]);
 
   const signedInId = account?.id;
 
@@ -253,7 +322,7 @@ function ComaBem() {
             setRole(undefined);
             setNavigation({ tab: 'account', stacks: {} });
             setRoleError('');
-            setNotice('Sua sessão expirou. Entre novamente com seu e-mail.');
+            setNotice(t('Sua sessão expirou. Entre novamente com seu e-mail.'));
           }
           return;
         }
@@ -295,7 +364,7 @@ function ComaBem() {
 
   }, [back, stack.length, registeringProfile]);
 
-  useEffect(scrollToTop, [scrollToTop, tab, page]);
+  useEffect(scrollToTop, [scrollToTop, tab, page, dashboardSection]);
 
   function push(next: Page) { setNotice(''); setStack(value => [...value, next]); }
 
@@ -337,10 +406,14 @@ function ComaBem() {
     }
   }, [ready]);
 
-  function changeTab(next: Tab) {
+  function changeTab(next: Tab, reset = false) {
     setNotice('');
-    setNavigation(current => current.tab === next
+    setNavigation(current => reset || current.tab === next
       ? { tab: next, stacks: { ...current.stacks, [next]: [] } } : { ...current, tab: next });
+  }
+
+  function openBooking(marketId: string, listingId: string, listingDay: string) {
+    push({ type: 'participations', marketId, listingId, listingDay, section: 'entries' });
   }
 
   function changed() { setRevision(value => value + 1); }
@@ -348,14 +421,16 @@ function ComaBem() {
   function saved(message: string) { changed(); back(); setNotice(message); }
 
   function login() { setModal('login'); }
+  function switchRole() { setModal('role'); }
 
   function roleSelected(value: AccountRole, city?: City) {
     setDefaultCity(city);
-    chooseCity(city);
+    chooseCity(city ?? defaultCityForLanguage());
 
     setRole(value);
     setMarketDates({});
     setAgendaSelection({ status: 'roster' });
+    setDashboardSection('profiles');
 
     setModal(undefined);
     setNotice('');
@@ -367,23 +442,61 @@ function ComaBem() {
 
   function gated(title: string, text: string) {
 
-    return <><Empty title={title} body={text} /><Button onPress={login}>Entrar ou criar conta</Button></>;
+    return <><Empty title={title} body={text} /><Button onPress={login}>{t('Entrar ou criar conta')}</Button></>;
 
   }
 
-  const activeRoleLabel = role === 'admin' ? 'Organizador' : roles.find(item => item.id === role)?.label;
-  const renderPage: RenderPage = (body, header) => <>
-    {showHeader && <PageHeader title={header?.title ?? currentPageTitle(tab, page, role)}
-      back={header?.back ?? (page && <IconButton name="arrow-left" label="Voltar" onPress={back} />)}
-      roleLabel={showNavigation ? activeRoleLabel : undefined} switchRole={() => setModal('role')} />}
-    <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-      <MapScrollView ref={scroll} keyboardShouldPersistTaps="handled" style={styles.flex}
-        contentContainerStyle={[styles.content, page?.type === 'detail' && { paddingHorizontal: 0, paddingTop: 0 }]}>
-        {!!notice && <Text accessibilityLiveRegion="polite" style={styles.notice}>{notice}</Text>}
-        {body}
-      </MapScrollView>
-    </KeyboardAvoidingView>
-  </>;
+  const renderPage: RenderPage = (body, header) => {
+    const backAction = showHeader && (header?.back ?? (page && { onPress: back }));
+    const profileDetail = page?.type === 'detail';
+    const headerOffset = showHeader ? headerHeight : 0;
+    const summary = header?.summary;
+    const profileHero = header?.profileHero;
+    const backClearance = backButtonOffset + (summary ? 0 : backButtonSize + 12);
+    const paddingTop = headerOffset + (profileDetail ? 0 : backAction && backClearance || 10);
+    const noticeText = !!notice && <Text accessibilityLiveRegion="polite" style={styles.notice}>{notice}</Text>;
+
+    return (
+      <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+        {showHeader && <View pointerEvents="box-none" style={styles.headerOverlay}>
+          <PageHeader title={header?.title ?? currentPageTitle(tab, page, role)} compact={compact}
+            backdrop={pageBackdrop} onHeightChange={setHeaderHeight} />
+        </View>}
+        {backAction && <View pointerEvents="box-none" style={[styles.backOverlay, { top: headerOffset + backButtonOffset }]}>
+          <View pointerEvents="box-none" style={[styles.backRail, { paddingHorizontal: pagePadding }]}>
+            <Pressable accessibilityRole="button" accessibilityLabel={t('Voltar')}
+              accessibilityState={{ disabled: backAction.disabled }} disabled={backAction.disabled} onPress={backAction.onPress}
+              style={({ pressed }) => [styles.backButton, styles.glassShadow, (pressed || backAction.disabled) && ui.pressed]}>
+              <NavigationGlass target={pageBackdrop} radius={backButtonSize / 2} />
+              <Icon name="arrow-left" size={26} />
+            </Pressable>
+          </View>
+        </View>}
+        <BlurTargetView ref={pageBackdrop} style={styles.flex}>
+          <MapScrollView ref={scroll} keyboardShouldPersistTaps="handled" style={styles.flex}
+            stickyHeaderIndices={profileHero ? [0] : undefined}
+            contentContainerStyle={[styles.content,
+              { paddingTop: profileHero ? 0 : paddingTop, paddingHorizontal: profileDetail ? 0 : pagePadding },
+              !!profileHero && styles.profileContent,
+              showNavigation && { paddingBottom: navHeight + navBottom + 16 }]}>
+            {profileHero ? (
+              <View style={{ paddingTop: headerOffset }} testID="profile-hero">{profileHero}</View>
+            ) : null}
+            {profileHero ? (
+              <View style={styles.profileForeground} testID="profile-details">
+                {noticeText}
+                {body}
+              </View>
+            ) : <>
+              {!!summary && <View style={backAction && styles.summaryBesideBack}>{summary}</View>}
+              {noticeText}
+              {body}
+            </>}
+          </MapScrollView>
+        </BlurTargetView>
+      </KeyboardAvoidingView>
+    );
+  };
 
   function participations(marketId?: string, section?: 'openings' | 'entries', listingId?: string, listingDay?: string) {
 
@@ -394,21 +507,25 @@ function ComaBem() {
       renderPage={renderPage} addVendor={() => push({ type: 'profile', kind: 'vendor' })}
       editOpening={opening => push({ type: 'opening', date: { id: opening.occurrence_id, day: opening.day }, marketId: opening.market_id, marketName: opening.market, opening })} /> :
 
-      renderPage(gated('Participações', 'Entre para gerenciar inscrições, vagas e convites.'));
+      renderPage(gated(t('Participações'), t('Entre para gerenciar inscrições, vagas e convites.')));
 
   }
 
   function renderScreen() {
-    if (!configured) return renderPage(<Empty title="ComaBem ainda não está configurado"
-      body="Configure a conexão com o projeto Supabase do ComaBem para abrir a prévia." />);
+    if (hasLanguagePreference === undefined) return renderPage(<SplashScreen loadingPreference />);
+    if (!hasLanguagePreference) return renderPage(<WelcomeLanguage saving={savingLanguage} choose={chooseLanguage} />);
+    if (!configured) return renderPage(<Empty title={t('ComaBem ainda não está configurado')}
+      body={t('Configure a conexão com o projeto Supabase do ComaBem para abrir a prévia.')} />);
     if (!ready) return renderPage(<SplashScreen />);
     if (needsRole) return renderPage(roleError ? <>
       <ErrorText>{roleError}</ErrorText>
-      <Button variant="secondary" onPress={() => { setRoleError(''); setRoleAttempt(value => value + 1); }}>Tentar novamente</Button>
-    </> : role === null ? <RolePicker selected={roleSelected} /> : <ActivityIndicator color={color.green} />);
+      <Button variant="secondary" onPress={() => { setRoleError(''); setRoleAttempt(value => value + 1); }}>{t('Tentar novamente')}</Button>
+      {account && <Button variant="danger" icon="delete-outline" onPress={() => setModal('delete')}>{t('Excluir minha conta')}</Button>}
+    </> : role === null ? <RolePicker signupLanguage={language} savedLanguage={account?.language} selected={roleSelected} /> : <ActivityIndicator color={color.green} />);
 
-    if (page?.type === 'detail' || page?.type === 'roster') return renderPage(<EntityDetail key={page.type + page.kind + page.id}
+    if (page?.type === 'detail' || page?.type === 'roster') return <EntityDetail key={page.type + page.kind + page.id} renderPage={renderPage}
       kind={page.kind} id={page.id} signedIn={!!account} vendorMode={role === 'vendor'} adminMode={role === 'admin'}
+      initialDateId={page.type === 'detail' ? page.dateId : undefined}
       roster={page.type === 'roster' ? {
         section: page.section, dateId: marketDates[page.id]?.id, day: marketDates[page.id]?.day,
         chooseDate: dateId => setMarketDates(current => ({ ...current, [page.id]: { id: dateId } })),
@@ -420,7 +537,7 @@ function ComaBem() {
       showRoster={showRoster}
       showListing={(marketId, listingId, listingDay) => push({ type: 'participations', marketId, section: 'openings', listingId, listingDay })}
       showParticipations={(marketId, section) => push({ type: 'participations', marketId, section })}
-      manage={manageMarket} changed={changed} />);
+      manage={manageMarket} changed={changed} />;
 
     if (page?.type === 'profile') return <ProfileEditor initial={page.profile} kind={page.kind} cancel={back}
       scrollToTop={scrollToTop} renderPage={renderPage} deleted={() => {
@@ -428,10 +545,10 @@ function ComaBem() {
         const wasMarket = page.kind === 'market';
         setNavigation({ tab: wasMarket ? 'markets' : 'account',
           stacks: wasMarket ? {} : { account: [{ type: 'businesses' }] } });
-        setNotice(wasMarket ? 'Feira excluída.' : 'Negócio excluído.');
+        setNotice(wasMarket ? t('Feira excluída.') : t('Negócio excluído.'));
       }} done={id => {
         changed();
-        if (page.profile) { back(); setNotice('Cadastro atualizado.'); }
+        if (page.profile) { back(); setNotice(t('Cadastro atualizado.')); }
         else setStack(values => [...values.slice(0, -1), page.kind === 'market'
           ? { type: 'roster', kind: 'market', id, section: 'overview' }
           : { type: 'detail', kind: 'vendor', id }]);
@@ -439,10 +556,10 @@ function ComaBem() {
 
     if (page?.type === 'schedule' || page?.type === 'date') return renderPage(
       <ScheduleEditor market={page.market} date={page.date} repeating={page.type === 'schedule'}
-        cancel={back} done={() => saved('Agenda salva.')} />);
+        cancel={back} done={() => saved(t('Agenda salva.'))} />);
     if (page?.type === 'opening') return renderPage(<OpeningEditor date={page.date} marketId={page.marketId}
       marketName={page.marketName} existing={page.opening} specificDateOnly={page.specificDateOnly} initialCategory={page.initialCategory}
-      cancel={back} done={() => saved('Vaga salva.')} />);
+      cancel={back} done={() => saved(t('Vaga salva.'))} />);
     if (page?.type === 'participations') return participations(page.marketId, page.section, page.listingId, page.listingDay);
     if (page?.type === 'categories') return renderPage(<CategoryBrowser choose={category => {
       setFilters(current => ({ ...current, category }));
@@ -451,62 +568,93 @@ function ComaBem() {
     if (page?.type === 'businesses' && role === 'vendor') return renderPage(<MyBusinesses revision={revision}
       open={id => open('vendor', id)} add={() => push({ type: 'profile', kind: 'vendor' })} />);
 
+    if (tab === 'dashboard' && hasDashboard) {
+      const vendor = role === 'vendor';
+      return renderPage(<RoleDashboard vendor={vendor} section={dashboardSection} select={setDashboardSection}
+        profiles={vendor ? <MyBusinesses revision={revision} open={id => open('vendor', id)}
+          add={() => push({ type: 'profile', kind: 'vendor' })} /> :
+          <MyMarkets revision={revision} manage={openMarketManager} fullWidthActions add={() => push({ type: 'profile', kind: 'market' })} />}
+        events={vendor ? <VendorUpcoming revision={revision} open={openBooking} agenda={() => {
+          setAgendaSelection({ status: 'roster' });
+          changeTab('calendar', true);
+        }} /> : <OrganizerUpcoming revision={revision} open={(id, dateId) => push({ type: 'detail', kind: 'market', id, dateId })} />} />);
+    }
+
     if (tab === 'markets' && role === 'admin') return renderPage(<MyMarkets revision={revision} manage={openMarketManager}
       add={() => push({ type: 'profile', kind: 'market' })} />);
     if (tab === 'account') return renderPage(<>
       {account ? <Panel>
         <Text style={ui.body}>{account.email}</Text>
+        <Button variant="secondary" icon="account-switch-outline" onPress={switchRole}>{t('Trocar de perfil')}</Button>
         {role === 'vendor' && <Button variant="secondary" icon="storefront-outline"
-          onPress={() => push({ type: 'businesses' })}>Meus negócios</Button>}
+          onPress={() => push({ type: 'businesses' })}>{t('Meus negócios')}</Button>}
+        <AccountSafety key={account.id} changed={changed} />
         <Button variant="secondary" icon="logout" onPress={() => void api.signOut()
-          .then(() => setNotice('Você saiu da conta.')).catch(failure => setNotice(errorMessage(failure)))}>Sair da conta</Button>
-        <Button variant="danger" icon="delete-outline" onPress={() => setModal('delete')}>Excluir minha conta</Button>
-      </Panel> : guestPreview ? <Text style={ui.body}>Nesta prévia pública, você pode explorar feiras e expositores.</Text> :
-        <Button onPress={login}>Entrar ou criar conta</Button>}
-      {process.env.EXPO_PUBLIC_CIRCUITO_PRIVACY_URL && <Button variant="secondary"
-        onPress={() => openUrl(process.env.EXPO_PUBLIC_CIRCUITO_PRIVACY_URL ?? '')}>Política de privacidade</Button>}
+          .then(() => setNotice(t('Você saiu da conta.'))).catch(failure => setNotice(errorMessage(failure)))}>{t('Sair da conta')}</Button>
+        <Button variant="danger" icon="delete-outline" onPress={() => setModal('delete')}>{t('Excluir minha conta')}</Button>
+      </Panel> : guestPreview ? <Text style={ui.body}>{t('Nesta prévia pública, você pode explorar feiras e expositores.')}</Text> :
+        <Button onPress={login}>{t('Entrar ou criar conta')}</Button>}
+      <Panel>
+        <Text accessibilityRole="header" style={ui.sectionTitle}>{t('Idioma')}</Text>
+        <View accessibilityRole="group" accessibilityLabel={t('Idioma')} style={styles.accountLanguageOptions}>
+          {languages.map(option => <Chip key={option.id} label={option.label} selected={language === option.id}
+            disabled={!!savingLanguage} onPress={() => void chooseLanguage(option.id)} />)}
+        </View>
+      </Panel>
+      <Button variant="secondary" icon="shield-outline"
+        onPress={() => openUrl(process.env.EXPO_PUBLIC_CIRCUITO_PRIVACY_URL || 'https://comabem-suporte.pages.dev/privacidade')}>{t('Política de privacidade')}</Button>
     </>);
     if (tab === 'ads' && role === 'vendor') return participations(undefined, 'openings');
     if (tab === 'calendar' && role === 'vendor') return renderPage(<VendorAgenda revision={revision}
       selection={agendaSelection} select={setAgendaSelection}
       add={() => push({ type: 'profile', kind: 'vendor' })}
-      listing={(marketId, listingId, listingDay) => push({ type: 'participations', marketId, listingId, listingDay, section: 'entries' })} />);
+      listing={openBooking} />);
 
     return renderPage(<Explore open={open} openCategories={() => push({ type: 'categories' })} filters={filters}
-      change={setFilters} chooseCity={chooseCity} locate={locate} locating={locating} locationError={locationError} revision={revision} />);
+      change={setFilters} chooseCity={chooseCity} locate={locate} locating={locating} locationError={t(locationError)} revision={revision} />);
   }
 
-  return <DefaultCityContext.Provider value={defaultCity}><SafeAreaView style={styles.safe}>
+  return <DefaultCityContext.Provider value={defaultCity ?? defaultCityForLanguage(language)}><SafeAreaView style={styles.safe}>
+    <View style={styles.flex}>
 
-    <Image source={require('./assets/comabem-background.png')} resizeMode="stretch" pointerEvents="none"
-      accessible={false} style={[StyleSheet.absoluteFill, { width: '100%', height: '100%' }]} />
+      <BlurTargetView ref={navBackdrop} style={styles.flex}>
+        <Image source={require('./assets/comabem-background.png')} resizeMode="stretch" pointerEvents="none"
+          accessible={false} style={[StyleSheet.absoluteFill, { width: '100%', height: '100%' }]} />
 
-    <StatusBar style="dark" />
+        <StatusBar style="dark" />
 
-    {renderScreen()}
+        {renderScreen()}
+      </BlurTargetView>
 
-    {showNavigation && <View accessibilityRole="tablist" accessibilityLabel="Menu principal" style={styles.nav}>
-      {tabs.filter(item => !item.role || item.role === role).map(item => <Pressable key={item.id} accessibilityRole="tab" accessibilityLabel={item.label}
-
-      aria-selected={tab === item.id} onPress={() => changeTab(item.id)} style={styles.navItem}>
-
-      <View style={[styles.navIcon, tab === item.id && styles.navIconActive]}><Icon name={item.icon} size={23} tint={tab === item.id ? color.green : color.muted} /></View>
-
-      <Text style={[styles.navLabel, tab === item.id && { fontWeight: '800', color: color.green }]}>{item.label}</Text>
-
-    </Pressable>)}</View>}
+      {showNavigation && <View pointerEvents="box-none" style={styles.navPosition}>
+        <View accessibilityRole="tablist" accessibilityLabel={t('Menu principal')} style={[styles.nav, styles.glassShadow]}
+          onLayout={event => setNavHeight(event.nativeEvent.layout.height)}>
+          <NavigationGlass target={navBackdrop} radius={30} />
+          {tabs.filter(item => item.id === 'dashboard' ? hasDashboard : !item.role || item.role === role).map(item => {
+            const selected = tab === item.id;
+            return <Pressable key={item.id} accessibilityRole="tab" accessibilityLabel={t(item.label)}
+              aria-selected={selected} onPress={() => changeTab(item.id)}
+              style={({ pressed }) => [styles.navItem, selected && styles.navItemActive, pressed && ui.pressed]}>
+              <Icon name={item.icon} size={23} tint={selected ? color.green : color.ink} />
+              <Text style={[styles.navLabel, selected && styles.navLabelActive]}>{t(item.label)}</Text>
+            </Pressable>;
+          })}
+        </View>
+      </View>}
+    </View>
 
     {modal === 'login' && <Login close={() => setModal(undefined)} />}
 
-    {modal === 'role' && <Sheet title="Trocar de perfil" onClose={() => setModal(undefined)}>
+    {modal === 'role' && <Sheet title={t('Trocar de perfil')} onClose={() => setModal(undefined)}>
 
-      <RolePicker current={role ?? undefined} selected={roleSelected} cityChanged={city => { setDefaultCity(city); chooseCity(city); }} />
+      <RolePicker current={role ?? undefined} selected={roleSelected}
+        cityChanged={city => { setDefaultCity(city); chooseCity(city ?? defaultCityForLanguage()); }} />
 
     </Sheet>}
 
     {modal === 'delete' && <DeleteAccount close={() => setModal(undefined)} deleted={() => {
 
-      setModal(undefined); setNavigation({ tab: 'explore', stacks: {} }); setNotice('Conta excluída.');
+      setModal(undefined); setNavigation({ tab: 'explore', stacks: {} }); setNotice(t('Conta excluída.'));
 
     }} />}
 
@@ -514,44 +662,62 @@ function ComaBem() {
 
 }
 
-function PageHeader({ title, back, roleLabel, switchRole }: {
-  title: string; back?: ReactNode; roleLabel?: string; switchRole: () => void;
-}) {
-  const { width } = useWindowDimensions();
-  const compact = width < 520;
-  const compactBack = compact && !!back;
-  return <View testID="page-header" style={[styles.roleBar, compact && styles.compactRoleBar]}>
-    {!compactBack && <Text allowFontScaling={false} style={[styles.brand, compact && styles.compactBrand]}>
-      Coma<Text style={styles.brandAccent}>Bem</Text>
-    </Text>}
-    <View style={[styles.pageTitleGroup, compactBack && styles.pageTitleLeading]}>
-      {back}
-      <Text accessibilityRole="header" accessibilityLabel={title} numberOfLines={2}
-        style={[styles.pageTitle, compact && styles.compactPageTitle, compactBack && styles.pageTitleLeft]}>
-        {title}
-      </Text>
-    </View>
-    {roleLabel && <Pressable accessibilityRole="button" accessibilityLabel={'Trocar de perfil. Perfil ativo: ' + roleLabel}
-      onPress={switchRole} style={({ pressed }) => [styles.roleButton, compact && styles.compactRoleButton, pressed && ui.pressed]}>
-      <Text numberOfLines={1} style={[styles.roleLabel, compact && styles.compactRoleLabel]}>{roleLabel}</Text>
-      <Icon name="chevron-down" size={compact ? 15 : 18} tint={color.green} />
-    </Pressable>}
+function NavigationGlass({ target, radius }: { target: BlurViewProps['blurTarget']; radius: number }) {
+  return <View pointerEvents="none" style={[styles.glassSurface, { borderRadius: radius }]}>
+    <BlurView blurTarget={target} blurMethod="dimezisBlurViewSdk31Plus" intensity={26} style={StyleSheet.absoluteFill} />
+    <View style={styles.glassTint} />
   </View>;
 }
 
-function SplashScreen() {
+function PageHeader({ title, compact, backdrop, onHeightChange }: {
+  title: string; compact: boolean;
+  backdrop: BlurViewProps['blurTarget']; onHeightChange: (height: number) => void;
+}) {
+  return <View testID="page-header" style={[styles.pageHeader, compact && styles.compactPageHeader]}
+    onLayout={event => onHeightChange(event.nativeEvent.layout.height)}>
+    <HeaderBackdrop target={backdrop} style={styles.headerBackdrop} />
+    <Text allowFontScaling={false} style={[styles.brand, styles.headerText, compact && styles.compactBrand]}>
+      Coma<Text style={styles.brandAccent}>Bem</Text>
+    </Text>
+    <View style={styles.pageTitleGroup}>
+      <Text accessibilityRole="header" accessibilityLabel={title} numberOfLines={2}
+        style={[styles.pageTitle, styles.headerText, compact && styles.compactPageTitle]}>
+        {title}
+      </Text>
+    </View>
+  </View>;
+}
+
+function WelcomeLanguage({ saving, choose }: { saving?: Language; choose: (language: Language) => Promise<void> }) {
+  return <View style={styles.welcome}>
+    <Image source={require('./assets/comabem-artwork.png')} resizeMode="contain" accessibilityLabel="ComaBem" style={styles.splashLogo} />
+    <View style={styles.welcomeCopy}>
+      <Text accessibilityRole="header" accessibilityLanguage="pt-BR" style={[ui.heading, styles.welcomeText]}>Escolha seu idioma</Text>
+      <Text accessibilityLanguage="en" style={[ui.body, styles.welcomeText]}>Choose your language</Text>
+    </View>
+    <View style={styles.languageOptions}>
+      {languages.map(option => <Button key={option.id} variant={option.id === 'pt-BR' ? 'primary' : 'secondary'}
+        busy={saving === option.id} disabled={!!saving} onPress={() => void choose(option.id)}>{option.label}</Button>)}
+    </View>
+  </View>;
+}
+
+function SplashScreen({ loadingPreference = false }: { loadingPreference?: boolean }) {
   return <View style={styles.splash}>
     <View style={styles.splashBlue} />
     <View style={styles.splashOrange} />
     <Image source={require('./assets/comabem-artwork.png')} resizeMode="contain" accessibilityLabel="ComaBem" style={styles.splashLogo} />
-    <Text style={styles.splashTitle}>Descubra o melhor das feiras perto de você</Text>
+    {!loadingPreference && <Text style={styles.splashTitle}>{t('Descubra o melhor das feiras perto de você')}</Text>}
     <ActivityIndicator color={color.green} size="large" />
   </View>;
 }
 
-function RolePicker({ current, selected, cityChanged }: { current?: AccountRole; selected: (role: AccountRole, city?: City) => void; cityChanged?: (city?: City) => void }) {
+function RolePicker({ current, signupLanguage, savedLanguage, selected, cityChanged }: {
+  current?: AccountRole; signupLanguage?: Language; savedLanguage?: Language;
+  selected: (role: AccountRole, city?: City) => void; cityChanged?: (city?: City) => void;
+}) {
 
-  const [city, setCity] = useState<City>();
+  const [city, setCity] = useState<City | undefined>(() => defaultCityForLanguage());
   const [name, setName] = useState('');
 
   const [phone, setPhone] = useState('');
@@ -562,7 +728,7 @@ function RolePicker({ current, selected, cityChanged }: { current?: AccountRole;
 
     api.accountProfile().then(profile => {
 
-      if (active) { setName(profile.name ?? ''); setPhone(profile.phone ?? ''); setCity(profile.city ?? undefined); }
+      if (active) { setName(profile.name ?? ''); setPhone(profile.phone ?? ''); setCity(profile.city ?? defaultCityForLanguage()); }
 
     }).catch(() => {});
 
@@ -595,15 +761,19 @@ function RolePicker({ current, selected, cityChanged }: { current?: AccountRole;
 
     if (pending || savingCity) return;
 
-    const normalized = normalizePhone(phone);
+    const normalized = normalizeCircuitoPhone(phone, cityCountry(city));
 
-    if (name.trim().length < 2 || !normalized) return setError('Informe seu nome e telefone brasileiro com DDD.');
+    if (name.trim().length < 2 || !normalized) return setError(t('Informe seu nome e um telefone válido com código de área.'));
 
     setPending(role);
 
     setError('');
 
-    try { await api.saveAccountProfile(role, name.trim(), normalized, city); selected(role, city); }
+    try {
+      if (signupLanguage && signupLanguage !== savedLanguage) await api.saveAccountLanguage(signupLanguage);
+      await api.saveAccountProfile(role, name.trim(), normalized, city);
+      selected(role, city);
+    }
 
     catch (failure) { setError(errorMessage(failure)); }
 
@@ -615,27 +785,27 @@ function RolePicker({ current, selected, cityChanged }: { current?: AccountRole;
 
     {!current && <View style={styles.authHero}>
       <View style={styles.authLogoWrap}><Image source={require('./assets/comabem-artwork.png')} resizeMode="contain" accessibilityLabel="ComaBem" style={styles.authLogo} /></View>
-      <Text accessibilityRole="header" style={[ui.heading, { textAlign: 'center' }]}>Como você quer usar o ComaBem?</Text>
-      <Text style={[ui.body, { textAlign: 'center' }]}>Feiras, sabores e oportunidades em um só lugar.</Text>
+      <Text accessibilityRole="header" style={[ui.heading, { textAlign: 'center' }]}>{t('Como você quer usar o ComaBem?')}</Text>
+      <Text style={[ui.body, { textAlign: 'center' }]}>{t('Feiras, sabores e oportunidades em um só lugar.')}</Text>
     </View>}
 
-    <Text style={ui.body}>Você pode trocar de perfil no topo da tela.</Text>
+    {!current && <Text style={ui.body}>{t('Você pode trocar de perfil em Minha conta.')}</Text>}
 
-    <Field label="Seu nome" icon="account-outline" value={name} onChangeText={setName} />
+    <Field label={t('Seu nome')} icon="account-outline" value={name} onChangeText={setName} />
 
-    <PhoneField value={phone} onChange={setPhone} />
+    <PhoneField value={phone} city={city} onChange={setPhone} />
     <CityField city={city} optional onChange={next => void changeDefaultCity(next)} />
-    {savingCity && <Text accessibilityLiveRegion="polite" style={ui.small}>Salvando cidade...</Text>}
-    {citySaved && <Text accessibilityLiveRegion="polite" style={ui.small}>Cidade padrão salva.</Text>}
+    {savingCity && <Text accessibilityLiveRegion="polite" style={ui.small}>{t('Salvando cidade...')}</Text>}
+    {citySaved && <Text accessibilityLiveRegion="polite" style={ui.small}>{t('Cidade padrão salva.')}</Text>}
 
-    <SectionHeading>Perfil de acesso</SectionHeading>
+    <SectionHeading>{t('Perfil de acesso')}</SectionHeading>
     {roles.map(item => <Panel key={item.id}>
 
       <Button icon={item.icon} variant={item.id === current ? 'primary' : 'secondary'} busy={pending === item.id}
 
-        disabled={!!pending || savingCity} onPress={() => void choose(item.id)}>{item.label}</Button>
+        disabled={!!pending || savingCity} onPress={() => void choose(item.id)}>{t(item.label)}</Button>
 
-      <Text style={ui.body}>{item.description}</Text>
+      <Text style={ui.body}>{t(item.description)}</Text>
 
     </Panel>)}
 
@@ -646,29 +816,62 @@ function RolePicker({ current, selected, cityChanged }: { current?: AccountRole;
 }
 
 function Login({ close }: { close: () => void }) {
-  const [busy, setBusy] = useState(false);
+  type Method = 'apple' | 'google' | 'email' | BostonQaRole;
+  const [pending, setPending] = useState<Method>();
+  const [showEmail, setShowEmail] = useState(false);
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const passwordInput = useRef<ComponentRef<typeof TextInput>>(null);
   const [error, setError] = useState('');
+  const busy = !!pending;
+  const canSignInWithEmail = !!email.trim() && !!password;
 
-  async function google() {
-    if (busy) return;
-    setBusy(true); setError('');
+  async function signIn(method: Method = 'google') {
+    if (busy || (method === 'email' && !canSignInWithEmail)) return;
+    setPending(method); setError('');
     try {
-      await api.signInWithGoogle();
-      if (Platform.OS === 'android') close();
+      if (method === 'google') await api.signInWithGoogle();
+      else if (method === 'apple') await api.signInWithApple();
+      else if (method === 'email') await api.signInWithEmail(email, password);
+      else await api.signInToBostonQa(method);
+      if (method !== 'google' || Platform.OS !== 'web') close();
     }
     catch (failure) { setError(errorMessage(failure)); }
-    finally { setBusy(false); }
+    finally { setPending(undefined); }
   }
 
-  return <Sheet title="Entrar no ComaBem" onClose={() => { if (!busy) close(); }}>
-    <View style={styles.loginBrand}>
-      <Image source={require('./assets/comabem-artwork.png')} resizeMode="contain" accessibilityLabel="ComaBem" style={styles.loginLogo} />
-      <Text style={ui.body}>Descubra o que está acontecendo nas feiras perto de você.</Text>
-    </View>
-    {googleLoginEnabled ? <>
-      <Text style={ui.body}>Use sua conta Google para entrar ou criar uma conta no ComaBem.</Text>
-      <Button variant="secondary" icon="google" busy={busy} onPress={() => void google()}>Continuar com Google</Button>
-    </> : <Text style={ui.body}>Entre com Google na versão web do ComaBem.</Text>}
+  return <Sheet title={t('Entrar no ComaBem')} onClose={() => { if (!busy) close(); }}
+    contentKey={showEmail ? 'email' : 'options'} adjustForKeyboard={showEmail}>
+    {showEmail ? <>
+      <Field label={t('E-mail')} icon="email-outline" keyboardType="email-address" autoComplete="username"
+        autoCapitalize="none" autoCorrect={false} editable={!busy} value={email} onChangeText={setEmail}
+        returnKeyType="next" submitBehavior="submit" onSubmitEditing={() => passwordInput.current?.focus()} />
+      <Field label={t('Senha')} icon="lock-outline" secureTextEntry autoComplete="current-password"
+        inputRef={passwordInput} autoCapitalize="none" autoCorrect={false} editable={!busy} value={password} onChangeText={setPassword}
+        returnKeyType="go" onSubmitEditing={() => void signIn('email')} />
+      <Button busy={pending === 'email'} disabled={busy || !canSignInWithEmail}
+        onPress={() => void signIn('email')}>{t('Entrar com e-mail')}</Button>
+      <Button variant="secondary" disabled={busy}
+        onPress={() => { setError(''); setShowEmail(false); }}>{t('Outras opções de login')}</Button>
+    </> : <>
+      <View style={styles.loginBrand}>
+        <Image source={require('./assets/comabem-artwork.png')} resizeMode="contain" accessibilityLabel="ComaBem" style={styles.loginLogo} />
+        <Text style={ui.body}>{t('Descubra o que está acontecendo nas feiras perto de você.')}</Text>
+      </View>
+      {googleLoginEnabled ? <>
+        <Text style={ui.body}>{t('Escolha como entrar ou criar sua conta.')}</Text>
+        <AppleSignInButton disabled={busy} onPress={() => void signIn('apple')} />
+        <Button variant="secondary" icon="google" busy={pending === 'google'} disabled={busy} onPress={() => void signIn()}>{t('Continuar com Google')}</Button>
+      </> : <Text style={ui.body}>{t('Entre com Google na versão web do ComaBem.')}</Text>}
+      <Button variant="secondary" icon="email-outline" disabled={busy}
+        onPress={() => { setError(''); setShowEmail(true); }}>{t('Usar e-mail e senha')}</Button>
+      {bostonQaEnabled && <>
+        <SectionHeading>{t('Testes de Boston')}</SectionHeading>
+        <Button variant="secondary" disabled={busy} onPress={() => void signIn('organizer')}>{t('Organizador de teste')}</Button>
+        <Button variant="secondary" disabled={busy} onPress={() => void signIn('vendor')}>{t('Expositor de teste')}</Button>
+        <Button variant="secondary" disabled={busy} onPress={() => void signIn('visitor-0')}>{t('Consumidor de teste')}</Button>
+      </>}
+    </>}
     <ErrorText>{error}</ErrorText>
   </Sheet>;
 }
@@ -691,15 +894,15 @@ function DeleteAccount({ close, deleted }: { close: () => void; deleted: () => v
 
   }
 
-  return <Sheet title="Excluir sua conta?" onClose={() => { if (!busy) close(); }}>
+  return <Sheet title={t('Excluir sua conta?')} onClose={() => { if (!busy) close(); }}>
 
-    <Text style={ui.body}>Sua conta, feiras, cadastros e participações serão excluídos permanentemente.</Text>
+    <Text style={ui.body}>{t('Sua conta, feiras, cadastros e participações serão excluídos permanentemente.')}</Text>
 
     <ErrorText>{error}</ErrorText>
 
-    <Button variant="danger" busy={busy} onPress={() => void remove()}>Confirmar exclusão</Button>
+    <Button variant="danger" busy={busy} onPress={() => void remove()}>{t('Confirmar exclusão')}</Button>
 
-    <Button variant="secondary" disabled={busy} onPress={close}>Cancelar</Button>
+    <Button variant="secondary" disabled={busy} onPress={close}>{t('Cancelar')}</Button>
 
   </Sheet>;
 
@@ -707,42 +910,44 @@ function DeleteAccount({ close, deleted }: { close: () => void; deleted: () => v
 
 const styles = StyleSheet.create({
 
-  safe: { flex: 1, backgroundColor: color.paper },
+  safe: { flex: 1, backgroundColor: color.white },
 
   flex: { flex: 1 },
 
 
-  roleBar: { width: '100%', maxWidth: 760, alignSelf: 'center', flexDirection: 'row', alignItems: 'center',
-    gap: 12, paddingHorizontal: 16, paddingVertical: 6, minHeight: 57, backgroundColor: color.white,
-    borderBottomWidth: 1, borderBottomColor: color.border },
-  compactRoleBar: { gap: 7, paddingHorizontal: 10 },
+  headerOverlay: { position: 'absolute', top: 0, left: 0, right: 0, zIndex: 2 },
+  headerBackdrop: { ...StyleSheet.absoluteFill, bottom: -30 },
+  pageHeader: { width: '100%', maxWidth: 760, alignSelf: 'center', flexDirection: 'row', alignItems: 'center',
+    gap: 12, paddingHorizontal: layout.pagePadding, paddingVertical: 6, minHeight: headerMinHeight },
+  headerText: { textShadowColor: 'rgba(255, 250, 247, 0.9)', textShadowOffset: { width: 0, height: 0 }, textShadowRadius: 5 },
+  compactPageHeader: { gap: 7, paddingHorizontal: layout.compactPagePadding },
   brand: { fontSize: 21, fontWeight: '900', color: color.ink, letterSpacing: -0.8, flexShrink: 0 },
   compactBrand: { fontSize: 18 },
   brandAccent: { color: color.green },
   pageTitleGroup: { flex: 1, minWidth: 0, flexDirection: 'row', gap: 8, alignItems: 'center', justifyContent: 'center' },
-  pageTitleLeading: { justifyContent: 'flex-start' },
   pageTitle: { minWidth: 0, flexShrink: 1, fontSize: 21, lineHeight: 25, fontWeight: '800', color: color.ink, textAlign: 'center' },
   compactPageTitle: { fontSize: 17, lineHeight: 21 },
-  pageTitleLeft: { textAlign: 'left' },
-  roleButton: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', minHeight: 44, gap: 6,
-    maxWidth: '42%', paddingHorizontal: 12, borderRadius: 12, backgroundColor: color.light },
-  compactRoleButton: { paddingHorizontal: 8, gap: 4 },
-  roleLabel: { color: color.green, fontWeight: '700', flexShrink: 1 },
-  compactRoleLabel: { fontSize: 12 },
 
-  content: { width: '100%', maxWidth: 760, alignSelf: 'center', paddingHorizontal: 16, paddingTop: 10, paddingBottom: 30, gap: 14 },
+  content: { width: '100%', maxWidth: 760, alignSelf: 'center', paddingBottom: 30, gap: 14 },
+  profileContent: { gap: 0 },
+  // React Native and React Native Web render the sticky header at z-index 10.
+  profileForeground: { marginTop: -30, zIndex: 11 },
+  backOverlay: { position: 'absolute', left: 0, right: 0, alignItems: 'center', zIndex: 1 },
+  backRail: { width: '100%', maxWidth: 760, alignItems: 'flex-start' },
+  backButton: { width: backButtonSize, height: backButtonSize, borderRadius: backButtonSize / 2,
+    alignItems: 'center', justifyContent: 'center' },
+  summaryBesideBack: { minHeight: backButtonSize, paddingLeft: backButtonSize + 12, justifyContent: 'center' },
 
-  nav: { borderTopWidth: 1, borderColor: color.border, backgroundColor: color.white, alignSelf: 'center', width: '100%',
-
-    maxWidth: 760, flexDirection: 'row', paddingTop: 7, paddingBottom: 9, shadowColor: color.ink,
-    shadowOffset: { width: 0, height: -4 }, shadowOpacity: 0.07, shadowRadius: 12, elevation: 8 },
-
-  navItem: { flex: 1, alignItems: 'center', justifyContent: 'center', minHeight: 58, paddingHorizontal: 2, gap: 2 },
-
-  navIcon: { minWidth: 42, minHeight: 30, alignItems: 'center', justifyContent: 'center', borderRadius: 16 },
-  navIconActive: { backgroundColor: color.light },
-
-  navLabel: { color: color.muted, textAlign: 'center', fontSize: 12, lineHeight: 15, fontWeight: '600' },
+  navPosition: { position: 'absolute', left: layout.compactPagePadding, right: layout.compactPagePadding, bottom: navBottom, alignItems: 'center' },
+  nav: { width: '100%', maxWidth: 460, flexDirection: 'row', gap: 3, padding: 4, borderRadius: 30 },
+  glassShadow: { boxShadow: '0 4px 16px rgba(23, 23, 23, 0.11)' },
+  glassSurface: { ...StyleSheet.absoluteFill, overflow: 'hidden' },
+  glassTint: { ...StyleSheet.absoluteFill, backgroundColor: 'rgba(255, 250, 247, 0.15)' },
+  navItem: { flex: 1, minWidth: 0, minHeight: 54, alignItems: 'center', justifyContent: 'center',
+    paddingHorizontal: 3, paddingVertical: 4, gap: 3, borderRadius: 26 },
+  navItemActive: { backgroundColor: 'rgba(255, 199, 165, 0.28)' },
+  navLabel: { color: color.ink, textAlign: 'center', fontSize: 12, lineHeight: 15, fontWeight: '600' },
+  navLabelActive: { color: color.green, fontWeight: '800' },
 
   notice: { backgroundColor: color.light, color: color.green, padding: 14, borderRadius: 16, fontWeight: '700', borderWidth: 1, borderColor: '#D6E8DC' },
   splash: { minHeight: 560, alignItems: 'center', justifyContent: 'center', gap: 18, overflow: 'hidden', position: 'relative' },
@@ -751,6 +956,11 @@ const styles = StyleSheet.create({
   splashBlue: { position: 'absolute', width: 240, height: 240, borderRadius: 120, backgroundColor: color.green, top: -135, left: -100 },
   splashOrange: { position: 'absolute', width: 210, height: 210, borderRadius: 105, backgroundColor: color.orange, bottom: -120, right: -80 },
   authHero: { alignItems: 'center', gap: 8, paddingVertical: 12 },
+  welcome: { width: '100%', maxWidth: 360, alignSelf: 'center', alignItems: 'center', paddingVertical: 38, gap: 24 },
+  welcomeCopy: { gap: 6 },
+  welcomeText: { textAlign: 'center' },
+  languageOptions: { alignSelf: 'stretch', gap: 10 },
+  accountLanguageOptions: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   authLogoWrap: { width: 126, height: 126, borderRadius: 34, backgroundColor: '#FFF1C9', alignItems: 'center', justifyContent: 'center' },
   authLogo: { width: 112, height: 112 },
   loginBrand: { alignItems: 'center', gap: 6, paddingBottom: 4 },

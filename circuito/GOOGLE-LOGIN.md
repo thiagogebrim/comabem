@@ -12,12 +12,13 @@
 
 No Gmail inbox permission is requested. Google accounts can use Gmail or other email addresses. Passwords stay with Google. No app-side email code is sent for this login method.
 
-## Android APK preview
+## Android and iPhone previews
 
-1. Add the exact redirect URL **app.circuito.feiras://auth/callback** in the hosted ComaBem project's Supabase Authentication URL configuration. Google returns first to the existing hosted Supabase callback, and Supabase then opens ComaBem on Android.
+1. Add the exact redirect URL **app.circuito.feiras://auth/callback** in the hosted ComaBem project's Supabase Authentication URL configuration. Google returns first to the existing hosted Supabase callback, and Supabase then opens ComaBem on iPhone or Android.
 2. Set the hosted `EXPO_PUBLIC_CIRCUITO_SUPABASE_URL` and `EXPO_PUBLIC_CIRCUITO_SUPABASE_PUBLISHABLE_KEY` for the Expo project's **preview** environment.
-3. Sign in to Expo and run `npx eas-cli@latest build --platform android --profile preview` from the app repository. Install the signed APK from its Expo build page.
-4. Test Google sign-in on the installed app, including cancellation and reopening the app after sign-in. The app uses the same Google accounts and data as the hosted website.
+3. For Android, run `npx eas-cli@latest build --platform android --profile preview` and install the signed APK from its Expo build page.
+4. For iPhone, use the Apple Developer Program team that owns `app.circuito.feiras`. Register the test iPhone with `npx eas-cli@latest device:create`, then run `npx eas-cli@latest build --platform ios --profile preview` and open its install link on the registered iPhone.
+5. Test Google sign-in on both installed apps, including cancellation and reopening the app after sign-in. The app uses the same Google accounts and data as the hosted website.
 
 ## Local development
 
@@ -25,7 +26,7 @@ Google login is enabled for the local database at http://127.0.0.1:56321. Open t
 
 Credentials are read from circuito/supabase/.env (ignored by Git): COMABEM_GOOGLE_CLIENT_ID and COMABEM_GOOGLE_CLIENT_SECRET. Never put the secret in an EXPO_PUBLIC variable. Restart local Supabase after changing the provider configuration; regular stop/start preserves local data. EXPO_PUBLIC_CIRCUITO_GOOGLE_AUTH=1 in .env.local exposes the Google button alongside local Mailpit code login. Local sign-ins create or link accounts in the local database only; hosted registrations remain separate.
 
-The browser-specific PKCE options and redirects live in src/circuito-oauth.web.ts. Android opens its browser session and exchanges the callback code in src/circuito-oauth.android.ts.
+The browser-specific PKCE options and redirects live in src/circuito-oauth.web.ts. iPhone and Android open their native browser sessions and exchange the callback code in src/circuito-oauth.native.ts.
 
 References:
 - https://supabase.com/docs/guides/auth/social-sign-in/auth-google

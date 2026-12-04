@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import { PGlite } from '@electric-sql/pglite';
 
 const project = new URL('../circuito/supabase/migrations/', import.meta.url);
-const [owner, firstVendor, secondVendor, outsider, unverified] = [11, 12, 13, 14, 15]
+const [owner, firstVendor, secondVendor, outsider, unverified, moderator] = [11, 12, 13, 14, 15, 16]
   .map(value => '00000000-0000-4000-8000-0000000000' + value);
 
 test('Circuito enforces dates, participation privacy, capacity and ratings', async () => {
@@ -12,25 +12,39 @@ test('Circuito enforces dates, participation privacy, capacity and ratings', asy
   await db.exec(`
     create role anon;
     create role authenticated;
+    create role supabase_auth_admin;
+    create role service_role;
     create schema auth;
     create table auth.users (id uuid primary key, email_confirmed_at timestamptz, created_at timestamptz default now());
     create function auth.uid() returns uuid language sql stable as $$
       select nullif(current_setting('request.jwt.claim.sub', true),'')::uuid
     $$;
   `);
-  await db.query('insert into auth.users values ($1,now()),($2,now()),($3,now()),($4,now()),($5,null)',
-    [owner, firstVendor, secondVendor, outsider, unverified]);
+  await db.query('insert into auth.users values ($1,now()),($2,now()),($3,now()),($4,now()),($5,null),($6,now())',
+    [owner, firstVendor, secondVendor, outsider, unverified, moderator]);
   for (const name of (await readdir(project)).filter(name => name.endsWith('.sql')).sort()) {
     await db.exec(await readFile(new URL(name, project), 'utf8'));
   }
   const value = async (sql, args) => (await db.query(sql, args)).rows[0]?.value;
+  await db.query('insert into circuito.moderators(user_id) values ($1)', [moderator]);
+  const signUp = provider => value('select public.circuito_before_user_created($1::jsonb) value', [
+    JSON.stringify({ user: { app_metadata: { provider } } }),
+  ]);
+  await db.exec('set role supabase_auth_admin');
+  assert.equal((await signUp('email')).error.http_code, 403);
+  assert.deepEqual(await signUp('google'), {});
+  assert.deepEqual(await signUp('apple'), {});
+  await db.exec('set role anon');
+  await assert.rejects(signUp('email'), /permission denied/);
+  await db.exec('reset role');
+
   async function as(id = null, mode = id === owner ? 'admin' : id === outsider ? 'consumer' : 'vendor') {
     await db.exec('reset role; set role ' + (id ? 'authenticated' : 'anon'));
     await value("select set_config('request.jwt.claim.sub',$1,false) value", [id ?? '']);
     if (id && id !== unverified && mode) await value('select public.circuito_select_role($1) value', [mode]);
   }
-  const profile = (kind, fields) => value('select public.circuito_save_profile($1,null,$2::jsonb) value', [
-    kind, JSON.stringify({ category: 'food', city_id: 3550308, phone: '5511912345678', published: true, owner_name: 'Pessoa Responsável', ...fields }),
+  const profile = (kind, fields, id = null) => value('select public.circuito_save_profile($1,$2,$3::jsonb) value', [
+    kind, id, JSON.stringify({ category: 'food', city_id: 3550308, phone: '5511912345678', published: true, owner_name: 'Pessoa Responsável', ...fields }),
   ]);
   const marketDetails = id => value('select public.circuito_market($1) value', [id]);
   const vendorDetails = id => value('select public.circuito_vendor($1) value', [id]);
@@ -59,11 +73,25 @@ test('Circuito enforces dates, participation privacy, capacity and ratings', asy
   await as(unverified);
   await assert.rejects(profile('market', { name: 'Sem confirmação' }), /account_unavailable/);
   await as(owner);
-  const market = await profile('market', { name: 'Feira de Teste', address: 'Rua da Feira 100', lat: -23.55, lng: -46.63 });
+  const marketFields = { name: 'Feira de Teste', address: 'Rua da Feira 100', lat: -23.55, lng: -46.63 };
+  const market = await profile('market', marketFields);
+  assert.equal((await marketDetails(market)).published, true);
+  assert.equal((await marketDetails(market)).review_ticket, null);
+  await assert.rejects(value('select public.circuito_moderation_queue() value'), /moderator_required/);
+  await assert.rejects(value('select public.circuito_apple_authorization($1) value', [owner]), /permission denied/);
+  await as();
+  assert.equal((await marketDetails(market)).id, market);
+  await as(moderator);
+  const queue = await value('select public.circuito_moderation_queue() value');
+  assert.deepEqual(queue.profiles, []);
+  assert.deepEqual(queue.reports, []);
+  await as(owner);
   await assert.rejects(profile('vendor', { name: 'Modo incorreto' }), /role_required/);
   await as(owner, 'vendor');
   const ownVendor = await profile('vendor', { name: 'Expositor do Organizador' });
   assert.equal((await value('select public.circuito_mine() value')).vendors[0].id, ownVendor);
+  assert.equal((await vendorDetails(ownVendor)).published, true);
+  assert.equal((await vendorDetails(ownVendor)).review_ticket, null);
   await as(owner);
   await value("select public.circuito_save_schedule($1,$2::integer[],$3::date,$4::date,'09:00','18:00') value",
     [market, [days.weekday], days.start, days.next]);
@@ -439,4 +467,58 @@ test('Circuito enforces dates, participation privacy, capacity and ratings', asy
   await as(firstVendor);
   await assert.rejects(registerMarket(weeklyRegistration), /role_required/);
 
+  const boston = 102507000;
+  await db.exec('reset role');
+  assert.equal(await value('select circuito.zone($1) value', [boston]), 'America/New_York');
+  await as(owner);
+  const account = await value("select public.circuito_save_account_profile('admin','Boston Organizer','16175550100',$1) value", [boston]);
+  assert.equal(account.city.name, 'Boston');
+  const bostonMarket = await profile('market', { name: 'Boston QA Market', address: '100 Hanover Street',
+    city_id: boston, phone: '16175550100', lat: 42.36208, lng: -71.05788 });
+  await dateEdit(bostonMarket, null, days.start);
+  await as();
+  const bostonResults = await value('select public.circuito_markets($1) value', [boston]);
+  assert.deepEqual(bostonResults.map(item => item.id), [bostonMarket]);
+
+  await as(outsider);
+  await value("select public.circuito_report('market',$1,'Denúncia para revisão') value", [market]);
+  await value("select public.circuito_block_profile('market',$1) value", [market]);
+  assert.equal(await marketDetails(market), null);
+  const blocked = await value('select public.circuito_blocked_profiles() value');
+  assert.equal(blocked.length, 1);
+  await as(firstVendor);
+  await value('select public.circuito_unblock_profile($1) value', [blocked[0].id]);
+  await as(outsider);
+  assert.equal(await marketDetails(market), null);
+  await value('select public.circuito_unblock_profile($1) value', [blocked[0].id]);
+  assert.equal((await marketDetails(market)).id, market);
+  await as(moderator);
+  const report = (await value('select public.circuito_moderation_queue() value')).reports
+    .find(item => item.reason === 'Denúncia para revisão');
+  assert.equal(report.profile.id, market);
+  await value("select public.circuito_resolve_report($1,'remove') value", [report.id]);
+  await as(owner);
+  assert.equal((await marketDetails(market)).review_rejected, true);
+  await profile('market', marketFields, market);
+  assert.equal((await marketDetails(market)).published, false);
+  assert.equal((await marketDetails(market)).review_ticket, null);
+  await profile('market', { ...marketFields, description: 'Perfil corrigido' }, market);
+  const correction = await marketDetails(market);
+  assert.equal(correction.published, false);
+  assert.ok(correction.review_ticket);
+  await as(moderator);
+  assert.ok((await value('select public.circuito_moderation_queue() value')).profiles.some(item => item.id === market));
+  await value("select public.circuito_review_profile('market',$1,$2,true) value", [market, correction.review_ticket]);
+  await as(outsider);
+  assert.equal((await marketDetails(market)).published, true);
+  await value("select public.circuito_report('market',$1,'Denúncia para suspensão') value", [market]);
+  await as(moderator);
+  const suspension = (await value('select public.circuito_moderation_queue() value')).reports
+    .find(item => item.reason === 'Denúncia para suspensão');
+  await value("select public.circuito_resolve_report($1,'suspend') value", [suspension.id]);
+  await as();
+  assert.equal(await marketDetails(market), null);
+  await db.exec('reset role; set role authenticated');
+  await value("select set_config('request.jwt.claim.sub',$1,false) value", [owner]);
+  await assert.rejects(value('select public.circuito_mine() value'), /account_suspended/);
 });

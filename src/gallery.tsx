@@ -1,3 +1,4 @@
+import { t } from './circuito-language';
 import { useRef, useState } from 'react';
 import { FlatList, Image, Modal, Text, View, useWindowDimensions } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -17,19 +18,19 @@ export function PhotoGallery({ photos, initialIndex, close }: {
   return <Modal visible animationType="fade" onRequestClose={close} presentationStyle="fullScreen">
     <SafeAreaView style={{ flex: 1, backgroundColor: '#111' }}>
       <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', padding: 12 }}>
-        <Text accessibilityLiveRegion="polite" style={[ui.body, { color: '#fff' }]}>Foto {index + 1} de {photos.length}</Text>
-        <IconButton name="close" label="Fechar galeria" onPress={close} />
+        <Text accessibilityLiveRegion="polite" style={[ui.body, { color: '#fff' }]}>{t('Foto {0} de {1}', index + 1, photos.length)}</Text>
+        <IconButton name="close" label={t('Fechar galeria')} onPress={close} />
       </View>
       <FlatList key={width} ref={list} data={photos} horizontal pagingEnabled initialScrollIndex={index}
         style={{ flex: 1 }} showsHorizontalScrollIndicator={false} keyExtractor={(_, i) => String(i)}
         getItemLayout={(_, i) => ({ length: width, offset: width * i, index: i })}
         onMomentumScrollEnd={event => setIndex(Math.max(0, Math.min(photos.length - 1, Math.round(event.nativeEvent.contentOffset.x / width))))}
         renderItem={({ item, index: photoIndex }) => <View style={{ width, height: Math.max(160, height - 180), justifyContent: 'center' }}>
-          <Image accessibilityLabel={'Foto ' + (photoIndex + 1)} source={{ uri: photoUri(item) }} resizeMode="contain" style={{ width: '100%', height: '100%' }} />
+          <Image accessibilityLabel={t('Foto ') + (photoIndex + 1)} source={{ uri: photoUri(item) }} resizeMode="contain" style={{ width: '100%', height: '100%' }} />
         </View>} />
       <View style={{ flexDirection: 'row', justifyContent: 'center', gap: 20, padding: 16 }}>
-        <IconButton name="chevron-left" label="Foto anterior" disabled={index === 0} onPress={() => go(index - 1)} />
-        <IconButton name="chevron-right" label="Próxima foto" disabled={index === photos.length - 1} onPress={() => go(index + 1)} />
+        <IconButton name="chevron-left" label={t('Foto anterior')} disabled={index === 0} onPress={() => go(index - 1)} />
+        <IconButton name="chevron-right" label={t('Próxima foto')} disabled={index === photos.length - 1} onPress={() => go(index + 1)} />
       </View>
     </SafeAreaView>
   </Modal>;

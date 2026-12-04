@@ -64,7 +64,10 @@ export const priceRates = [
   { key: 'hourly', label: 'Por hora' },
 ] as const;
 export type ListingStatus = 'published' | 'review' | 'hidden' | 'closed' | 'expired' | 'scheduled';
-export type City = { id: number; name: string; state: string };
+export type Country = 'BR' | 'US';
+export type City = { id: number; name: string; state: string; country?: Country };
+export const bostonCity: City = { id: 102507000, name: 'Boston', state: 'MA', country: 'US' };
+export const cityCountry = (city?: City | null): Country => city?.country ?? (city?.id === bostonCity.id ? 'US' : 'BR');
 export type Point = { lat: number; lng: number };
 export type Location = { cityId: number; address: string; point: Point | null };
 export type AvatarSource = 'photo' | 'upload' | 'instagram';
@@ -174,6 +177,20 @@ export function displayBrazilianPhone(value: string) {
   return phone ? '(' + phone.slice(2, 4) + ') ' + phone.slice(4, -4) + '-' + phone.slice(-4) : value;
 }
 
+export function normalizeCircuitoPhone(input: string, country: Country = 'BR') {
+  const digits = input.replace(/\D/g, '');
+  const northAmerican = country === 'US' && digits.length === 10 ? '1' + digits : digits;
+  if (/^1[2-9][0-9]{2}[2-9][0-9]{6}$/.test(northAmerican)) return northAmerican;
+  return country === 'US' && !/^55[0-9]{10,11}$/.test(digits) ? null : normalizePhone(input);
+}
+
+export function displayCircuitoPhone(value: string, country: Country = 'BR') {
+  const phone = normalizeCircuitoPhone(value, country);
+  return phone?.startsWith('1')
+    ? '+1 (' + phone.slice(1, 4) + ') ' + phone.slice(4, 7) + '-' + phone.slice(7)
+    : displayBrazilianPhone(value);
+}
+
 export function validPoint(point: Point) {
   return Number.isFinite(point.lat) && Number.isFinite(point.lng) &&
     point.lat >= -35 && point.lat <= 6 && point.lng >= -75 && point.lng <= -28;
@@ -234,7 +251,7 @@ export function dateLabel(ad: Listing) {
 }
 
 export function cityLabel(city: City) {
-  return city.name + ' · ' + city.state;
+  return city.name + ' · ' + city.state + (cityCountry(city) === 'US' ? ' · EUA' : '');
 }
 
 export function listingTitle(ad: Listing) {

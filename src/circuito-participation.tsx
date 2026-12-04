@@ -1,3 +1,4 @@
+import { displayDate, locale, t } from './circuito-language';
 import { useDefaultCity } from './circuito-preferences';
 import { useCallback, useState } from 'react';
 
@@ -7,15 +8,15 @@ import { api, errorMessage, type Category, type MarketDate, type Opening, type O
 
   type ParticipationFilter } from './circuito-api';
 
-import { categoryIcons, CategoryField, CategoryTags, CityField, dateAndTime, feeLabel, FormActions, NetworkState, openUrl, Panel, ProfileSummary, RatingSummary, styles as circuit,
+import { CardList, categoryIcons, CategoryField, CategoryTags, CityField, dateAndTime, feeLabel, FormActions, NetworkState, openUrl, Panel, ProfileSummary, RatingSummary, styles as circuit,
 
   today, useResource, type RenderPage } from './circuito-ui';
 
 import { DateField } from './calendar';
 
-import { cityLabel, displayDate, parsePrice, photoUri, type City } from './model';
+import { cityCountry, cityLabel, parsePrice, photoUri, type City } from './model';
 
-import { Button, Chip, Empty, ErrorText, Field, Icon, IconButton, PickerField, SectionHeading, Sheet, color, styles as ui } from './ui';
+import { Button, Chip, Empty, ErrorText, Field, Icon, PickerField, SectionHeading, Sheet, color, styles as ui } from './ui';
 
 const statuses: Record<Participation['status'], string> = {
 
@@ -25,7 +26,9 @@ const statuses: Record<Participation['status'], string> = {
 
 };
 
-const weekday = new Intl.DateTimeFormat('pt-BR', { weekday: 'long', timeZone: 'UTC' });
+function weekday(day: string) {
+  return new Intl.DateTimeFormat(locale(), { weekday: 'long', timeZone: 'UTC' }).format(new Date(day + 'T00:00:00Z'));
+}
 
 function defaultEndDate(start: string) {
   if (!start) return '';
@@ -57,9 +60,11 @@ export function OrganizerApprovals({ marketId, day, category, revision, onChange
     (item.day === day || item.scope_days.includes(day)) && (!category || item.category === category));
   return <>
     <NetworkState {...result} retry={result.reload} />
-    {entries?.length === 0 && <Text style={ui.body}>Nenhuma inscrição aguardando aprovação para esta data.</Text>}
-    {entries?.map(item => <ParticipationCard key={item.id} items={[item]} saved={onChange} openVendor={openVendor}
-      allowApproval marketContext openListing={() => openListing(item.series_id)} />)}
+    {entries?.length === 0 && <Text style={ui.body}>{t('Nenhuma inscrição aguardando aprovação para esta data.')}</Text>}
+    <CardList>
+      {entries?.map(item => <ParticipationCard key={item.id} items={[item]} saved={onChange} openVendor={openVendor}
+        allowApproval marketContext openListing={() => openListing(item.series_id)} />)}
+    </CardList>
   </>;
 }
 
@@ -100,7 +105,7 @@ export function ParticipationHub({ marketId, initialSection = 'entries', listing
   const defaultAdminMarket = !vendorMode && requestedSection === 'openings' ? marketOptions.value?.[0]?.id : undefined;
   const effectiveMarket = marketId ?? (filterMarket === undefined ? defaultAdminMarket : filterMarket ?? undefined);
   const [openingStatus, setOpeningStatus] = useState<'open' | 'closed'>('open');
-  const allMarketsLabel = vendorMode && requestedSection === 'openings' && filterCity ? `Todas as feiras em ${filterCity.name}` : 'Todas as feiras';
+  const allMarketsLabel = vendorMode && requestedSection === 'openings' && filterCity ? t('Todas as feiras em {0}', filterCity.name) : t('Todas as feiras');
   const visibleMarkets = (marketOptions.value ?? []).filter(item => !vendorMode || !filterCity || item.city_id === filterCity.id);
 
   const entryStatus = !listingId && requestedSection === 'entries' ? statusFilter : undefined;
@@ -182,8 +187,8 @@ export function ParticipationHub({ marketId, initialSection = 'entries', listing
   }
 
   if (vendorMode && !listingId && result.value?.can_view_openings === false) return renderPage(<>
-    <Empty title="Nenhum negócio cadastrado" body="Cadastre seu primeiro negócio para se inscrever nas feiras." />
-    <Button icon="plus" onPress={addVendor}>Cadastrar expositor</Button>
+    <Empty title={t('Nenhum negócio cadastrado')} body={t('Cadastre seu primeiro negócio para se inscrever nas feiras.')} />
+    <Button icon="plus" onPress={addVendor}>{t('Cadastrar expositor')}</Button>
   </>);
 
   return renderPage(<>
@@ -195,60 +200,53 @@ export function ParticipationHub({ marketId, initialSection = 'entries', listing
         <RatingSummary value={marketProfile.rating} />
         <Text style={ui.small}>{cityLabel(marketProfile.city)}</Text>
       </> : <>
-        <Text style={ui.label}>{marketOptions.value?.find(item => item.id === marketAdsId)?.name ?? 'Feira'}</Text>
+        <Text style={ui.label}>{marketOptions.value?.find(item => item.id === marketAdsId)?.name ?? t('Feira')}</Text>
         <NetworkState {...marketHeader} retry={marketHeader.reload} />
       </>}
     </Panel> : !listingId && marketId && <Text style={ui.body}>{marketOptions.value?.find(item => item.id === marketId)?.name}</Text>}
 
     {!listingId && vendorMode && !vendorMarketView && <View style={circuit.row}>
 
-      <Chip label="Buscar vagas" selected={requestedSection === 'openings'} onPress={() => switchSection('openings')} />
+      <Chip label={t('Buscar vagas')} selected={requestedSection === 'openings'} onPress={() => switchSection('openings')} />
 
-      <Chip label="Minhas inscrições" selected={requestedSection === 'entries'} onPress={() => switchSection('entries')} />
+      <Chip label={t('Minhas inscrições')} selected={requestedSection === 'entries'} onPress={() => switchSection('entries')} />
 
     </View>}
 
     {!listingId && !marketId && <>
-      <SectionHeading>Filtros</SectionHeading>
+      <SectionHeading>{t('Filtros')}</SectionHeading>
       {vendorMode && requestedSection === 'openings' && <CityField city={filterCity} optional onChange={city => { setFilterCity(city); setFilterMarket(undefined); setPage(0); }} />}
       <PickerField icon="storefront-outline" value={(marketOptions.value ?? []).find(item => item.id === effectiveMarket)?.name ?? allMarketsLabel}
         expanded={choosingMarket} onPress={() => setChoosingMarket(true)} />
       <NetworkState {...marketOptions} retry={marketOptions.reload} />
-      {choosingMarket && <Sheet title="Filtrar por feira" onClose={() => setChoosingMarket(false)}>
+      {choosingMarket && <Sheet title={t('Filtrar por feira')} onClose={() => setChoosingMarket(false)}>
         <Button variant="secondary" onPress={() => { setFilterMarket(null); setChoosingMarket(false); setPage(0); }}>{allMarketsLabel}</Button>
         {visibleMarkets.map(item => <Button key={item.id} variant="secondary" onPress={() => { setFilterMarket(item.id); setChoosingMarket(false); setPage(0); }}>{item.name}</Button>)}
       </Sheet>}
     </>}
 
-    {!listingId && section === 'openings' && <CategoryField optional allLabel="Todas as categorias" value={categoryFilter}
+    {!listingId && section === 'openings' && <CategoryField optional allLabel={t('Todas as categorias')} value={categoryFilter}
       onChange={value => { setCategoryFilter(value); setPage(0); }} />}
     <NetworkState {...result} retry={result.reload} />
-    {listingId && openings[0] && <>
-      <View style={participationStyles.detailSummary}>
-        <Text style={ui.sectionTitle}>{openings[0].title || openings[0].market}</Text>
-        <Text style={ui.small}>{openings[0].market} · {displayDate(listingDay ?? openings[0].day)}</Text>
-        <PendingApprovalTag count={openings[0].pending_approvals} />
-      </View>
-      <View style={circuit.row}>
-        <Chip label="Detalhes da vaga" selected={activeDetailTab === 'details'} onPress={() => setDetailTab('details')} />
-        <Chip label={`Inscrições (${new Set(entries.map(item => item.vendor_id)).size})`} selected={activeDetailTab === 'applications'} onPress={() => setDetailTab('applications')} />
-      </View>
-    </>}
+    {listingId && openings[0] && <View style={circuit.row}>
+      <Chip label={t('Detalhes da vaga')} selected={activeDetailTab === 'details'} onPress={() => setDetailTab('details')} />
+      <Chip label={t('Inscrições ({0})', new Set(entries.map(item => item.vendor_id)).size)} selected={activeDetailTab === 'applications'} onPress={() => setDetailTab('applications')} />
+    </View>}
 
     {!listingId && !vendorMode && section === 'openings' && <View style={circuit.row}>
-      <Chip label="Abertos" selected={openingStatus === 'open'} onPress={() => { setOpeningStatus('open'); setPage(0); }} />
-      <Chip label="Fechados" selected={openingStatus === 'closed'} onPress={() => { setOpeningStatus('closed'); setPage(0); }} />
+      <Chip label={t('Abertos')} selected={openingStatus === 'open'} onPress={() => { setOpeningStatus('open'); setPage(0); }} />
+      <Chip label={t('Fechados')} selected={openingStatus === 'closed'} onPress={() => { setOpeningStatus('closed'); setPage(0); }} />
     </View>}
 
     {result.value && (listingId ? activeDetailTab === 'details' : section === 'openings') && <>
 
       {!listingId && vendorMode && <>
 
-        <Text style={ui.body}>{marketId ? 'Selecione as duas datas para filtrar os anúncios desta feira.' :
+        <Text style={ui.body}>{marketId ? t('Selecione as duas datas para filtrar os anúncios desta feira.') :
 
-          'Selecione a data inicial e a data final para ver os anúncios.'}</Text>
+          t('Selecione a data inicial e a data final para ver os anúncios.')}</Text>
 
-        <DateField label="Data inicial" value={range.start} min={today()} onChange={start => {
+        <DateField label={t('Data inicial')} value={range.start} min={today()} onChange={start => {
 
           setRange(current => ({ start, end: !current.end || !current.start || current.end === defaultEndDate(current.start) || current.end < start ? defaultEndDate(start) : current.end }));
 
@@ -256,7 +254,7 @@ export function ParticipationHub({ marketId, initialSection = 'entries', listing
 
         }} />
 
-        <DateField label="Data final" value={range.end} min={range.start || today()}
+        <DateField label={t('Data final')} value={range.end} min={range.start || today()}
 
           onChange={end => { setRange(current => ({ ...current, end })); setPage(0); }} />
 
@@ -266,17 +264,17 @@ export function ParticipationHub({ marketId, initialSection = 'entries', listing
 
           setPage(0);
 
-        }}>Limpar filtro de datas</Button>}
+        }}>{t('Limpar filtro de datas')}</Button>}
 
       </>}
 
-      {showOpeningResults && openings.length === 0 && <Text style={ui.body}>{listingId ? 'Vaga indisponível.' :
+      {showOpeningResults && openings.length === 0 && <Text style={ui.body}>{listingId ? t('Vaga indisponível.') :
 
-        rangeReady ? 'Nenhum anúncio aberto no período selecionado.' :
+        rangeReady ? t('Nenhum anúncio aberto no período selecionado.') :
 
-        'Esta feira não está recebendo inscrições para novas vagas.'}</Text>}
+        t('Esta feira não está recebendo inscrições para novas vagas.')}</Text>}
 
-      {showOpeningResults && openings.map(opening => {
+      {showOpeningResults && <CardList>{openings.map(opening => {
 
         const canManage = opening.owned && !opening.removed && !opening.ended && opening.state !== 'filled';
 
@@ -289,37 +287,37 @@ export function ParticipationHub({ marketId, initialSection = 'entries', listing
             <Icon name={opening.category === 'any' ? 'shape-outline' : categoryIcons[opening.category]} size={34} tint={color.green} />
           </View></View>)}
 
-        {!listingId && <Text accessibilityRole="header" style={ui.sectionTitle}>{opening.title || (marketAdsPage ? 'Vaga para expositor' : opening.market)}</Text>}
+        {!listingId && <Text accessibilityRole="header" style={ui.sectionTitle}>{opening.title || (marketAdsPage ? t('Vaga para expositor') : opening.market)}</Text>}
         <CategoryTags values={[opening.category]} />
 
         {!marketAdsPage && <>
           <ProfileSummary item={opening.market_profile} showCategories={false} showInstagram={false} />
-          <Button variant="secondary" icon="storefront-outline" onPress={() => openMarket(opening.market_id)}>Visitar feira</Button>
+          <Button variant="secondary" icon="storefront-outline" onPress={() => openMarket(opening.market_id)}>{t('Visitar feira')}</Button>
         </>}
 
-        <Text style={ui.body}>{weekday.format(new Date(day + 'T00:00:00Z'))} · {dateAndTime(day,
+        <Text style={ui.body}>{weekday(day)} · {dateAndTime(day,
 
           opening.matched_starts ?? opening.starts, opening.matched_ends ?? opening.ends)}</Text>
 
-        <Text style={ui.body}>{feeLabel(opening.fee_cents, opening.fee_frequency)}</Text>
+        <Text style={ui.body}>{feeLabel(opening.fee_cents, opening.fee_frequency, opening.market_profile?.city)}</Text>
 
         {opening.note ? <Text style={ui.body}>{opening.note}</Text> : null}
 
-        {opening.recurring && <Text style={circuit.tag}>Todas as datas a partir desta</Text>}
+        {opening.recurring && <Text style={circuit.tag}>{t('Todas as datas a partir desta')}</Text>}
 
         {opening.selected_days.length > 1 && <Text style={ui.body}>{opening.selected_days.map(displayDate).join(' · ')}</Text>}
 
-        <StatusTag warning={opening.canceled || opening.removed}>{opening.removed ? 'Removida' :
+        <StatusTag warning={opening.canceled || opening.removed}>{opening.removed ? t('Removida') :
 
-          opening.state === 'filled' ? 'Preenchida' : opening.ended ? 'Encerrada' : opening.state === 'open' ? 'Aberta' : 'Fechada'}</StatusTag>
+          opening.state === 'filled' ? t('Preenchida') : opening.ended ? t('Encerrada') : opening.state === 'open' ? t('Aberta') : t('Fechada')}</StatusTag>
 
         <PendingApprovalTag count={opening.pending_approvals} />
 
-        {opening.canceled && <Text style={ui.small}>Data da feira cancelada</Text>}
+        {opening.canceled && <Text style={ui.small}>{t('Data da feira cancelada')}</Text>}
 
         <View style={circuit.row}>
 
-          {canManage && !opening.canceled && <Button variant="secondary" onPress={() => editOpening(opening)}>Editar vaga</Button>}
+          {canManage && !opening.canceled && <Button variant="secondary" onPress={() => editOpening(opening)}>{t('Editar vaga')}</Button>}
 
           {opening.state === 'open' && !opening.ended && !opening.removed &&
 
@@ -327,54 +325,55 @@ export function ParticipationHub({ marketId, initialSection = 'entries', listing
 
             <Button onPress={() => setSelected({ opening })}>
 
-              Inscrever meu negócio
-
+              {t('Inscrever meu negócio')}
             </Button>}
 
         </View>
 
-        {!opening.owned && opening.application_pending && <StatusTag>Aguardando aprovação</StatusTag>}
+        {!opening.owned && opening.application_pending && <StatusTag>{t('Aguardando aprovação')}</StatusTag>}
 
         {!opening.owned && !opening.application_pending && !opening.can_apply &&
 
-          <Text style={ui.small}>Seus negócios não têm disponibilidade ou não atendem à categoria desta vaga.</Text>}
+          <Text style={ui.small}>{t('Seus negócios não têm disponibilidade ou não atendem à categoria desta vaga.')}</Text>}
 
         {canManage && <OpeningActions opening={opening} saved={refresh} />}
 
       </Panel>;
 
-      })}
+      })}</CardList>}
 
     </>}
 
     {result.value && (listingId ? openings.length > 0 && activeDetailTab === 'applications' : section === 'entries') && <>
 
-      <Text accessibilityRole="header" style={ui.sectionTitle}>Inscrições</Text>
+      <Text accessibilityRole="header" style={ui.sectionTitle}>{t('Inscrições')}</Text>
       {listingId && <View style={circuit.row}>
-        <Chip label="Pendentes" selected={applicationFilter === 'pending'} onPress={() => setApplicationFilter('pending')} />
-        <Chip label="Confirmados" selected={applicationFilter === 'confirmed'} onPress={() => setApplicationFilter('confirmed')} />
-        <Chip label="Todas" selected={applicationFilter === 'all'} onPress={() => setApplicationFilter('all')} />
+        <Chip label={t('Pendentes')} selected={applicationFilter === 'pending'} onPress={() => setApplicationFilter('pending')} />
+        <Chip label={t('Confirmados')} selected={applicationFilter === 'confirmed'} onPress={() => setApplicationFilter('confirmed')} />
+        <Chip label={t('Todas')} selected={applicationFilter === 'all'} onPress={() => setApplicationFilter('all')} />
       </View>}
 
       {!listingId && <View style={circuit.row}>
 
         {vendorMode && <>
-          <Chip label="Pendentes" selected={statusFilter === 'pending'} onPress={() => filterEntries('pending')} />
-          <Chip label="Recusadas" selected={statusFilter === 'rejected'} onPress={() => filterEntries('rejected')} />
+          <Chip label={t('Pendentes')} selected={statusFilter === 'pending'} onPress={() => filterEntries('pending')} />
+          <Chip label={t('Recusadas')} selected={statusFilter === 'rejected'} onPress={() => filterEntries('rejected')} />
         </>}
-        <Chip label="Ativas" selected={statusFilter === 'open'} onPress={() => filterEntries('open')} />
+        <Chip label={t('Ativas')} selected={statusFilter === 'open'} onPress={() => filterEntries('open')} />
 
-        <Chip label="Canceladas" selected={statusFilter === 'canceled'} onPress={() => filterEntries('canceled')} />
+        <Chip label={t('Canceladas')} selected={statusFilter === 'canceled'} onPress={() => filterEntries('canceled')} />
 
-        <Chip label="Todas" selected={!statusFilter} onPress={() => filterEntries()} />
+        <Chip label={t('Todas')} selected={!statusFilter} onPress={() => filterEntries()} />
 
       </View>}
 
-      {filteredEntries.length === 0 && <Text style={ui.body}>Nenhuma inscrição para este filtro.</Text>}
+      {filteredEntries.length === 0 && <Text style={ui.body}>{t('Nenhuma inscrição para este filtro.')}</Text>}
 
-      {[...groups].map(([key, items]) => <ParticipationCard key={key} items={items} saved={refresh} openVendor={openVendor}
-        focusDay={fromAgenda ? listingDay : undefined}
-        allowApproval={!listingId || (openings[0].state === 'open' && !openings[0].ended && !openings[0].removed)} />)}
+      <CardList>
+        {[...groups].map(([key, items]) => <ParticipationCard key={key} items={items} saved={refresh} openVendor={openVendor}
+          focusDay={fromAgenda ? listingDay : undefined}
+          allowApproval={!listingId || (openings[0].state === 'open' && !openings[0].ended && !openings[0].removed)} />)}
+      </CardList>
 
     </>}
 
@@ -382,17 +381,21 @@ export function ParticipationHub({ marketId, initialSection = 'entries', listing
 
       <View style={circuit.row}>
 
-        {page > 0 && <Button variant="secondary" onPress={() => setPage(value => value - 1)}>Página anterior</Button>}
+        {page > 0 && <Button variant="secondary" onPress={() => setPage(value => value - 1)}>{t('Página anterior')}</Button>}
 
         {(!listingId && section === 'openings' ? openings.length : groups.size) === 60 &&
 
-          <Button variant="secondary" onPress={() => setPage(value => value + 1)}>Próxima página</Button>}
+          <Button variant="secondary" onPress={() => setPage(value => value + 1)}>{t('Próxima página')}</Button>}
 
       </View>
 
     </>}
 
-  </>);
+  </>, { summary: listingId && openings[0] ? <View style={participationStyles.detailSummary}>
+    <Text accessibilityRole="header" style={ui.sectionTitle}>{openings[0].title || openings[0].market}</Text>
+    <Text style={ui.small}>{openings[0].market} · {displayDate(listingDay ?? openings[0].day)}</Text>
+    <PendingApprovalTag count={openings[0].pending_approvals} />
+  </View> : undefined });
 
 }
 
@@ -426,11 +429,11 @@ function OpeningActions({ opening, saved }: { opening: Opening; saved: () => voi
 
     {confirmRemove ? <>
 
-      <Text style={ui.body}>Remover esta vaga também cancela as inscrições e os convites pendentes.</Text>
+      <Text style={ui.body}>{t('Remover esta vaga também cancela as inscrições e os convites pendentes.')}</Text>
 
-      <Button variant="danger" busy={busy} onPress={() => void update('remove')}>Confirmar remoção da vaga</Button>
+      <Button variant="danger" busy={busy} onPress={() => void update('remove')}>{t('Confirmar remoção da vaga')}</Button>
 
-      <Button variant="secondary" disabled={busy} onPress={() => setConfirmRemove(false)}>Voltar</Button>
+      <Button variant="secondary" disabled={busy} onPress={() => setConfirmRemove(false)}>{t('Voltar')}</Button>
 
     </> : <View style={circuit.row}>
 
@@ -438,11 +441,11 @@ function OpeningActions({ opening, saved }: { opening: Opening; saved: () => voi
 
         onPress={() => void update(opening.state === 'open' ? 'close' : 'open')}>
 
-        {opening.state === 'open' ? 'Fechar vaga' : 'Reabrir vaga'}
+        {opening.state === 'open' ? t('Fechar vaga') : t('Reabrir vaga')}
 
       </Button>}
 
-      <Button variant="danger" disabled={busy} onPress={() => setConfirmRemove(true)}>Remover vaga</Button>
+      <Button variant="danger" disabled={busy} onPress={() => setConfirmRemove(true)}>{t('Remover vaga')}</Button>
 
     </View>}
 
@@ -474,7 +477,7 @@ export function PendingApprovalTag({ count }: { count: number }) {
 
     alignSelf: 'flex-start', backgroundColor: color.goldSurface, borderRadius: 8, paddingHorizontal: 10, paddingVertical: 6,
 
-  }]}>{count === 1 ? '1 aprovação pendente' : count + ' aprovações pendentes'}</Text> : null;
+  }]}>{count === 1 ? t('1 aprovação pendente') : count + t(' aprovações pendentes')}</Text> : null;
 
 }
 
@@ -522,7 +525,7 @@ function ParticipationCard({ items, saved, allowApproval, openVendor, marketCont
 
   return <Panel>
 
-    <Pressable accessibilityRole="button" accessibilityLabel={`Ver expositor ${item.vendor_profile.name}`} onPress={() => openVendor(item.vendor_id)}>
+    <Pressable accessibilityRole="button" accessibilityLabel={t('Ver expositor {0}', item.vendor_profile.name)} onPress={() => openVendor(item.vendor_id)}>
       <ProfileSummary item={item.vendor_profile} />
     </Pressable>
 
@@ -532,19 +535,19 @@ function ParticipationCard({ items, saved, allowApproval, openVendor, marketCont
 
     {(item.recurring || items.length > 1 || item.scope_days.length > 1) &&
 
-      <Text style={ui.label}>{item.recurring ? 'Participação recorrente' : 'Participação em várias datas'}</Text>}
+      <Text style={ui.label}>{item.recurring ? t('Participação recorrente') : t('Participação em várias datas')}</Text>}
 
     {(showPendingDates ? pending : pending.slice(0, 1)).map(date => <View key={date.id} style={participationStyles.entrySection}>
 
-      <StatusTag>{date.date_change === 'added' ? 'Convite para nova data' :
+      <StatusTag>{date.date_change === 'added' ? t('Convite para nova data') :
 
-        date.date_change === 'updated' ? 'Data alterada · nova confirmação' : statuses[date.status]}</StatusTag>
+        date.date_change === 'updated' ? t('Data alterada · nova confirmação') : t(statuses[date.status])}</StatusTag>
 
       <Text style={ui.body}>{dateAndTime(date.day, date.starts, date.ends)}</Text>
 
       {date.scope_days.length > 1 && <>
 
-        <Text style={ui.label}>{date.scope_days.length} datas incluídas nesta confirmação</Text>
+        <Text style={ui.label}>{date.scope_days.length}{' ' + t('datas incluídas nesta confirmação')}</Text>
 
         <DatesSummary dates={date.scope_days} />
 
@@ -556,29 +559,29 @@ function ParticipationCard({ items, saved, allowApproval, openVendor, marketCont
 
     </View>)}
     {pending.length > 1 && <Button variant="secondary" onPress={() => setShowPendingDates(value => !value)}>
-      {showPendingDates ? 'Mostrar menos datas pendentes' : `Ver mais ${pending.length - 1} datas pendentes`}
+      {showPendingDates ? t('Mostrar menos datas pendentes') : t('Ver mais {0} datas pendentes', pending.length - 1)}
     </Button>}
 
     {!!item.contact_phone && <>
-      <Button variant="secondary" icon="chat-outline" onPress={() => setShowContact(value => !value)}>{showContact ? 'Ocultar contato' : 'Contato do participante'}</Button>
-      {showContact && <Button variant="secondary" social="whatsapp" onPress={() => openUrl('https://wa.me/' + item.contact_phone)}>Falar no WhatsApp</Button>}
+      <Button variant="secondary" icon="chat-outline" onPress={() => setShowContact(value => !value)}>{showContact ? t('Ocultar contato') : t('Contato do participante')}</Button>
+      {showContact && <Button variant="secondary" social="whatsapp" onPress={() => openUrl('https://wa.me/' + item.contact_phone)}>{t('Falar no WhatsApp')}</Button>}
     </>}
 
-    {confirmed.length > 0 && <StatusTag>{confirmed.length === 1 ? 'Confirmada' : confirmed.length + ' datas confirmadas'}</StatusTag>}
+    {confirmed.length > 0 && <StatusTag>{confirmed.length === 1 ? t('Confirmada') : confirmed.length + t(' datas confirmadas')}</StatusTag>}
 
     {confirmed.length > 1 && manageDates && <>
 
-      <Button variant="danger" onPress={() => setCancelAll(true)}>Cancelar todas as participações</Button>
+      <Button variant="danger" onPress={() => setCancelAll(true)}>{t('Cancelar todas as participações')}</Button>
 
       {cancelAll && <>
 
-        <Text style={ui.body}>Cancelar todas as próximas datas deste negócio nesta vaga?</Text>
+        <Text style={ui.body}>{t('Cancelar todas as próximas datas deste negócio nesta vaga?')}</Text>
 
         <ErrorText>{cancelError}</ErrorText>
 
-        <Button variant="danger" busy={cancelBusy} onPress={() => void cancelSeries()}>Confirmar cancelamento de todas</Button>
+        <Button variant="danger" busy={cancelBusy} onPress={() => void cancelSeries()}>{t('Confirmar cancelamento de todas')}</Button>
 
-        <Button variant="secondary" onPress={() => setCancelAll(false)}>Voltar</Button>
+        <Button variant="secondary" onPress={() => setCancelAll(false)}>{t('Voltar')}</Button>
 
       </>}
 
@@ -588,7 +591,7 @@ function ParticipationCard({ items, saved, allowApproval, openVendor, marketCont
 
     {confirmed.length > 1 && <Button variant="secondary" onPress={() => setManageDates(value => !value)}>
 
-      {manageDates ? 'Ocultar detalhes das datas' : 'Gerenciar datas'}
+      {manageDates ? t('Ocultar detalhes das datas') : t('Gerenciar datas')}
 
     </Button>}
 
@@ -604,7 +607,7 @@ function ParticipationCard({ items, saved, allowApproval, openVendor, marketCont
 
     {history.length > 0 && !singleHistory && <Button variant="secondary" onPress={() => setShowHistory(value => !value)}>
 
-      {showHistory ? 'Ocultar histórico' : 'Ver histórico (' + history.length + ')'}
+      {showHistory ? t('Ocultar histórico') : t('Ver histórico (') + history.length + ')'}
 
     </Button>}
 
@@ -612,13 +615,13 @@ function ParticipationCard({ items, saved, allowApproval, openVendor, marketCont
 
       <Text style={ui.small}>{displayDate(date.day)}</Text>
 
-      <StatusTag warning={date.status === 'canceled' || date.status === 'withdrawn' || date.canceled}>{statuses[date.status]}</StatusTag>
+      <StatusTag warning={date.status === 'canceled' || date.status === 'withdrawn' || date.canceled}>{t(statuses[date.status])}</StatusTag>
 
       {!!date.decision_note && <Text style={ui.small}>{date.decision_note}</Text>}
 
     </View>)}
 
-    {openListing && <Button variant="secondary" onPress={openListing}>Ver vaga</Button>}
+    {openListing && <Button variant="secondary" onPress={openListing}>{t('Ver vaga')}</Button>}
 
   </Panel>;
 
@@ -634,7 +637,7 @@ function DatesSummary({ dates }: { dates: string[] }) {
 
     {dates.length > 4 && <Button variant="secondary" onPress={() => setExpanded(value => !value)}>
 
-      {expanded ? 'Ver menos datas' : 'Ver todas as datas'}
+      {expanded ? t('Ver menos datas') : t('Ver todas as datas')}
 
     </Button>}
 
@@ -678,7 +681,7 @@ function EntryActions({ item, saved, allowApproval }: { item: Participation; sav
 
     {item.status === 'invited' && item.date_change && <Text style={ui.small}>
 
-      {item.applicant ? 'Aceite o convite para confirmar esta data no seu calendário.' : 'Aguardando a confirmação do expositor.'}
+      {item.applicant ? t('Aceite o convite para confirmar esta data no seu calendário.') : t('Aguardando a confirmação do expositor.')}
 
     </Text>}
 
@@ -686,41 +689,41 @@ function EntryActions({ item, saved, allowApproval }: { item: Participation; sav
 
       {review && <>
 
-        {allowApproval && <Button onPress={() => setDecision('confirm')}>{item.status === 'invited' ? 'Aceitar convite' : 'Aprovar inscrição'}</Button>}
+        {allowApproval && <Button onPress={() => setDecision('confirm')}>{item.status === 'invited' ? t('Aceitar convite') : t('Aprovar inscrição')}</Button>}
 
-        <Button variant="secondary" onPress={() => setDecision('decline')}>Recusar</Button>
+        <Button variant="secondary" onPress={() => setDecision('decline')}>{t('Recusar')}</Button>
 
       </>}
 
       {withdraw && <Button variant="danger" onPress={() => setDecision('withdraw')}>
 
-        {item.status === 'confirmed' ? (item.applicant ? 'Cancelar minha participação' : 'Cancelar participação') :
+        {item.status === 'confirmed' ? (item.applicant ? t('Cancelar minha participação') : t('Cancelar participação')) :
 
-          item.applicant ? 'Retirar minha inscrição' : 'Retirar convite'}
+          item.applicant ? t('Retirar minha inscrição') : t('Retirar convite')}
 
       </Button>}
 
     </View>}
 
-    {decision && <Sheet title={decision === 'confirm' ? 'Confirmar participação' : decision === 'decline' ? 'Recusar inscrição' : 'Cancelar participação'} onClose={() => { if (!busy) setDecision(undefined); }}>
+    {decision && <Sheet title={decision === 'confirm' ? t('Confirmar participação') : decision === 'decline' ? t('Recusar inscrição') : t('Cancelar participação')} onClose={() => { if (!busy) setDecision(undefined); }}>
 
       {decision === 'confirm' && item.scope_days.length > 1 &&
 
-        <Text style={ui.body}>A confirmação inclui {item.scope_days.length} datas desta feira.</Text>}
+        <Text style={ui.body}>{t('A confirmação inclui') + ' '}{item.scope_days.length}{' ' + t('datas desta feira.')}</Text>}
 
       {decision === 'withdraw' && item.applicant && <Text style={ui.body}>{item.status === 'confirmed'
 
-        ? 'Seu negócio sairá da lista pública de expositores desta data.'
+        ? t('Seu negócio sairá da lista pública de expositores desta data.')
 
-        : 'Sua inscrição será retirada desta vaga.'}</Text>}
+        : t('Sua inscrição será retirada desta vaga.')}</Text>}
 
-      <Field icon="note-text-outline" label="Observação da decisão (opcional)" value={note} maxLength={600} onChangeText={setNote} />
+      <Field icon="note-text-outline" label={t('Observação da decisão (opcional)')} value={note} maxLength={600} onChangeText={setNote} />
 
       <FormActions busy={busy} error={error} label={
 
-        decision === 'confirm' ? 'Confirmar participação' : decision === 'decline' ? 'Confirmar recusa' :
+        decision === 'confirm' ? t('Confirmar participação') : decision === 'decline' ? t('Confirmar recusa') :
 
-          item.status === 'confirmed' ? 'Confirmar cancelamento' : 'Confirmar retirada'
+          item.status === 'confirmed' ? t('Confirmar cancelamento') : t('Confirmar retirada')
 
       } onSave={() => void submit()} onCancel={() => setDecision(undefined)} />
 
@@ -786,7 +789,7 @@ function BatchForm({ selected, cancel, done, renderPage }: {
 
   return renderPage(<>
 
-    <Text style={ui.label}>Feira</Text>
+    <Text style={ui.label}>{t('Feira')}</Text>
 
     <Text style={ui.sectionTitle}>{opening.market}</Text>
 
@@ -800,11 +803,11 @@ function BatchForm({ selected, cancel, done, renderPage }: {
 
       selected={vendor === item.id} onPress={() => setChosenVendor(item.id)} />)}
 
-    {vendors.value?.length === 0 && <Text style={ui.body}>Nenhum expositor disponível nesta categoria e data.</Text>}
+    {vendors.value?.length === 0 && <Text style={ui.body}>{t('Nenhum expositor disponível nesta categoria e data.')}</Text>}
 
-    {opening.recurring && <Text style={ui.label}>Esta vaga inclui todas as datas já cadastradas a partir de {displayDate(opening.day)}.</Text>}
+    {opening.recurring && <Text style={ui.label}>{t('Esta vaga inclui todas as datas já cadastradas a partir de') + ' '}{displayDate(opening.day)}.</Text>}
 
-    <SectionHeading>Selecione as vagas</SectionHeading>
+    <SectionHeading>{t('Selecione as vagas')}</SectionHeading>
 
     <NetworkState {...dates} retry={dates.reload} />
 
@@ -812,7 +815,7 @@ function BatchForm({ selected, cancel, done, renderPage }: {
 
       <Chip key={item.id} label={(item.title ? item.title + ' · ' : '') + (item.selected_days.length > 1 ? item.selected_days.map(displayDate).join(' · ')
 
-        : dateAndTime(item.day, item.starts, item.ends)) + ' · ' + feeLabel(item.fee_cents, item.fee_frequency) + (item.recurring ? ' · Recorrente' : '')}
+        : dateAndTime(item.day, item.starts, item.ends)) + ' · ' + feeLabel(item.fee_cents, item.fee_frequency, item.market_profile?.city) + (item.recurring ? t(' · Recorrente') : '')}
 
         selected={chosen.includes(item.id)} onPress={() => setChosen(value =>
 
@@ -820,13 +823,13 @@ function BatchForm({ selected, cancel, done, renderPage }: {
 
     </View>
 
-    <Field icon="note-text-outline" label="Observação (opcional)" value={note} onChangeText={setNote} maxLength={600} multiline />
+    <Field icon="note-text-outline" label={t('Observação (opcional)')} value={note} onChangeText={setNote} maxLength={600} multiline />
 
     <ErrorText>{error}</ErrorText>
 
-    <Button busy={busy} disabled={!vendor || !chosen.length} onPress={() => void submit()}>Enviar inscrição</Button>
+    <Button busy={busy} disabled={!vendor || !chosen.length} onPress={() => void submit()}>{t('Enviar inscrição')}</Button>
 
-  </>, { title: 'Inscrever negócio', back: <IconButton name="arrow-left" label="Voltar" onPress={cancel} disabled={busy} /> });
+  </>, { title: t('Inscrever negócio'), back: { onPress: cancel, disabled: busy } });
 
 }
 
@@ -859,7 +862,9 @@ export function OpeningEditor({ date, marketId, marketName, existing, done, canc
 
   const market = useResource(load);
 
-  const available = (market.value?.dates ?? []).filter(item => !item.canceled && (!existing || item.day >= date.day));
+  const marketDates = market.value?.dates ?? [];
+  const anchor = marketDates.find(item => item.id === date.id);
+  const available = marketDates.filter(item => !item.canceled && !item.ended && (!existing || item.day >= date.day));
 
   const dates = available.filter(item => selected.includes(item.id));
 
@@ -869,13 +874,18 @@ export function OpeningEditor({ date, marketId, marketName, existing, done, canc
 
     const parsed = fee.trim() ? parsePrice(fee) : null;
 
-    if (fee.trim() && parsed == null) return setError('Informe uma taxa válida em reais.');
+    if (fee.trim() && parsed == null) return setError(t('Informe uma taxa válida em reais.'));
 
     setBusy(true); setError('');
 
     try {
 
-      if (!recurring && !dates.length) { setError('Selecione pelo menos uma data da feira.'); return; }
+      if ((recurring || existing) && anchor?.ended) {
+        setError(errorMessage({ message: 'opening_date_ended' }));
+        return;
+      }
+
+      if (!recurring && !dates.length) { setError(t('Selecione pelo menos uma data da feira.')); return; }
 
       await api.saveOpening(recurring ? date.id : dates[0].id, existing?.id ?? null, title.trim(), category,
 
@@ -885,7 +895,12 @@ export function OpeningEditor({ date, marketId, marketName, existing, done, canc
 
     }
 
-    catch (failure) { setError(errorMessage(failure)); }
+    catch (failure) {
+      // Older servers report an ended date as invalid_opening.
+      const code = failure && typeof failure === 'object' && 'message' in failure ? failure.message : undefined;
+      setError(errorMessage(code === 'invalid_opening' ? { message: 'opening_date_ended' } : failure));
+      if (code === 'opening_date_ended' || code === 'invalid_opening_dates') market.reload();
+    }
 
     finally { setBusy(false); }
 
@@ -898,24 +913,24 @@ export function OpeningEditor({ date, marketId, marketName, existing, done, canc
 
     {market.value && <Text style={ui.body}>{cityLabel(market.value.city)}</Text>}
 
-    <Field icon="format-title" label="Título da vaga" value={title} onChangeText={setTitle} maxLength={100}
+    <Field icon="format-title" label={t('Título da vaga')} value={title} onChangeText={setTitle} maxLength={100}
 
-      placeholder="Ex.: Barraca de comidas para a feira de sábado" />
+      placeholder={t('Ex.: Barraca de comidas para a feira de sábado')} />
 
-    <CategoryField optional allLabel="Qualquer categoria" value={category === 'any' ? undefined : category}
+    <CategoryField optional allLabel={t('Qualquer categoria')} value={category === 'any' ? undefined : category}
 
       onChange={value => setCategory(value ?? 'any')} />
 
-    <SectionHeading>Datas</SectionHeading>
+    <SectionHeading>{t('Datas')}</SectionHeading>
     <View style={circuit.row}>
 
-      <Chip label="Recorrente" selected={recurring} onPress={() => setRecurring(true)} />
+      <Chip label={t('Recorrente')} selected={recurring} onPress={() => setRecurring(true)} />
 
-      <Chip label="Datas específicas" selected={!recurring} onPress={() => setRecurring(false)} />
+      <Chip label={t('Datas específicas')} selected={!recurring} onPress={() => setRecurring(false)} />
 
     </View>
 
-    {recurring ? <Text style={ui.body}>O expositor se compromete com todas as datas já cadastradas a partir de {displayDate(date.day)}.</Text> :
+    {recurring ? <Text style={ui.body}>{t('O expositor se compromete com todas as datas já cadastradas a partir de') + ' '}{displayDate(date.day)}.</Text> :
 
       <>
 
@@ -935,17 +950,17 @@ export function OpeningEditor({ date, marketId, marketName, existing, done, canc
 
       </>}
 
-    <SectionHeading>Taxa de participação</SectionHeading>
-    <Text style={ui.label}>Frequência da taxa</Text>
+    <SectionHeading>{t('Taxa de participação')}</SectionHeading>
+    <Text style={ui.label}>{t('Frequência da taxa')}</Text>
 
-    <View style={circuit.row}>{[{id:'occurrence',name:'Por ocorrência'},{id:'monthly',name:'Mensal'},{id:'na',name:'Não se aplica'}].map(option =>
+    <View style={circuit.row}>{[{id:'occurrence',name:t('Por ocorrência')},{id:'monthly',name:t('Mensal')},{id:'na',name:t('Não se aplica')}].map(option =>
 
       <Chip key={option.id} label={option.name} selected={frequency===option.id} onPress={() => setFrequency(option.id)} />)}</View>
 
-    <Field icon="cash" label="Taxa de participação (R$, opcional)" value={fee} onChangeText={setFee} inputMode="decimal" />
+    <Field icon="cash" label={t(cityCountry(market.value?.city) === 'US' ? 'Taxa de participação (US$, opcional)' : 'Taxa de participação (R$, opcional)')} value={fee} onChangeText={setFee} inputMode="decimal" />
 
-    <SectionHeading>Informações adicionais</SectionHeading>
-    <Field icon="note-text-outline" label="Observação (opcional)" value={note} onChangeText={setNote} maxLength={600} multiline />
+    <SectionHeading>{t('Informações adicionais')}</SectionHeading>
+    <Field icon="note-text-outline" label={t('Observação (opcional)')} value={note} onChangeText={setNote} maxLength={600} multiline />
 
     <FormActions busy={busy} error={error} onSave={() => void save()} onCancel={cancel} />
 
@@ -954,7 +969,7 @@ export function OpeningEditor({ date, marketId, marketName, existing, done, canc
 }
 
 const participationStyles = StyleSheet.create({
-  detailSummary: { gap: 6, paddingVertical: 8 },
+  detailSummary: { gap: 6 },
   entrySection: { gap: 10, paddingTop: 14, borderTopWidth: 1, borderTopColor: color.border },
   openingImage: { width: '100%', height: 176, borderRadius: 18, backgroundColor: color.light },
   openingPlaceholder: { width: '100%', height: 132, borderRadius: 18, alignItems: 'center', justifyContent: 'center', backgroundColor: '#DCE9FF' },

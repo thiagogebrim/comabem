@@ -4,10 +4,20 @@
     "preview": {
       "distribution": "internal",
       "environment": "preview",
-      "android": { "buildType": "apk", "autoIncrement": true }
+      "android": { "buildType": "apk", "autoIncrement": true },
+      "ios": { "autoIncrement": true }
+    },
+    "ios-simulator": {
+      "extends": "preview",
+      "ios": { "simulator": true, "autoIncrement": false }
     },
     "beta": { "distribution": "store", "environment": "preview", "autoIncrement": true }
   },
-  "submit": { "beta": { "android": { "track": "internal", "releaseStatus": "completed" } } }
+  "submit": {
+    "beta": {
+      "ios": { "ascAppId": "6842752748" },
+      "android": { "track": "internal", "releaseStatus": "completed" }
+    }
+  }
 }
 

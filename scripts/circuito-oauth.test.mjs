@@ -45,12 +45,13 @@ test('web Google login keeps the current origin and account chooser', async () =
   assert.equal(request.options.skipBrowserRedirect, undefined);
 });
 
-const androidSource = await readFile(new URL('../src/circuito-oauth.android.ts', import.meta.url), 'utf8');
-const androidCompiled = ts.transpileModule(androidSource, { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText;
-const androidRedirect = 'app.circuito.feiras://auth/callback';
+const nativeSource = await readFile(new URL('../src/circuito-oauth.native.ts', import.meta.url), 'utf8');
+const nativeCompiled = ts.transpileModule(nativeSource, { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText;
+const nativeRedirect = 'app.circuito.feiras://auth/callback';
+const { expo } = JSON.parse(await readFile(new URL('../app.json', import.meta.url), 'utf8'));
 const googleUrl = 'https://comabem.example/auth/v1/authorize?provider=google';
 
-function android({ initialUrl = null, browserResult, exchangeError = null }) {
+function nativeApp({ initialUrl = null, browserResult, exchangeError = null }) {
   const api = {};
   const calls = { authorize: [], browser: [], exchange: [] };
   const modules = {
@@ -65,7 +66,7 @@ function android({ initialUrl = null, browserResult, exchangeError = null }) {
     'react-native': { Linking: { getInitialURL: async () => initialUrl } },
   };
   const sandbox = { exports: api, URL, URLSearchParams, TextEncoder, require: key => modules[key] };
-  runInNewContext(androidCompiled, sandbox);
+  runInNewContext(nativeCompiled, sandbox);
   const auth = {
     signInWithOAuth: async options => {
       calls.authorize.push(options);
@@ -83,44 +84,45 @@ function android({ initialUrl = null, browserResult, exchangeError = null }) {
   return { api, auth, calls };
 }
 
-test('Android Google login uses a browser callback and exchanges the PKCE code once', async () => {
-  const url = androidRedirect + '?code=test-code&sb_flow_id=flow-id-1';
-  const { api, auth, calls } = android({ initialUrl: url, browserResult: { type: 'success', url } });
+test('Native Google login uses a browser callback and exchanges the PKCE code once', async () => {
+  const url = nativeRedirect + '?code=test-code&sb_flow_id=flow-id-1';
+  const { api, auth, calls } = nativeApp({ initialUrl: url, browserResult: { type: 'success', url } });
+  assert.equal(expo.scheme, new URL(nativeRedirect).protocol.slice(0, -1));
   assert.equal(api.oauthAuthOptions.detectSessionInUrl, false);
   assert.equal(api.oauthAuthOptions.flowType, 'pkce');
   await api.startGoogleSignIn(auth);
   await api.restoreGoogleSignIn(auth);
   assert.equal(calls.authorize[0].provider, 'google');
-  assert.equal(calls.authorize[0].options.redirectTo, androidRedirect);
+  assert.equal(calls.authorize[0].options.redirectTo, nativeRedirect);
   assert.equal(calls.authorize[0].options.skipBrowserRedirect, true);
-  assert.deepEqual(calls.browser, [[googleUrl, androidRedirect]]);
+  assert.deepEqual(calls.browser, [[googleUrl, nativeRedirect]]);
   assert.deepEqual(calls.exchange, [['test-code', 'flow-id-1']]);
 });
 
-test('Android recovers a Google callback when the app starts from the redirect', async () => {
-  const { api, auth, calls } = android({ initialUrl: androidRedirect + '?code=restart-code' });
+test('Native recovers a Google callback when the app starts from the redirect', async () => {
+  const { api, auth, calls } = nativeApp({ initialUrl: nativeRedirect + '?code=restart-code' });
   await Promise.all([api.restoreGoogleSignIn(auth), api.restoreGoogleSignIn(auth)]);
   assert.deepEqual(calls.exchange, [['restart-code', undefined]]);
   assert.equal(calls.authorize.length, 0);
 });
 
-test('Android Google cancellation and unrelated URLs do not exchange a code', async () => {
-  const canceled = android({ browserResult: { type: 'cancel' } });
+test('Native Google cancellation and unrelated URLs do not exchange a code', async () => {
+  const canceled = nativeApp({ browserResult: { type: 'cancel' } });
   await assert.rejects(canceled.api.startGoogleSignIn(canceled.auth), /google_sign_in_canceled/);
   assert.deepEqual(canceled.calls.exchange, []);
-  const consent = android({ browserResult: { type: 'success', url: androidRedirect + '#error=access_denied' } });
+  const consent = nativeApp({ browserResult: { type: 'success', url: nativeRedirect + '#error=access_denied' } });
   await assert.rejects(consent.api.startGoogleSignIn(consent.auth), /google_sign_in_canceled/);
   assert.deepEqual(consent.calls.exchange, []);
   const foreignUrl = 'app.circuito.feiras://auth/callback2?code=unrelated';
-  const unrelated = android({ initialUrl: foreignUrl, browserResult: { type: 'success', url: foreignUrl } });
+  const unrelated = nativeApp({ initialUrl: foreignUrl, browserResult: { type: 'success', url: foreignUrl } });
   await unrelated.api.restoreGoogleSignIn(unrelated.auth);
   await assert.rejects(unrelated.api.startGoogleSignIn(unrelated.auth), /google_sign_in_failed/);
   assert.deepEqual(unrelated.calls.exchange, []);
 });
 
-test('Android presents a retryable error when exchanging an expired callback', async () => {
-  const url = androidRedirect + '?code=expired-code';
-  const { api, auth, calls } = android({
+test('Native presents a retryable error when exchanging an expired callback', async () => {
+  const url = nativeRedirect + '?code=expired-code';
+  const { api, auth, calls } = nativeApp({
     browserResult: { type: 'success', url },
     exchangeError: { message: 'Expired auth code' },
   });

@@ -1,9 +1,11 @@
+import { accountLanguage, t, type Language } from './circuito-language';
+import { consumeOAuthError, oauthAuthOptions, restoreGoogleSignIn, startGoogleSignIn } from './circuito-oauth';
+import { startAppleSignIn } from './apple-sign-in';
 import 'react-native-url-polyfill/auto';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { createClient, type Session } from '@supabase/supabase-js';
 import { AppState, Platform } from 'react-native';
 import { cityCenter } from './locations';
-import { consumeOAuthError, oauthAuthOptions, restoreGoogleSignIn, startGoogleSignIn } from './circuito-oauth';
 import type { Account, City, Point } from './model';
 
 export const categories = {
@@ -14,12 +16,14 @@ export type Category = keyof typeof categories;
 export type OpeningCategory = Category | 'any';
 export type Kind = 'market' | 'vendor';
 export type AccountRole = 'vendor' | 'admin' | 'consumer';
+export type CircuitoAccount = Account & { language: Language };
 export type AccountProfile = { role: AccountRole | null; name: string | null; phone: string | null; city?: City | null };
 export type Rating = { average: number | null; count: number; mine: number | null };
 export type Profile = {
   id: string; name: string; city: City; category: Category; description: string;
   categories?: Category[];
   published: boolean; owned: boolean; cover: string | null; rating: Rating;
+  review_ticket?: string | null; review_rejected?: boolean;
   photos?: string[]; phone?: string; product_descriptions?: string[]; hero_photos?: string[];
   instagram?: string | null;
   owner_name?: string | null;
@@ -32,7 +36,7 @@ export type Market = Profile & {
   pin_lat?: number | null; pin_lng?: number | null;
   dates?: MarketDate[]; schedule?: Schedule | null;
 };
-export type MarketDate = { id: string; day: string; starts: string; ends: string; canceled: boolean; lineup: Profile[] };
+export type MarketDate = { id: string; day: string; starts: string; ends: string; canceled: boolean; ended?: boolean; lineup: Profile[] };
 export type DateRosterListing = {
   id: string; opening_id: string; category: OpeningCategory; fee_cents: number | null;
   title: string | null; fee_frequency?: string;
@@ -66,7 +70,7 @@ export type Participation = {
   date_change: 'added' | 'updated' | null;
   starts: string; ends: string;
   note: string; decision_note: string; organizer: boolean; applicant: boolean; ended: boolean; canceled: boolean;
-  contact_phone: string; fee_cents: number | null;
+  contact_phone: string | null; fee_cents: number | null;
 };
 export type VisitFilters = { city?: City; point?: Point; radius: number; day?: string; category?: Category };
 export type ProfileDraft = {
@@ -77,6 +81,14 @@ export type ProfileDraft = {
 };
 export type Dashboard = { can_view_openings: boolean; can_manage_openings: boolean; openings: Opening[]; entries: Participation[] };
 export type ParticipationFilter = 'open' | 'canceled' | 'pending' | 'rejected' | 'roster';
+export type ModerationProfileRef = { id: string; kind: Kind; name: string };
+export type ModerationProfile = ModerationProfileRef & {
+  ticket: string | null; description: string; address: string | null; owner_name: string | null;
+  photos: string[] | null; hero_photos: string[] | null; avatar: string | null;
+  instagram: string | null; product_descriptions: string[] | null;
+};
+export type ModerationReport = { id: number; reason: string; profile: ModerationProfileRef };
+export type ReportAction = 'dismiss' | 'remove' | 'suspend';
 
 const backendUrl = process.env.EXPO_PUBLIC_CIRCUITO_SUPABASE_URL;
 const backendKey = process.env.EXPO_PUBLIC_CIRCUITO_SUPABASE_PUBLISHABLE_KEY;
@@ -128,8 +140,9 @@ function client() {
   if (!instance) throw new Error('missing_config');
   return instance;
 }
-function asAccount(session: Session | null): Account | null {
-  return session?.user.email ? { id: session.user.id, email: session.user.email } : null;
+function asAccount(session: Session | null): CircuitoAccount | null {
+  const user = session?.user;
+  return user?.email ? { id: user.id, email: user.email, language: accountLanguage(user.user_metadata?.language) } : null;
 }
 async function rpc<T>(operation: string, args: Record<string, unknown> = {}) {
   const { data, error } = await client().rpc('circuito_' + operation, args);
@@ -137,11 +150,27 @@ async function rpc<T>(operation: string, args: Record<string, unknown> = {}) {
   return data as T;
 }
 
-export const googleLoginEnabled = Platform.OS === 'web' || Platform.OS === 'android';
+export const googleLoginEnabled = Platform.OS === 'web' || Platform.OS === 'android' || Platform.OS === 'ios';
+export const bostonQaEnabled = Platform.OS === 'web' && process.env.EXPO_PUBLIC_CIRCUITO_BOSTON_QA === '1' &&
+  /^http:\/\/(localhost|127\.0\.0\.1):56321\/?$/.test(backendUrl ?? '');
+export type BostonQaRole = 'organizer' | 'vendor' | 'visitor-0';
 
 export const api = {
   consumeOAuthError,
   signInWithGoogle() { return startGoogleSignIn(client().auth); },
+  signInWithApple() { return startAppleSignIn(client()); },
+  async signInWithEmail(email: string, password: string) {
+    const { error } = await client().auth.signInWithPassword({ email: email.trim(), password });
+    if (error) throw error;
+  },
+  async signInToBostonQa(role: BostonQaRole) {
+    if (!bostonQaEnabled) throw new Error('account_unavailable');
+    const { error } = await client().auth.signInWithPassword({
+      email: role + '@boston.comabem.example',
+      password: 'ComaBem-Boston-Local-2026',
+    });
+    if (error) throw error;
+  },
   cancelSeries(series: string, vendor: string) { return rpc<void>('cancel_series', {p_series:series,p_vendor:vendor}); },
   saveDefaultCity(city?: City) { return rpc<AccountProfile>('save_default_city', { p_city: city?.id ?? null }); },
   accountProfile() { return rpc<AccountProfile>('account_profile'); },
@@ -149,7 +178,11 @@ export const api = {
   saveAccountProfile(role: AccountRole, name: string, phone: string, city?: City) {
     return rpc<AccountProfile>('save_account_profile', { p_role: role, p_name: name, p_phone: phone, p_city: city?.id ?? null });
   },
-  subscribe(callback: (account: Account | null) => void, onGoogleError: (error: unknown) => void) {
+  async saveAccountLanguage(language: Language) {
+    const { error } = await client().auth.updateUser({ data: { language } });
+    if (error) throw error;
+  },
+  subscribe(callback: (account: CircuitoAccount | null) => void, onGoogleError: (error: unknown) => void) {
     if (!instance || guestPreview) { callback(null); return () => {}; }
     const { data } = instance.auth.onAuthStateChange((_event, session) => callback(asAccount(session)));
     const app = Platform.OS === 'web' ? undefined : AppState.addEventListener('change', state => {
@@ -214,11 +247,17 @@ export const api = {
   removeMarketVendor(date: string, vendor: string, all: boolean) {
     return rpc<void>('remove_market_vendor', { p_date: date, p_vendor: vendor, p_all: all });
   },
-  dashboard(offset = 0, marketId?: string, status?: ParticipationFilter, openingId?: string,
+  async dashboard(offset = 0, marketId?: string, status?: ParticipationFilter, openingId?: string,
     openingStatus: 'open' | 'closed' = 'open', openingDay?: string, openingEnd?: string, cityId?: number, category?: OpeningCategory) {
-    return rpc<Dashboard>(category ? 'category_dashboard' : 'dashboard', { p_offset: offset, p_market: marketId ?? null,
+    const load = () => rpc<Dashboard>(category ? 'category_dashboard' : 'dashboard', { p_offset: offset, p_market: marketId ?? null,
       p_entry_status: status ?? null, p_opening: openingId ?? null, p_opening_status: openingStatus,
       p_opening_day: openingDay || null, p_opening_end: openingEnd || null, p_city: cityId ?? null, ...(category ? { p_category: category } : {}) });
+    try { return await load(); }
+    catch (failure) {
+      if (!failure || typeof failure !== 'object' || !('code' in failure) || failure.code !== '57014') throw failure;
+      await new Promise(resolve => setTimeout(resolve, 400));
+      return load();
+    }
   },
   listingMarkets() { return rpc<{ id: string; name: string; city_id: number }[]>('listing_markets'); },
   setOpeningState(id: string, action: 'open' | 'close' | 'remove') {
@@ -237,6 +276,20 @@ export const api = {
   report(kind: Kind, id: string, reason: string) {
     return rpc<void>('report', { p_kind: kind, p_target: id, p_reason: reason });
   },
+  isModerator() { return rpc<boolean>('is_moderator'); },
+  moderationQueue() { return rpc<{ profiles: ModerationProfileRef[]; reports: ModerationReport[] }>('moderation_queue'); },
+  moderationProfile(profile: ModerationProfileRef) {
+    return rpc<ModerationProfile>('moderation_profile', { p_kind: profile.kind, p_id: profile.id });
+  },
+  reviewProfile(profile: ModerationProfile, approve: boolean) {
+    return rpc<void>('review_profile', { p_kind: profile.kind, p_id: profile.id, p_ticket: profile.ticket, p_approve: approve });
+  },
+  resolveReport(id: number, action: ReportAction) {
+    return rpc<void>('resolve_report', { p_id: id, p_action: action });
+  },
+  blockProfile(kind: Kind, id: string) { return rpc<void>('block_profile', { p_kind: kind, p_id: id }); },
+  blockedProfiles() { return rpc<ModerationProfileRef[]>('blocked_profiles'); },
+  unblockProfile(id: string) { return rpc<void>('unblock_profile', { p_id: id }); },
 };
 
 export function errorMessage(error: unknown) {
@@ -245,11 +298,20 @@ export function errorMessage(error: unknown) {
     google_web_only: 'Abra a versão web do ComaBem para entrar com Google.',
     google_sign_in_canceled: 'O acesso com Google foi cancelado. Você pode tentar novamente.',
     google_sign_in_failed: 'Não foi possível entrar com Google. Tente novamente.',
+    apple_sign_in_canceled: 'O acesso com Apple foi cancelado.',
+    apple_sign_in_failed: 'Não foi possível entrar com Apple. Tente novamente.',
+    apple_sign_in_unavailable: 'O acesso com Apple não está disponível neste aparelho.',
     provider_disabled: 'O acesso com Google ainda precisa ser ativado.',
     'Unsupported provider: provider is not enabled': 'O acesso com Google ainda precisa ser ativado.',
+    invalid_credentials: 'Confira o e-mail e a senha.',
+    email_provider_disabled: 'O acesso com e-mail não está disponível.',
     missing_config: 'A conexão com o ComaBem ainda precisa ser configurada.',
     preview_unavailable: 'Não foi possível carregar a prévia pública.',
     account_unavailable: 'Entre com um e-mail verificado.',
+    account_suspended: 'Esta conta foi suspensa. Consulte o suporte do ComaBem.',
+    moderator_required: 'O acesso à moderação é restrito.',
+    moderation_changed: 'A publicação ou denúncia já mudou. Atualize a lista.',
+    content_not_allowed: 'Revise o título e a observação. Esse conteúdo não pode ser publicado.',
     role_required: 'Troque para o perfil que permite esta ação no seletor de perfil.',
     profile_unavailable: 'Este cadastro está indisponível.',
     invalid_schedule: 'Confira as datas, os dias da semana e os horários.',
@@ -260,9 +322,10 @@ export function errorMessage(error: unknown) {
     legacy_opening_has_participants: 'Esta vaga antiga tem várias vagas e participações ativas. Crie uma nova vaga para oferecer várias datas a um expositor.',
     single_store_opening: 'Cada nova vaga é para um expositor.',
     invalid_opening_dates: 'Selecione datas disponíveis no calendário desta feira.',
+    opening_date_ended: 'O horário da feira para esta data já terminou. Escolha outra data.',
     invalid_opening_title: 'Informe um título de 2 a 100 caracteres para a vaga.',
     recurring_store_unavailable: 'O expositor precisa estar disponível em todas as datas da vaga recorrente.',
-    invalid_opening: 'Confira a quantidade de vagas e o prazo.',
+    invalid_opening: 'Revise as informações da vaga e tente novamente.',
     opening_full: 'Todas as vagas foram preenchidas ou a nova quantidade é menor que a já confirmada.',
     invalid_selection: 'Selecione até 30 vagas diferentes.',
     participation_exists: 'Já existe uma participação para este expositor em uma das vagas.',
@@ -275,11 +338,12 @@ export function errorMessage(error: unknown) {
     invalid_instagram: 'Informe um nome de usuário válido do Instagram.',
     invalid_owner_name: 'Informe o nome do responsável pela loja.',
     invalid_account_name: 'Informe seu nome.',
-    invalid_phone: 'Informe um número brasileiro com DDD. Ex.: (11) 91234-5678.',
+    invalid_phone: 'Informe um telefone válido com código de área.',
     invalid_vendor_categories: 'Selecione pelo menos uma categoria válida para o seu negócio.',
     '23505': 'Já existe uma data para esta feira nesse dia.',
+    '57014': 'O servidor demorou para responder. Tente novamente.',
     otp_expired: 'Código inválido ou expirado. Solicite outro código.',
     over_email_send_rate_limit: 'Aguarde um momento antes de pedir outro código.',
   };
-  return messages[details.message ?? ''] ?? messages[details.code ?? ''] ?? 'Não foi possível concluir. Confira os dados e tente novamente.';
+  return t(messages[details.message ?? ''] ?? messages[details.code ?? ''] ?? 'Não foi possível concluir. Confira os dados e tente novamente.');
 }

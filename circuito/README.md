@@ -17,6 +17,22 @@ npx.cmd expo start --web --port 4321
 
 Open the local inbox at `http://127.0.0.1:56324` to retrieve the test email code. Run `node --test scripts/circuito.test.mjs` for the database integration tests.
 
+## Boston QA data
+
+The Boston catalog entry is part of the regular schema. Load the demonstration listings into the local Docker stack from the repository root.
+
+```powershell
+npx.cmd --yes supabase db push --local --workdir circuito
+python -m pip install Pillow
+python scripts/seed-boston.py
+```
+
+The seed downloads and resizes public photographs into a local temporary cache and inserts 10 markets and 30 vendors. The [fixture catalog](../scripts/boston-fixtures.json) records the profile, schedule, and image sources. Market descriptions distinguish published season information from the simulated dates, lineups, fees, and ratings in the app. The telephone numbers are reserved fictional U.S. numbers. The seed is repeatable without duplicating listings.
+
+For local web testing, point the app at `http://127.0.0.1:56321` and set `EXPO_PUBLIC_CIRCUITO_BOSTON_QA=1` before starting or exporting Expo. In **Conta → Entrar ou criar conta**, use **Organizador de teste**, **Expositor de teste**, or **Consumidor de teste**. The organizer owns all 10 QA markets. The exhibitor owns five of the demo businesses, including a pending applicant and confirmed, declined, withdrawn, and canceled examples. The shopper can browse **Estados Unidos → Massachusetts → Boston**, switch between the list and map, filter fairs, and visit photo galleries and vendor profiles.
+
+The fixtures also cover overlapping and multi-date market listings, recurring vacancies, varying lineups, closed and removed vacancies, canceled dates, free and paid options, and unrated and rated profiles.
+
 ## Hosted HTTPS beta
 
 1. Create a new Supabase project for ComaBem. Link and push from the repository root with `--workdir circuito` and confirm the target project reference before pushing. Deploy the `delete-account` Edge Function from that same work directory.
@@ -25,3 +41,7 @@ Open the local inbox at `http://127.0.0.1:56324` to retrieve the test email code
 4. Run `node scripts/check-beta.mjs --web`, then `npx expo export --platform web --output-dir dist/circuito`. Publish that folder to HTTPS hosting.
 5. From physical iPhone Safari and Android Chrome, verify Google sign-in and cancellation, session restoration after reload, market publishing, vendor acceptance, location permission and manual city selection, and a different confirmed lineup on two dates. Share the beta only after these checks pass.
 
+
+## Profile moderation
+
+New vendor and market profiles publish on save. Moderators review user reports in **Account → Moderation**. A report does not change profile visibility by itself. Moderators can dismiss it, remove the profile, or suspend the account. If the owner corrects a removed profile, the corrected submission returns to moderation for approval.

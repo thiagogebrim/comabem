@@ -1,5 +1,6 @@
+import { displayDate, locale, t } from './circuito-language';
 import { PhotoGallery } from './gallery';
-import { useEffect, useState, type ReactNode } from 'react';
+import { Children, useEffect, useState, type ReactNode } from 'react';
 
 import { ActivityIndicator, Image, Keyboard, Linking, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
@@ -7,11 +8,16 @@ import { categories, errorMessage, type Category, type OpeningCategory, type Pro
 
 import { localCities } from './locations';
 
-import { cityLabel, displayBrazilianPhone, displayDate, formatPrice, normalizeSearch, photoUri, type City } from './model';
+import { cityCountry, cityLabel, displayCircuitoPhone, normalizeSearch, photoUri, type City, type Country } from './model';
 
-import { Avatar, Button, Chip, color, ErrorText, Field, Icon, type IconName, PickerField, SectionHeading, Sheet, styles as ui } from './ui';
+import { Avatar, Button, Chip, color, ErrorText, Field, Icon, type IconName, PickerField, SectionHeading, Sheet, styles as ui, useCompactLayout } from './ui';
 
-export type RenderPage = (body: ReactNode, header?: { title?: string; back?: ReactNode }) => ReactNode;
+export type RenderPage = (body: ReactNode, header?: {
+  title?: string;
+  back?: { onPress: () => void; disabled?: boolean };
+  summary?: ReactNode;
+  profileHero?: ReactNode;
+}) => ReactNode;
 
 export const categoryKeys = Object.keys(categories) as Category[];
 
@@ -39,7 +45,9 @@ const states: Record<string, string> = {
 
 const stateOptions = Object.entries(states).sort((a, b) => a[1].localeCompare(b[1], 'pt-BR'));
 
-export const today = () => new Intl.DateTimeFormat('sv-SE', { timeZone: 'America/Sao_Paulo' }).format(new Date());
+export const today = (city?: City) => new Intl.DateTimeFormat('sv-SE', {
+  timeZone: cityCountry(city) === 'US' ? 'America/New_York' : 'America/Sao_Paulo',
+}).format(new Date());
 
 export const time = (value = '') => value.slice(0, 5);
 
@@ -47,11 +55,12 @@ export const dateAndTime = (day: string, start: string, end: string) =>
 
   displayDate(day) + ' · ' + time(start) + '–' + time(end);
 
-export const feeLabel = (fee: number | null, frequency?: string) => {
-  if (fee == null) return 'Taxa de participação a combinar';
-  if (fee === 0) return 'Sem taxa de participação';
-  const period = frequency === 'occurrence' ? ' por ocorrência' : frequency === 'monthly' ? ' por mês' : '';
-  return 'Taxa de participação: ' + formatPrice(fee) + period;
+export const feeLabel = (fee: number | null, frequency?: string, city?: City) => {
+  if (fee == null) return t('Taxa de participação a combinar');
+  if (fee === 0) return t('Sem taxa de participação');
+  const period = frequency === 'occurrence' ? t(' por ocorrência') : frequency === 'monthly' ? t(' por mês') : '';
+  const amount = new Intl.NumberFormat(locale(), { style: 'currency', currency: cityCountry(city) === 'US' ? 'USD' : 'BRL' }).format(fee / 100);
+  return t('Taxa de participação: ') + amount + period;
 };
 
 export const validTime = (value: string) => /^([01]\d|2[0-3]):[0-5]\d$/.test(value);
@@ -84,44 +93,47 @@ export function useResource<T>(load: () => Promise<T>, refreshKey = 0) {
 
 export function NetworkState({ loading, error, retry }: { loading: boolean; error?: string; retry: () => void }) {
 
-  if (loading) return <ActivityIndicator color={color.green} accessibilityLabel="Carregando" />;
+  if (loading) return <ActivityIndicator color={color.green} accessibilityLabel={t('Carregando')} />;
 
-  return error ? <><ErrorText>{error}</ErrorText><Button variant="secondary" onPress={retry}>Tentar novamente</Button></> : null;
+  return error ? <><ErrorText>{error}</ErrorText><Button variant="secondary" onPress={retry}>{t('Tentar novamente')}</Button></> : null;
 
 }
 
-export function PhoneField({ value, onChange, business = false }: {
+export function PhoneField({ value, onChange, business = false, city }: {
 
-  value: string; onChange: (value: string) => void; business?: boolean;
+  value: string; onChange: (value: string) => void; business?: boolean; city?: City;
 
 }) {
 
-  return <Field label={business ? 'WhatsApp com DDD' : 'Telefone com DDD'} icon="phone-outline"
+  const country = cityCountry(city);
+  return <Field label={country === 'US' ? t('Telefone (EUA)') : business ? t('WhatsApp com DDD') : t('Telefone com DDD')} icon="phone-outline"
 
-    social={business ? 'whatsapp' : undefined} value={value} onChangeText={onChange}
+    social={business && country === 'BR' ? 'whatsapp' : undefined} value={value} onChangeText={onChange}
 
-    onBlur={() => onChange(displayBrazilianPhone(value))} keyboardType="phone-pad" autoComplete="tel" maxLength={24}
+    onBlur={() => onChange(displayCircuitoPhone(value, country))} keyboardType="phone-pad" autoComplete="tel" maxLength={24}
 
-    accessibilityHint="Exemplo: (11) 91234-5678" />;
+    accessibilityHint={country === 'US' ? t('Exemplo: +1 (617) 555-0100') : t('Exemplo: (11) 91234-5678')} />;
 
 }
 
 const cityPageSize = 25;
 
-export function CityField({ city, onChange, label = 'Cidade', optional = false }: {
+export function CityField({ city, onChange, label = t('Cidade'), optional = false }: {
   city?: City; onChange: (city?: City) => void; label?: string; optional?: boolean;
 }) {
   const [open, setOpen] = useState(false);
+  const [country, setCountry] = useState<Country>();
   const [state, setState] = useState('');
   const [search, setSearch] = useState('');
   const [limit, setLimit] = useState(cityPageSize);
-  const stateName = states[state];
+  const stateName = country === 'US' ? (state === 'MA' ? 'Massachusetts' : undefined) : states[state];
+  const countryStates = country === 'US' ? [['MA', 'Massachusetts']] : stateOptions;
   const query = normalizeSearch(search);
-  const matchingUf = query.length === 2 && states[query.toUpperCase()];
-  const stateResults = open && !stateName ? stateOptions.filter(([code, name]) => matchingUf
+  const matchingUf = query.length === 2 && countryStates.some(([code]) => code === query.toUpperCase());
+  const stateResults = open && country && !stateName ? countryStates.filter(([code, name]) => matchingUf
     ? code.toLowerCase() === query
     : normalizeSearch(name).includes(query) || code.toLowerCase().startsWith(query)) : [];
-  const availableCities = open && stateName ? localCities(state) : [];
+  const availableCities = open && stateName ? localCities(state, country) : [];
   const cityResults = query ? availableCities.filter(item => normalizeSearch(item.name).includes(query))
     : city && city.state === state ? [city, ...availableCities.filter(item => item.id !== city.id)]
     : availableCities;
@@ -133,7 +145,13 @@ export function CityField({ city, onChange, label = 'Cidade', optional = false }
     setLimit(cityPageSize);
   }
 
+  function changeCountry(next?: Country) {
+    setCountry(next);
+    changeState();
+  }
+
   function showPicker() {
+    setCountry(city ? cityCountry(city) : undefined);
     changeState(city?.state ?? '');
     setOpen(true);
   }
@@ -145,36 +163,45 @@ export function CityField({ city, onChange, label = 'Cidade', optional = false }
   }
 
   return <View style={ui.field}>
-    <PickerField icon="map-marker-outline" value={city ? cityLabel(city) : label === 'Cidade' ? 'Escolher cidade' : label}
+    <PickerField icon="map-marker-outline" value={city ? cityLabel(city) : label === t('Cidade') ? t('Escolher cidade') : label}
       expanded={open} onPress={showPicker} />
 
-    {open && <Sheet title={stateName ? 'Escolher cidade' : 'Escolher estado'} onClose={() => setOpen(false)}
-      contentKey={state + '/' + query}
+    {open && <Sheet title={stateName ? t('Escolher cidade') : country ? t('Escolher estado') : t('Escolher país')} onClose={() => setOpen(false)}
+      contentKey={country + '/' + state + '/' + query}
       controls={<>
         {stateName ? <View style={styles.locationContext}>
           <View style={styles.locationState}><Text style={styles.locationCode}>{state}</Text></View>
           <Text style={[ui.label, styles.locationName]}>{stateName}</Text>
           <Pressable accessibilityRole="button" onPress={() => changeState()}
             style={({ pressed }) => [styles.changeState, pressed && ui.pressed]}>
-            <Text style={styles.changeStateLabel}>Trocar estado</Text>
+            <Text style={styles.changeStateLabel}>{t('Trocar estado')}</Text>
           </Pressable>
-        </View> : <Text style={ui.body}>Selecione um estado para ver suas cidades.</Text>}
-        <Field key={state} icon="magnify" label={stateName ? 'Buscar cidade' : 'Buscar estado ou sigla'}
+        </View> : country && <View style={styles.locationContext}>
+          <Text style={[ui.label, styles.locationName]}>{country === 'US' ? t('Estados Unidos') : t('Brasil')}</Text>
+          <Pressable accessibilityRole="button" onPress={() => changeCountry()}
+            style={({ pressed }) => [styles.changeState, pressed && ui.pressed]}>
+            <Text style={styles.changeStateLabel}>{t('Trocar país')}</Text>
+          </Pressable>
+        </View>}
+        {country && <Field key={state} icon="magnify" label={stateName ? t('Buscar cidade') : t('Buscar estado ou sigla')}
           autoCorrect={false} returnKeyType="search" value={search}
-          onChangeText={value => { setSearch(value); setLimit(cityPageSize); }} />
+          onChangeText={value => { setSearch(value); setLimit(cityPageSize); }} />}
       </>}
-      footer={optional && <Button variant="secondary" onPress={() => choose()}>Todas as cidades</Button>}>
-      {stateName ? <>
+      footer={optional && <Button variant="secondary" onPress={() => choose()}>{t('Todas as cidades')}</Button>}>
+      {!country ? <View>
+        <CityPickerOption name={t('Brasil')} code="BR" onPress={() => changeCountry('BR')} />
+        <CityPickerOption name={t('Estados Unidos')} code="US" onPress={() => changeCountry('US')} />
+      </View> : stateName ? <>
         {cityResults.length === 0 ? <Text accessibilityLiveRegion="polite" aria-live="polite" style={ui.body}>
-          Nenhuma cidade encontrada neste estado.
+          {t('Nenhuma cidade encontrada neste estado.')}
         </Text> : <View>{cityResults.slice(0, limit).map(item =>
           <CityPickerOption key={item.id} name={item.name} selected={item.id === city?.id} onPress={() => choose(item)} />)}</View>}
         {cityResults.length > limit && <Button variant="secondary" onPress={() => setLimit(value => value + cityPageSize)}>
-          Mostrar mais cidades
+          {t('Mostrar mais cidades')}
         </Button>}
       </> : stateResults.length ? <View>{stateResults.map(([code, name]) =>
         <CityPickerOption key={code} name={name} code={code} onPress={() => changeState(code)} />)}</View>
-        : <Text accessibilityLiveRegion="polite" aria-live="polite" style={ui.body}>Nenhum estado encontrado.</Text>}
+        : <Text accessibilityLiveRegion="polite" aria-live="polite" style={ui.body}>{t('Nenhum estado encontrado.')}</Text>}
     </Sheet>}
   </View>;
 }
@@ -193,19 +220,19 @@ function CityPickerOption({ name, code, selected, onPress }: {
   </Pressable>;
 }
 
-export function CategoryField({ value, onChange, optional = false, allLabel = 'Todas' }: {
+export function CategoryField({ value, onChange, optional = false, allLabel = t('Todas') }: {
 
   value?: Category; onChange: (value?: Category) => void; optional?: boolean; allLabel?: string;
 
 }) {
 
-  return <View style={ui.field}><SectionHeading>Categoria</SectionHeading>
+  return <View style={ui.field}><SectionHeading>{t('Categoria')}</SectionHeading>
 
     <View style={styles.row}>
 
       {optional && <Chip icon="shape-outline" label={allLabel} selected={!value} onPress={() => onChange()} />}
 
-      {categoryKeys.map(key => <Chip key={key} icon={categoryIcons[key]} label={categories[key]} selected={key === value} onPress={() => onChange(key)} />)}
+      {categoryKeys.map(key => <Chip key={key} icon={categoryIcons[key]} label={t(categories[key])} selected={key === value} onPress={() => onChange(key)} />)}
 
     </View>
 
@@ -219,7 +246,7 @@ export function CategoryTags({ values }: { values: readonly OpeningCategory[] })
 
     <Icon name={category === 'any' ? 'shape-outline' : categoryIcons[category]} size={15} tint={color.goldInk} />
 
-    <Text style={styles.tag}>{category === 'any' ? 'Qualquer categoria' : categories[category]}</Text>
+    <Text style={styles.tag}>{category === 'any' ? t('Qualquer categoria') : t(categories[category])}</Text>
 
   </View>)}</View>;
 
@@ -229,7 +256,7 @@ export function PhotoStrip({ photos }: { photos?: string[] }) {
   const [selected, setSelected] = useState<number>();
   return photos?.length ? <>
     <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
-      {photos.map((photo, index) => <Pressable key={index} accessibilityRole="button" accessibilityLabel={'Abrir foto ' + (index + 1)} onPress={() => setSelected(index)}>
+      {photos.map((photo, index) => <Pressable key={index} accessibilityRole="button" accessibilityLabel={t('Abrir foto ') + (index + 1)} onPress={() => setSelected(index)}>
         <Image resizeMode="cover" source={{ uri: photoUri(photo) }} style={styles.photo} />
       </Pressable>)}
     </ScrollView>
@@ -262,8 +289,9 @@ export function ProfileSummary({ item, showCategories = true, showInstagram = tr
 export function EntityCard({ item, subtitle, showRating, onPress }: {
   item: Profile; subtitle?: string; showRating?: boolean; onPress: () => void;
 }) {
+  const compact = useCompactLayout();
   return <Pressable accessibilityRole="button" onPress={onPress}
-    style={({ pressed }) => [styles.entity, pressed && { opacity: 0.72 }]}>
+    style={({ pressed }) => [styles.entity, compact && ui.compactSurface, pressed && { opacity: 0.72 }]}>
     <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
       <ProfileSummary item={item} />
       {!!subtitle && <View style={styles.entitySubtitle}><Icon name="calendar-blank-outline" size={15} tint={color.muted} /><Text style={ui.small}>{subtitle}</Text></View>}
@@ -288,17 +316,17 @@ export function RatingSummary({ value }: { value: Rating }) {
 
     </View>
 
-    <Text style={ui.small}>{value.average == null ? 'Sem avaliações' :
+    <Text style={ui.small}>{value.average == null ? t('Sem avaliações') :
 
-      value.average.toLocaleString('pt-BR', { minimumFractionDigits: 1 }) + ' · ' + value.count +
+      value.average.toLocaleString(locale(), { minimumFractionDigits: 1 }) + ' · ' + value.count +
 
-      (value.count === 1 ? ' avaliação' : ' avaliações')}</Text>
+      (value.count === 1 ? t(' avaliação') : t(' avaliações'))}</Text>
 
   </View>;
 
 }
 
-export function FormActions({ busy, error, onSave, onCancel, label = 'Salvar' }: {
+export function FormActions({ busy, error, onSave, onCancel, label = t('Salvar') }: {
 
   busy: boolean; error: string; onSave: () => void; onCancel: () => void; label?: string;
 
@@ -306,11 +334,19 @@ export function FormActions({ busy, error, onSave, onCancel, label = 'Salvar' }:
 
   return <><SectionHeading /><ErrorText>{error}</ErrorText><Button busy={busy} onPress={onSave}>{label}</Button>
 
-    <Button variant="secondary" disabled={busy} onPress={onCancel}>Cancelar</Button></>;
+    <Button variant="secondary" disabled={busy} onPress={onCancel}>{t('Cancelar')}</Button></>;
 
 }
 
-export function Panel({ children }: { children: ReactNode }) { return <View style={styles.panel}>{children}</View>; }
+export function Panel({ children }: { children: ReactNode }) {
+  const compact = useCompactLayout();
+  return <View style={[styles.panel, compact && ui.compactSurface]}>{children}</View>;
+}
+
+export function CardList({ children }: { children: ReactNode }) {
+  const cards = Children.toArray(children);
+  return cards.length ? <View style={styles.cardList}>{cards}</View> : null;
+}
 
 export const styles = StyleSheet.create({
 
@@ -331,14 +367,16 @@ export const styles = StyleSheet.create({
   changeStateLabel: { color: color.green, fontSize: 14, fontWeight: '800' },
 
   row: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, alignItems: 'center' },
+  cardList: { gap: 6 },
 
   stars: { flexDirection: 'row', gap: 1 },
 
-  panel: { backgroundColor: color.white, borderWidth: 1, borderColor: color.border, borderRadius: 22, padding: 18, gap: 12,
+  panel: { backgroundColor: color.white, borderWidth: 1, borderColor: color.border, borderRadius: 22,
+    paddingHorizontal: 18, paddingVertical: 18, gap: 12,
     shadowColor: color.ink, shadowOffset: { width: 0, height: 5 }, shadowOpacity: 0.06, shadowRadius: 14, elevation: 2 },
 
   entity: { backgroundColor: color.white, borderWidth: 1, borderColor: color.border, borderRadius: 20,
-    padding: 16, gap: 12, flexDirection: 'row', alignItems: 'center', shadowColor: color.ink,
+    paddingHorizontal: 16, paddingVertical: 16, gap: 12, flexDirection: 'row', alignItems: 'center', shadowColor: color.ink,
     shadowOffset: { width: 0, height: 5 }, shadowOpacity: 0.06, shadowRadius: 14, elevation: 2 },
   entityChevron: { width: 32, height: 32, flexShrink: 0, borderRadius: 16, backgroundColor: color.light, alignItems: 'center', justifyContent: 'center' },
   entitySubtitle: { marginLeft: 75, flexDirection: 'row', alignItems: 'center', gap: 5 },

@@ -1,5 +1,5 @@
 import { localCities } from './locations';
-import { normalizeSearch, type City, type Point } from './model';
+import { cityCountry, normalizeSearch, type City, type Country, type Point } from './model';
 
 const states: Record<string, string> = {
 
@@ -20,11 +20,15 @@ export type AddressMatch = AddressResult & { point: Point };
 export function parseAddress(properties: Record<string, unknown>): AddressResult {
   const text = (key: string) => typeof properties[key] === 'string' ? (properties[key] as string).trim() : '';
   const country = text('countrycode').toUpperCase();
-  const state = Object.entries(states).find(([code, name]) =>
+  const stateNames = country === 'US' ? { MA: 'Massachusetts' } : states;
+  const state = Object.entries(stateNames).find(([code, name]) =>
     normalizeSearch(text('state')) === normalizeSearch(name) || text('state').toUpperCase() === code)?.[0];
   const cityName = text('city') || text('county');
-  const city = country === 'BR' && state ? localCities(state).find(item => normalizeSearch(item.name) === normalizeSearch(cityName)) : undefined;
-  const street = [text('street'), text('housenumber')].filter(Boolean).join(', ') || text('name');
+  const city = (country === 'BR' || country === 'US') && state
+    ? localCities(state, country).find(item => normalizeSearch(item.name) === normalizeSearch(cityName)) : undefined;
+  const street = (country === 'US'
+    ? [text('housenumber'), text('street')].filter(Boolean).join(' ')
+    : [text('street'), text('housenumber')].filter(Boolean).join(', ')) || text('name');
   return { address: [street, text('district')].filter(Boolean).join(' - ').slice(0, 160), city, country };
 }
 
@@ -32,15 +36,17 @@ const cache = new Map<string, AddressResult>();
 const searchCache = new Map<string, AddressMatch>();
 
 export async function findAddress(address: string, city?: City, signal?: AbortSignal): Promise<AddressMatch> {
-  const queries = [
-    [address.trim(), city && `${city.name}, ${city.state}`, 'Brasil'].filter(Boolean).join(', '),
-    city ? [address.trim(), 'Brasil'].join(', ') : '',
-  ].filter(Boolean);
-  const key = normalizeSearch(queries[0]);
+  const region = cityCountry(city);
+  const regionLabel = region === 'US' ? 'United States' : 'Brasil';
+  const queries: [string, Country][] = city ? [
+    [[address.trim(), city.name, city.state, regionLabel].join(', '), region],
+    [[address.trim(), regionLabel].join(', '), region],
+  ] : [[address.trim() + ', Brasil', 'BR'], [address.trim() + ', United States', 'US']];
+  const key = normalizeSearch(queries[0][0]);
   const cached = searchCache.get(key);
   if (cached) return cached;
   const base = process.env.EXPO_PUBLIC_ADDRESS_GEOCODER_URL || 'https://photon.komoot.io/api';
-  for (const query of queries) {
+  for (const [query, expectedCountry] of queries) {
     const url = new URL(base);
     url.searchParams.set('q', query); url.searchParams.set('limit', '1');
     const response = await fetch(url.toString(), { signal });
@@ -50,8 +56,11 @@ export async function findAddress(address: string, city?: City, signal?: AbortSi
     const coordinates = feature?.geometry?.coordinates;
     if (!feature?.properties || !Array.isArray(coordinates) || coordinates.length < 2) continue;
     const point = { lat: Number(coordinates[1]), lng: Number(coordinates[0]) };
-    if (!validBrazilPoint(point)) continue;
-    const result = { ...parseAddress(feature.properties), point };
+    const resolved = parseAddress(feature.properties);
+    if (expectedCountry === 'US' ? !resolved.city || resolved.country !== 'US' ||
+      !Number.isFinite(point.lat) || !Number.isFinite(point.lng) || point.lat < 42.2 || point.lat > 42.5 ||
+      point.lng < -71.25 || point.lng > -70.85 : !validBrazilPoint(point)) continue;
+    const result = { ...resolved, point };
     searchCache.set(key, result);
     return result;
   }

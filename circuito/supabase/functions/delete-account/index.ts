@@ -1,3 +1,5 @@
+import { revokeAppleAuthorization } from '../_shared/apple.ts';
+
 const legalOrigin = Deno.env.get('CIRCUITO_LEGAL_ORIGIN');
 const webOrigin = Deno.env.get('CIRCUITO_WEB_ORIGIN');
 const baseUrl = Deno.env.get('SUPABASE_URL');
@@ -36,12 +38,22 @@ Deno.serve(async request => {
       headers: { apikey: publicKey, Authorization: bearer },
     });
     if (!result.ok) return response(401, 'authentication_required');
-    const { id, email_confirmed_at } = await result.json();
+    const { id, email_confirmed_at, identities } = await result.json();
     if (typeof id !== 'string' || !email_confirmed_at) return response(401, 'authentication_required');
+
+    const adminHeaders = { apikey: secret, Authorization: 'Bearer ' + secret, 'Content-Type': 'application/json' };
+    if (Array.isArray(identities) && identities.some(identity => identity.provider === 'apple')) {
+      const authorization = await fetch(baseUrl + '/rest/v1/rpc/circuito_apple_authorization', {
+        method: 'POST', headers: adminHeaders, body: JSON.stringify({ p_user: id }),
+      });
+      if (!authorization.ok) return response(503, 'deletion_failed');
+      const token = await authorization.json();
+      if (typeof token === 'string' && token) await revokeAppleAuthorization(token);
+    }
 
     const deletion = await fetch(baseUrl + '/auth/v1/admin/users/' + encodeURIComponent(id), {
       method: 'DELETE',
-      headers: { apikey: secret, Authorization: 'Bearer ' + secret, 'Content-Type': 'application/json' },
+      headers: adminHeaders,
       body: JSON.stringify({ should_soft_delete: false }),
     });
     if (deletion.ok || deletion.status === 404) return response(204);

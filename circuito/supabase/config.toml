@@ -18,9 +18,18 @@ site_url = "http://127.0.0.1:4321"
 additional_redirect_urls = ["http://127.0.0.1:4321/", "http://localhost:4321/"]
 enable_signup = true
 [auth.email]
-enabled = false
+# Local QA accounts are seeded; account creation still uses Google.
+enabled = true
+enable_signup = false
+
+[auth.hook.before_user_created]
+enabled = true
+uri = "pg-functions://postgres/public/circuito_before_user_created"
 
 [functions.delete-account]
+verify_jwt = false
+
+[functions.apple-authorization]
 verify_jwt = false
 
 # Local OAuth secrets are loaded from ignored supabase/.env.

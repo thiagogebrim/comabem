@@ -1,3 +1,4 @@
+import { t } from './circuito-language';
 import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Animated, Image, Linking, PanResponder, Platform, Pressable, StyleSheet, Text, View,
   type GestureResponderEvent, type PanResponderGestureState } from 'react-native';
@@ -94,8 +95,8 @@ export function MapPicker({ city, point, onChange, markers }: {
   }), [startGesture, moveGesture, releaseGesture, endGesture]);
   const movingLayer = [StyleSheet.absoluteFill, { transform: offset.getTranslateTransform() }];
   return <View style={styles.group}>
-    {!markers && onChange && <Text style={ui.small}>Arraste o mapa e toque no local para marcar o ponto.</Text>}
-    <View style={styles.map} accessibilityLabel={markers ? 'Mapa de feiras' : onChange ? 'Mapa para marcar o ponto' : 'Mapa da localização'}
+    {!markers && onChange && <Text style={ui.small}>{t('Arraste o mapa e toque no local para marcar o ponto.')}</Text>}
+    <View style={styles.map} accessibilityLabel={markers ? t('Mapa de feiras') : onChange ? t('Mapa para marcar o ponto') : t('Mapa da localização')}
       onLayout={event => setWidth(event.nativeEvent.layout.width)} {...responder.panHandlers}>
       <Animated.View pointerEvents="none" style={movingLayer}>
         {images}
@@ -119,15 +120,15 @@ export function MapPicker({ city, point, onChange, markers }: {
     </Animated.View>
     </View>
     <View style={styles.controls}>
-      <IconButton name="minus" label="Diminuir zoom" onPress={() => setZoom(value => Math.max(5, value - 1))} />
-      <IconButton name="plus" label="Aumentar zoom" onPress={() => setZoom(value => Math.min(19, value + 1))} />
-      <IconButton name="crosshairs-gps" label="Centralizar na cidade" onPress={() => {
+      <IconButton name="minus" label={t('Diminuir zoom')} onPress={() => setZoom(value => Math.max(5, value - 1))} />
+      <IconButton name="plus" label={t('Aumentar zoom')} onPress={() => setZoom(value => Math.min(19, value + 1))} />
+      <IconButton name="crosshairs-gps" label={t('Centralizar na cidade')} onPress={() => {
         setCenter(point ?? (city ? cityCenter(city) : { lat: -14.2, lng: -51.9 })); setZoom(markers ? 9 : city && hasCityCenter(city) ? initialZoom : 8);
       }} />
       <Text accessibilityRole="link" onPress={() => void Linking.openURL(attributionUrl).catch(() => undefined)}
         style={[ui.small, styles.attribution]}>{attribution}</Text>
     </View>
-    {onChange && <Button variant="secondary" icon="map-marker-outline" onPress={() => onChange(center)}>Marcar centro do mapa</Button>}
+    {onChange && <Button variant="secondary" icon="map-marker-outline" onPress={() => onChange(center)}>{t('Marcar centro do mapa')}</Button>}
   </View>;
 }
 
