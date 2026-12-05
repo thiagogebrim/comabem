@@ -343,13 +343,13 @@ export function EntityCard({ item, subtitle, showRating, onPress }: {
   </Pressable>;
 }
 
-export function RatingSummary({ value }: { value: Rating }) {
+export function RatingSummary({ value, compact = false }: { value: Rating; compact?: boolean }) {
 
   return <View style={styles.row}>
 
     <View style={styles.stars}>
 
-      {[0, 1, 2, 3, 4].map(index => {
+      {compact ? <Icon name={value.average == null ? 'star-outline' : 'star'} tint={color.goldInk} size={16} /> : [0, 1, 2, 3, 4].map(index => {
 
         const score = (value.average ?? 0) - index;
 

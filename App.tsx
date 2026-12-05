@@ -1,4 +1,4 @@
-import { getLanguage, loadLanguagePreference, saveLanguagePreference, setLanguage, t, useLanguage, type Language } from './src/circuito-language';
+import { defaultMarketRadius, getLanguage, loadLanguagePreference, saveLanguagePreference, setLanguage, t, useLanguage, type Language } from './src/circuito-language';
 import { DefaultCityContext } from './src/circuito-preferences';
 import HeaderBackdrop from './src/header-backdrop';
 import { MapScrollView } from './src/map-gestures';
@@ -23,7 +23,7 @@ import { AccountSafety } from './src/circuito-moderation';
 
 import { OrganizerUpcoming, RoleDashboard, VendorUpcoming, type DashboardSection } from './src/circuito-dashboard';
 
-import { CategoryBrowser, Explore, EntityDetail, ExistingProfileEditor, MyBusinesses, MyMarkets, ProfileEditor, ScheduleEditor, VendorAgenda, type AgendaSelection, type ManageMarket, type RosterFilter, type RosterSection } from './src/circuito-markets';
+import { Explore, EntityDetail, ExistingProfileEditor, MyBusinesses, MyMarkets, ProfileEditor, ScheduleEditor, VendorAgenda, type AgendaSelection, type ManageMarket, type RosterFilter, type RosterSection } from './src/circuito-markets';
 
 import { readDevicePoint } from './src/circuito-location';
 import { cityAtDevicePoint } from './src/locations';
@@ -53,7 +53,7 @@ type Page =
   | { type: 'opening'; date: Pick<MarketDate, 'id' | 'day'>; marketId: string; marketName: string; opening?: Opening; specificDateOnly?: boolean; initialCategory?: OpeningCategory }
 
   | { type: 'participations'; marketId: string; section: 'openings' | 'entries'; listingId?: string; listingDay?: string }
-  | { type: 'categories' | 'businesses' | 'language' };
+  | { type: 'businesses' | 'language' };
 
 const tabs: { id: Tab; label: string; icon: IconName; role?: AccountRole }[] = [
   { id: 'dashboard', label: 'Painel', icon: 'view-dashboard-outline' },
@@ -102,7 +102,6 @@ function currentPageTitle(tab: Tab, page: Page | undefined, role: AccountRole | 
     case 'date': return page.date ? t('Editar data da feira') : t('Nova data da feira');
     case 'opening': return page.opening ? t('Editar vaga') : t('Criar vaga para expositor');
     case 'participations': return page.listingId ? t('Vaga') : page.section === 'openings' || role === 'vendor' ? t('Anúncios') : t('Expositores');
-    case 'categories': return t('Categorias');
     case 'businesses': return t('Meus negócios');
     case 'language': return t('Idioma');
   }
@@ -152,7 +151,7 @@ function ComaBem() {
   const [roleAttempt, setRoleAttempt] = useState(0);
 
   const [defaultCity, setDefaultCity] = useState<City>();
-  const [filters, setFilters] = useState<VisitFilters>({ radius: 50 });
+  const [filters, setFilters] = useState<VisitFilters>(() => ({ radius: defaultMarketRadius() }));
 
   const [locating, setLocating] = useState(false);
 
@@ -243,7 +242,7 @@ function ComaBem() {
       if (!active) return;
       if (saved) {
         setLanguage(saved);
-        setFilters(current => ({ ...current, city: defaultCityForLanguage(saved) }));
+        setFilters(current => ({ ...current, city: defaultCityForLanguage(saved), radius: defaultMarketRadius(saved) }));
       }
       setHasLanguagePreference(saved !== null);
     });
@@ -256,6 +255,7 @@ function ComaBem() {
     const saved = await saveLanguagePreference(next).then(() => true, () => false);
     setLanguage(next);
     if (next === 'en') chooseCity(bostonCity);
+    if (next !== language) setFilters(current => ({ ...current, radius: defaultMarketRadius(next) }));
     setHasLanguagePreference(true);
     setNotice(saved ? '' : t('Não foi possível salvar o idioma neste dispositivo.'));
     setSavingLanguage(undefined);
@@ -282,7 +282,7 @@ function ComaBem() {
       ++locationRequest.current;
       setLocating(false);
       setLocationError('');
-      setFilters({ radius: 50, city: defaultCityForLanguage() });
+      setFilters({ radius: defaultMarketRadius(), city: defaultCityForLanguage() });
 
       setRoleError('');
 
@@ -540,10 +540,6 @@ function ComaBem() {
       marketName={page.marketName} existing={page.opening} specificDateOnly={page.specificDateOnly} initialCategory={page.initialCategory}
       cancel={back} done={() => saved(t('Vaga salva.'))} />);
     if (page?.type === 'participations') return participations(page.marketId, page.section, page.listingId, page.listingDay);
-    if (page?.type === 'categories') return renderPage(<CategoryBrowser choose={category => {
-      setFilters(current => ({ ...current, category }));
-      back();
-    }} />);
     if (page?.type === 'businesses' && role === 'vendor') return renderPage(<MyBusinesses revision={revision}
       open={id => open('vendor', id)} add={() => push({ type: 'profile', kind: 'vendor' })} />);
     if (page?.type === 'language') return renderPage(
@@ -601,7 +597,7 @@ function ComaBem() {
       add={() => push({ type: 'profile', kind: 'vendor' })}
       listing={openBooking} />);
 
-    return renderPage(<Explore open={open} openCategories={() => push({ type: 'categories' })} filters={filters}
+    return renderPage(<Explore open={open} filters={filters}
       change={setFilters} chooseCity={chooseCity} locate={locate} locating={locating} locationError={t(locationError)} revision={revision} />);
   }
 
@@ -819,7 +815,8 @@ function PageHeader({ title, compact, backdrop, height, onHeightChange, backActi
           <Animated.View testID="page-header-brand" aria-hidden={hasBack}
             accessibilityElementsHidden={hasBack} importantForAccessibility={hasBack ? 'no-hide-descendants' : 'auto'}
             style={[styles.pageHeaderLeading, brandMotion]}>
-            <Text allowFontScaling={false} style={[styles.brand, styles.headerText, compact && styles.compactBrand]}>
+            <Text allowFontScaling={false} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.85}
+              style={[styles.brand, styles.headerText, compact && styles.compactBrand]}>
               Coma<Text style={styles.brandAccent}>Bem</Text>
             </Text>
           </Animated.View>
@@ -1084,7 +1081,7 @@ const styles = StyleSheet.create({
   headerText: { textShadowColor: 'rgba(255, 250, 247, 0.9)', textShadowOffset: { width: 0, height: 0 }, textShadowRadius: 5 },
   compactPageHeaderContent: { gap: 7, paddingHorizontal: layout.compactPagePadding },
   pageHeaderSide: { width: 104, minHeight: headerBackSize },
-  compactPageHeaderSide: { width: 88 },
+  compactPageHeaderSide: { width: 98 },
   pageHeaderLeading: { ...StyleSheet.absoluteFill, alignItems: 'flex-start', justifyContent: 'center' },
   pageHeaderBackSlot: { position: 'absolute', top: 0, bottom: 0, left: layout.pagePadding, alignItems: 'flex-start', justifyContent: 'center' },
   compactPageHeaderBackSlot: { left: layout.compactPagePadding },

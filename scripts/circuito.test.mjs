@@ -598,6 +598,10 @@ test('Circuito enforces dates, participation privacy, capacity and ratings', asy
   assert.deepEqual(bostonResults.map(item => item.id), [bostonMarket]);
   const clothingMarkets = await value("select public.circuito_markets(p_city=>$1,p_category=>'clothing') value", [boston]);
   assert.deepEqual(clothingMarkets.map(item => item.id), [bostonMarket]);
+  const multiCategoryMarkets = await value(
+    "select public.circuito_markets_by_categories(array['clothing','music','clothing'],p_city=>$1) value", [boston],
+  );
+  assert.deepEqual(multiCategoryMarkets.map(item => item.id), [bostonMarket]);
 
   await as(owner);
   const clothingOpening = await vacancy(bostonDate, 'clothing');

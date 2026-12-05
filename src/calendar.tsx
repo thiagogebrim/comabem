@@ -5,19 +5,22 @@ import { Button, color, IconButton, PickerField, Sheet, styles as ui } from './u
 
 const weeks = ['D', 'S', 'T', 'Q', 'Q', 'S', 'S'];
 const isoDate = (day: Date) => day.toISOString().slice(0, 10);
-export function DateField({ label, value, min, max, optional, locked, onChange }:
-  { label: string; value: string; min: string; max?: string; optional?: boolean; locked?: boolean; onChange: (date: string) => void }) {
+export function DateField({ label, value, min, max, optional, locked, selectImmediately, onChange }:
+  { label: string; value: string; min: string; max?: string; optional?: boolean; locked?: boolean;
+    selectImmediately?: boolean; onChange: (date: string) => void }) {
   const [open, setOpen] = useState(false);
   return <View style={ui.field}>
     <PickerField icon={locked ? 'lock-outline' : 'calendar-blank-outline'} disabled={locked} onPress={() => setOpen(true)}
       value={value ? displayDate(value) + ' · ' + label : t('Escolher {0}', label.toLocaleLowerCase(locale()))} />
-    {open && <Calendar label={label} value={value} min={min} max={max} optional={optional} onClose={() => setOpen(false)}
+    {open && <Calendar label={label} value={value} min={min} max={max} optional={optional} selectImmediately={selectImmediately}
+      onClose={() => setOpen(false)}
       onChange={date => { onChange(date); setOpen(false); }} />}
   </View>;
 }
 
-function Calendar({ label, value, min, max, optional, onChange, onClose }:
-  { label: string; value: string; min: string; max?: string; optional?: boolean; onChange: (date: string) => void; onClose: () => void }) {
+function Calendar({ label, value, min, max, optional, selectImmediately, onChange, onClose }:
+  { label: string; value: string; min: string; max?: string; optional?: boolean; selectImmediately?: boolean;
+    onChange: (date: string) => void; onClose: () => void }) {
   const [picked, setPicked] = useState(value);
   const [month, setMonth] = useState(() => new Date((value || min).slice(0, 7) + '-01T00:00:00Z'));
   const startDay = month.getUTCDay();
@@ -30,7 +33,7 @@ function Calendar({ label, value, min, max, optional, onChange, onClose }:
   const monthName = new Intl.DateTimeFormat(locale(), { month: 'long', year: 'numeric', timeZone: 'UTC' });
   const weekdays = getLanguage() === 'en' ? ['S', 'M', 'T', 'W', 'T', 'F', 'S'] : weeks;
   function move(amount: number) { setMonth(new Date(Date.UTC(year, index + amount, 1))); }
-  return <Sheet title={label} onClose={onClose} footer={
+  return <Sheet title={label} onClose={onClose} footer={!selectImmediately &&
     <Button disabled={!picked || picked < min || (!!max && picked > max)} onPress={() => onChange(picked)}>{t('Confirmar data')}</Button>
   }>
     <View style={styles.month}>
@@ -45,7 +48,8 @@ function Calendar({ label, value, min, max, optional, onChange, onClose }:
         const date = isoDate(new Date(Date.UTC(year, index, n + 1)));
         const disabled = date < min || (!!max && date > max);
         return <Pressable key={date} accessibilityRole="button" accessibilityLabel={displayDate(date)}
-          accessibilityState={{ selected: picked === date, disabled }} disabled={disabled} onPress={() => setPicked(date)}
+          accessibilityState={{ selected: picked === date, disabled }} disabled={disabled}
+          onPress={() => selectImmediately ? onChange(date) : setPicked(date)}
           style={[styles.cell, picked === date && styles.selected, disabled && styles.disabled]}>
           <Text style={{ color: picked === date ? color.white : color.ink }}>{n + 1}</Text>
         </Pressable>;

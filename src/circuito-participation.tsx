@@ -4,7 +4,7 @@ import { Activity, useCallback, useEffect, useState } from 'react';
 
 import { BackHandler, Image, Pressable, StyleSheet, Text, View } from 'react-native';
 
-import { api, errorMessage, type Category, type MarketDate, type Opening, type OpeningCategory, type Participation,
+import { api, categories, errorMessage, type Category, type MarketDate, type Opening, type OpeningCategory, type Participation,
 
   type ParticipationFilter } from './circuito-api';
 
@@ -13,6 +13,7 @@ import { CardList, categoryIcons, CategoryField, CategoryTags, CityField, dateAn
   today, usePagedResource, useResource, type RenderPage } from './circuito-ui';
 
 import { DateField } from './calendar';
+import { CategoryTiles } from './circuito-categories';
 
 import { cityCountry, cityLabel, parsePrice, photoUri, type City } from './model';
 
@@ -104,6 +105,7 @@ export function ParticipationHub({ marketId, initialSection = 'entries', listing
   const [detailTab, setDetailTab] = useState<'details' | 'applications' | undefined>(fromAgenda ? 'applications' : undefined);
   const [applicationFilter, setApplicationFilter] = useState<'pending' | 'confirmed' | 'all'>(fromAgenda ? 'all' : 'pending');
   const [categoryFilter, setCategoryFilter] = useState<Category>();
+  const [choosingCategory, setChoosingCategory] = useState(false);
 
   const [requestedSection, setSection] = useState(initialSection);
 
@@ -209,6 +211,12 @@ export function ParticipationHub({ marketId, initialSection = 'entries', listing
 
   }
 
+  function filterCategory(category?: Category) {
+    setCategoryFilter(category);
+    setPage(0);
+    setChoosingCategory(false);
+  }
+
   if (!selected && vendorMode && !listingId && result.value?.can_view_openings === false) return renderPage(<>
     <Empty title={t('Nenhum negócio cadastrado')} body={t('Cadastre seu primeiro negócio para se inscrever nas feiras.')} />
     <Button icon="plus" onPress={addVendor}>{t('Cadastrar expositor')}</Button>
@@ -249,8 +257,14 @@ export function ParticipationHub({ marketId, initialSection = 'entries', listing
       </Sheet>}
     </>}
 
-    {!listingId && section === 'openings' && <CategoryField optional allLabel={t('Todas as categorias')} value={categoryFilter}
-      onChange={value => { setCategoryFilter(value); setPage(0); }} />}
+    {!listingId && section === 'openings' && <>
+      <PickerField icon={categoryFilter ? categoryIcons[categoryFilter] : 'shape-outline'}
+        value={t(categoryFilter ? categories[categoryFilter] : 'Todas as categorias')}
+        expanded={choosingCategory} onPress={() => setChoosingCategory(true)} />
+      {choosingCategory && <Sheet title={t('Categorias')} onClose={() => setChoosingCategory(false)}>
+        <CategoryTiles selected={categoryFilter} choose={filterCategory} clear={filterCategory} />
+      </Sheet>}
+    </>}
     {!listingId && vendorMode && section === 'openings' && <>
       <Text style={ui.body}>{marketId ? t('Selecione as duas datas para filtrar os anúncios desta feira.') :
         t('Selecione a data inicial e a data final para ver os anúncios.')}</Text>

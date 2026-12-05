@@ -1,7 +1,7 @@
 import { t } from './circuito-language';
 import MaterialCommunityIcons from './icons';
 import { MapScrollView } from './map-gestures';
-import { useState } from 'react';
+import { Children, useState } from 'react';
 import type { ComponentProps, ComponentRef, ReactNode, Ref } from 'react';
 import {
   ActivityIndicator, Image, Modal, Platform, Pressable, StyleSheet, Text, TextInput, View, useWindowDimensions,
@@ -26,6 +26,18 @@ export const layout = {
 
 export function useCompactLayout() {
   return useWindowDimensions().width < layout.compactWidth;
+}
+
+export function TwoColumnGrid({ children }: { children: ReactNode }) {
+  const items = Children.toArray(children);
+  const rows = [];
+  for (let index = 0; index < items.length; index += 2) {
+    rows.push(<View key={index} style={styles.gridRow}>
+      <View style={styles.gridColumn}>{items[index]}</View>
+      <View style={styles.gridColumn}>{items[index + 1]}</View>
+    </View>);
+  }
+  return <View style={styles.grid}>{rows}</View>;
 }
 
 const socialStyles = {
@@ -215,6 +227,9 @@ export function SectionHeading({ children }: { children?: ReactNode }) {
 }
 
 export const styles = StyleSheet.create({
+  grid: { gap: 12 },
+  gridRow: { flexDirection: 'row', gap: 12 },
+  gridColumn: { flex: 1, minWidth: 0 },
   compactSurface: { paddingHorizontal: layout.compactSurfacePadding },
   body: { color: color.muted, fontSize: 16, lineHeight: 24 },
   heading: { color: color.ink, fontSize: 32, lineHeight: 38, letterSpacing: -1.1, fontWeight: '800' },

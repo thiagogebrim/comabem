@@ -1,9 +1,9 @@
-import { displayDate, displayDistance, getLanguage, locale, t } from './circuito-language';
+import { displayDate, displayDistance, getLanguage, locale, marketRadii, t } from './circuito-language';
 import { readDevicePoint } from './circuito-location';
 import { findAddress, reverseAddress } from './circuito-geocoding';
 import { addAdDays } from './ad-dates';
 import { bentoRows } from './bento-grid';
-import { lineupTiles } from './circuito-lineup';
+import { lineupTiles, rankLineupVendors } from './circuito-lineup';
 import { useDefaultCity } from './circuito-preferences';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 
@@ -13,7 +13,7 @@ import { api, categories, errorMessage, type Category, type DateRosterListing, t
 
   type OpeningCategory, type ProfileDraft, type Vendor, type VendorAppearance, type VisitFilters } from './circuito-api';
 
-import { CardList, categoryIcons, categoryKeys, CategoryField, CategoryTags, CityField, dateAndTime, EntityCard, feeLabel, FormActions, NetworkState, openUrl, Panel, PhoneField, PhotoStrip, ProfileSummary,
+import { CardList, categoryIcons, categoryKeys, CategoryTags, CityField, dateAndTime, EntityCard, feeLabel, FormActions, NetworkState, openUrl, Panel, PhoneField, PhotoStrip, ProfileSummary,
 
   RatingSummary, styles as circuit, time, today, usePagedResource, useResource, validTime, type RenderPage } from './circuito-ui';
 
@@ -29,7 +29,7 @@ import { PublicationStatus } from './circuito-moderation';
 
 import { OrganizerApprovals, PendingApprovalTag, StatusTag, loadOrganizerPending } from './circuito-participation';
 
-import { Avatar, Button, Chip, color, Empty, ErrorText, Field, Icon, IconButton, layout, PickerField, SectionHeading, Sheet, styles as ui, useCompactLayout } from './ui';
+import { Avatar, Button, Chip, color, Empty, ErrorText, Field, Icon, IconButton, layout, PickerField, SectionHeading, Sheet, styles as ui, TwoColumnGrid, useCompactLayout } from './ui';
 
 type OpenEntity = (kind: Kind, id: string) => void;
 
@@ -58,11 +58,10 @@ function profileShareLink(kind: Kind, id: string) {
   return `${origin}/?profile=${kind}&id=${encodeURIComponent(id)}`;
 }
 
-export function Explore({ open, openCategories, filters, change, chooseCity, locate, locating, locationError, revision }: {
+export function Explore({ open, filters, change, chooseCity, locate, locating, locationError, revision }: {
 
   open: OpenEntity; filters: VisitFilters; change: (update: (current: VisitFilters) => VisitFilters) => void;
 
-  openCategories: () => void;
   chooseCity: (city?: City) => void; locate: () => Promise<void>; locating: boolean; locationError: string; revision: number;
 
 }) {
@@ -118,35 +117,15 @@ export function Explore({ open, openCategories, filters, change, chooseCity, loc
 
     </Panel>
 
-    <Pressable accessibilityRole="button" onPress={openCategories}
-      style={({ pressed }) => [brandStyles.categoryShortcut, pressed && ui.pressed]}>
-      <View style={brandStyles.categoryShortcutIcon}><Icon name="view-grid-outline" size={24} tint={color.green} /></View>
-      <View style={{ flex: 1 }}><Text style={brandStyles.shortcutTitle}>{t('Explorar categorias')}</Text>
-        <Text style={ui.small}>{t('Comidas, artesanato, música e mais')}</Text></View>
-      <Icon name="chevron-right" size={20} tint={color.green} />
-    </Pressable>
-
     <View style={circuit.row}>
 
       <Chip label={t('Lista')} icon="format-list-bulleted" selected={view === 'list'} onPress={() => setView('list')} />
 
       <Chip label={t('Mapa')} icon="map-outline" selected={view === 'map'} onPress={() => setView('map')} />
 
-      <Chip label={t('Filtros')} icon="tune-variant" selected={!!(filters.day || filters.category || filters.radius !== 50)}
-
-        onPress={() => setFiltering(true)} />
-
     </View>
 
-    {filtering && <ExploreFilters filters={filters} onClose={() => setFiltering(false)}
-
-      apply={({ day, category, radius }) => {
-
-        change(current => ({ ...current, day, category, radius }));
-
-        setFiltering(false);
-
-      }} />}
+    <ExploreFilters filters={filters} change={change} expanded={filtering} toggle={() => setFiltering(value => !value)} />
 
     <NetworkState {...result} retry={result.reload} />
 
@@ -156,7 +135,8 @@ export function Explore({ open, openCategories, filters, change, chooseCity, loc
         ? 'Nenhuma feira perto da sua localização. Você pode escolher uma cidade manualmente.'
         : 'Escolha outra cidade, data ou categoria.')} />}
 
-    {view === 'map' && centerCity && markers.length > 0 && <MapPicker key={key} city={centerCity} point={filters.point ?? null} markers={markers} />}
+    {view === 'map' && (centerCity || filters.point) && <MapPicker
+      key={key + '/' + markers.map(marker => marker.id).join(',')} city={centerCity} point={filters.point ?? null} markers={markers} />}
 
     {view === 'map' && selectedMap && <EntityCard item={selectedMap}
       subtitle={selectedMap.next_day ? dateAndTime(selectedMap.next_day, selectedMap.starts ?? '', selectedMap.ends ?? '') : undefined}
@@ -164,9 +144,9 @@ export function Explore({ open, openCategories, filters, change, chooseCity, loc
 
     {view === 'map' && markets.length > 0 && markers.length === 0 && <Text style={ui.body}>{t('As feiras encontradas ainda não têm pontos no mapa.')}</Text>}
 
-    {view === 'list' && <CardList>
+    {view === 'list' && <TwoColumnGrid>
       {markets.map(market => <DiscoveryMarketCard key={market.id} market={market} onPress={() => open('market', market.id)} />)}
-    </CardList>}
+    </TwoColumnGrid>}
 
     {result.more && <Button variant="secondary" busy={result.moreBusy} onPress={result.loadMore}>{t('Ver mais feiras')}</Button>}
 
@@ -182,39 +162,21 @@ const brandStyles = StyleSheet.create({
   eyebrow: { alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', gap: 5, backgroundColor: color.light,
     borderRadius: 14, paddingHorizontal: 9, paddingVertical: 5 },
   eyebrowText: { color: color.green, fontSize: 11, fontWeight: '800', letterSpacing: 0.7 },
-  categoryShortcut: { flexDirection: 'row', alignItems: 'center', gap: 12, padding: 14, borderRadius: 20,
+  categoryShortcut: { flexDirection: 'row', alignItems: 'center', gap: 10, padding: 10, borderRadius: 16,
     backgroundColor: '#FFF0CC', borderWidth: 1, borderColor: '#F6DFA4' },
-  categoryShortcutIcon: { width: 48, height: 48, borderRadius: 16, backgroundColor: color.white, alignItems: 'center', justifyContent: 'center' },
+  categoryShortcutIcon: { width: 34, height: 34, borderRadius: 11, backgroundColor: color.white, alignItems: 'center', justifyContent: 'center' },
   shortcutTitle: { color: color.ink, fontSize: 16, lineHeight: 21, fontWeight: '800' },
-  categoryGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 12 },
-  categoryTile: { width: '48%', minHeight: 138, borderRadius: 22, padding: 16, justifyContent: 'space-between' },
-  categoryTileIcon: { width: 48, height: 48, borderRadius: 16, backgroundColor: 'rgba(255,255,255,0.72)', alignItems: 'center', justifyContent: 'center' },
-  categoryTileText: { color: color.ink, fontSize: 16, lineHeight: 20, fontWeight: '800' },
-  discoveryCard: { minHeight: 142, flexDirection: 'row', gap: 13, padding: 12, borderRadius: 22, backgroundColor: color.white,
-    borderWidth: 1, borderColor: color.border, alignItems: 'center', shadowColor: color.ink,
+  discoveryCard: { flex: 1, borderRadius: 22, backgroundColor: color.white,
+    borderWidth: 1, borderColor: color.border, shadowColor: color.ink,
     shadowOffset: { width: 0, height: 5 }, shadowOpacity: 0.06, shadowRadius: 14, elevation: 2 },
-  discoveryImage: { width: 112, height: 118, borderRadius: 18, backgroundColor: color.light },
-  discoveryPlaceholder: { width: 112, height: 118, borderRadius: 18, backgroundColor: color.light, alignItems: 'center', justifyContent: 'center' },
-  discoveryContent: { flex: 1, minWidth: 0, gap: 4 },
-  discoveryTitle: { color: color.ink, fontSize: 18, lineHeight: 22, fontWeight: '800' },
+  discoveryImage: { width: '100%', aspectRatio: 1.5, borderTopLeftRadius: 21, borderTopRightRadius: 21, backgroundColor: color.light },
+  discoveryPlaceholder: { alignItems: 'center', justifyContent: 'center' },
+  discoveryContent: { gap: 6, padding: 10 },
+  discoveryTitle: { color: color.ink, fontSize: 16, lineHeight: 20, fontWeight: '800' },
   discoveryMeta: { flexDirection: 'row', alignItems: 'center', gap: 3 },
+  discoveryLocation: { flex: 1 },
   discoveryDate: { color: color.green, fontSize: 13, lineHeight: 18, fontWeight: '700' },
-  discoveryArrow: { width: 30, height: 30, borderRadius: 15, backgroundColor: color.light, alignItems: 'center', justifyContent: 'center' },
 });
-
-const categorySurfaces = ['#FADDE3', '#DCE9FF', '#FFE2C6', '#E9DDF5', '#E1EBCF', '#DDEAF7', '#D8EEE8'];
-
-export function CategoryBrowser({ choose }: { choose: (category: Category) => void }) {
-  return <>
-    <Text style={ui.body}>{t('Encontre feiras pelo tipo de experiência que você procura.')}</Text>
-    <View style={brandStyles.categoryGrid}>{categoryKeys.map((key, index) => <Pressable key={key}
-      accessibilityRole="button" onPress={() => choose(key)} style={({ pressed }) => [brandStyles.categoryTile,
-        { backgroundColor: categorySurfaces[index % categorySurfaces.length] }, pressed && ui.pressed]}>
-      <View style={brandStyles.categoryTileIcon}><Icon name={categoryIcons[key]} size={30} tint={color.ink} /></View>
-      <Text style={brandStyles.categoryTileText}>{t(categories[key])}</Text>
-    </Pressable>)}</View>
-  </>;
-}
 
 function DiscoveryMarketCard({ market, onPress }: { market: Market; onPress: () => void }) {
   const dateText = [market.next_day && dateAndTime(market.next_day, market.starts ?? '', market.ends ?? ''),
@@ -222,41 +184,68 @@ function DiscoveryMarketCard({ market, onPress }: { market: Market; onPress: () 
   return <Pressable accessibilityRole="button" onPress={onPress}
     style={({ pressed }) => [brandStyles.discoveryCard, pressed && ui.pressed]}>
     {market.cover ? <Image source={{ uri: photoUri(market.cover) }} resizeMode="cover" style={brandStyles.discoveryImage} /> :
-      <View style={brandStyles.discoveryPlaceholder}><Icon name={categoryIcons[market.category]} size={34} tint={color.green} /></View>}
+      <View style={[brandStyles.discoveryImage, brandStyles.discoveryPlaceholder]}>
+        <Icon name={categoryIcons[market.category]} size={34} tint={color.green} />
+      </View>}
     <View style={brandStyles.discoveryContent}>
       <Text style={brandStyles.discoveryTitle}>{market.name}</Text>
-      <RatingSummary value={market.rating} />
+      <RatingSummary value={market.rating} compact />
       <View style={brandStyles.discoveryMeta}><Icon name="map-marker-outline" size={15} tint={color.muted} />
-        <Text style={ui.small}>{cityLabel(market.city)}</Text></View>
+        <Text style={[ui.small, brandStyles.discoveryLocation]}>{cityLabel(market.city)}</Text></View>
       <CategoryTags values={market.categories ?? [market.category]} />
       {!!dateText && <Text style={brandStyles.discoveryDate}>{dateText}</Text>}
     </View>
-    <View style={brandStyles.discoveryArrow}><Icon name="chevron-right" size={19} tint={color.green} /></View>
   </Pressable>;
 }
 
-function ExploreFilters({ filters, apply, onClose }: { filters: VisitFilters; apply: (filters: VisitFilters) => void; onClose: () => void }) {
+function ExploreFilters({ filters, change, expanded, toggle }: {
+  filters: VisitFilters; change: (update: (current: VisitFilters) => VisitFilters) => void;
+  expanded: boolean; toggle: () => void;
+}) {
+  const selected = filters.categories ?? [];
+  const categorySummary = selected.length
+    ? selected.slice(0, 2).map(category => t(categories[category])).join(', ') +
+      (selected.length > 2 ? ' +' + (selected.length - 2) : '')
+    : t('Todas as categorias');
+  const summary = [categorySummary, filters.day && displayDate(filters.day), displayDistance(filters.radius, 0)].filter(Boolean).join(' · ');
 
-  const [draft, setDraft] = useState(filters);
+  function toggleCategory(category: Category) {
+    change(current => {
+      const currentCategories = current.categories ?? [];
+      const next = currentCategories.includes(category)
+        ? currentCategories.filter(item => item !== category) : [...currentCategories, category];
+      return { ...current, categories: next };
+    });
+  }
 
-  return <Panel><Text accessibilityRole="header" style={ui.sectionTitle}>{t('Filtros das feiras')}</Text>
-
-    <DateField label={t('Data da feira')} value={draft.day ?? ''} min={today(draft.city)} optional onChange={day => setDraft({ ...draft, day })} />
-
-    <CategoryField value={draft.category} optional onChange={category => setDraft({ ...draft, category })} />
-
-    <Text style={ui.label}>{t('Distância máxima')}</Text>
-
-    <View style={circuit.row}>{[10, 25, 50, 100, 200].map(radius => <Chip key={radius} label={displayDistance(radius)}
-
-      selected={draft.radius === radius} onPress={() => setDraft({ ...draft, radius })} />)}</View>
-
-    <Button onPress={() => apply(draft)}>{t('Aplicar filtros')}</Button>
-
-    <Button variant="secondary" onPress={onClose}>{t('Fechar filtros')}</Button>
-
-  </Panel>;
-
+  return <>
+    <Pressable accessibilityRole="button" accessibilityState={{ expanded }} onPress={toggle}
+      style={({ pressed }) => [brandStyles.categoryShortcut, pressed && ui.pressed]}>
+      <View style={brandStyles.categoryShortcutIcon}>
+        <Icon name="tune-variant" size={20} />
+      </View>
+      <View style={{ flex: 1, minWidth: 0 }}>
+        <Text style={brandStyles.shortcutTitle}>{t(expanded ? 'Menos filtros' : 'Mais filtros')}</Text>
+        <Text style={ui.small} numberOfLines={2}>{summary}</Text>
+      </View>
+      <Icon name={expanded ? 'chevron-up' : 'chevron-down'} size={20} />
+    </Pressable>
+    {expanded && <Panel>
+      <Text accessibilityRole="header" style={ui.sectionTitle}>{t('Categorias')}</Text>
+      <View style={circuit.row}>
+        <Chip label={t('Todas as categorias')} icon="shape-outline" selected={!selected.length}
+          onPress={() => change(current => current.categories?.length ? { ...current, categories: [] } : current)} />
+        {categoryKeys.map(category => <Chip key={category} label={t(categories[category])} icon={categoryIcons[category]}
+          selected={selected.includes(category)} onPress={() => toggleCategory(category)} />)}
+      </View>
+      <DateField label={t('Data da feira')} value={filters.day ?? ''} min={today(filters.city)} optional selectImmediately
+        onChange={day => change(current => ({ ...current, day }))} />
+      <Text style={ui.label}>{t('Distância máxima')}</Text>
+      <View style={circuit.row}>{marketRadii().map(radius => <Chip key={radius} label={displayDistance(radius, 0)}
+        selected={filters.radius === radius} onPress={() => change(current => current.radius === radius ? current : { ...current, radius })} />)}
+      </View>
+    </Panel>}
+  </>;
 }
 
 export function MyBusinesses({ revision, open, add }: { revision: number; open: (id: string) => void; add: () => void }) {
@@ -400,7 +389,7 @@ export function EntityDetail({ kind, id, signedIn, revision, login, open, edit, 
 
   const lineupDate = market?.lineups_deferred && !date?.canceled ? date?.id : undefined;
   const lineupResult = useMarketLineup(lineupDate, revision);
-  const lineup = lineupDate ? lineupResult.items ?? [] : date?.lineup ?? [];
+  const lineup = rankLineupVendors(lineupDate ? lineupResult.items ?? [] : date?.lineup ?? []);
   const lineupReady = !lineupDate || (!lineupResult.loading && !lineupResult.error);
   const lineupNetwork = lineupDate && <NetworkState {...lineupResult} retry={lineupResult.reload} />;
   const moreVendors = lineupDate && lineupResult.more && <>
@@ -648,7 +637,8 @@ export function EntityDetail({ kind, id, signedIn, revision, login, open, edit, 
             </View>}
             {lineupNetwork}
             {lineup.length
-              ? <ConfirmedLineup lineup={lineup} openVendor={vendorId => open('vendor', vendorId)} />
+              ? <ConfirmedLineup lineup={lineup} hasMore={!!lineupDate && lineupResult.more}
+                openVendor={vendorId => open('vendor', vendorId)} />
               : lineupReady && <Text style={ui.body}>{t('Nenhum expositor confirmado para esta data.')}</Text>}
             {moreVendors}
           </>}
@@ -855,8 +845,8 @@ function VendorGridCard({ item, category, photo, layout = 'standard', open }: {
   </Pressable>;
 }
 
-function ConfirmedLineup({ lineup, openVendor }: { lineup: Profile[]; openVendor: (id: string) => void }) {
-  const rows = bentoRows(lineupTiles(lineup));
+function ConfirmedLineup({ lineup, hasMore, openVendor }: { lineup: Profile[]; hasMore: boolean; openVendor: (id: string) => void }) {
+  const rows = bentoRows(lineupTiles(lineup, !hasMore));
 
   return <View style={marketProfileStyles.lineup}>
     {rows.map((row, rowIndex) => {

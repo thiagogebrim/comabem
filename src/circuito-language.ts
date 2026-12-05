@@ -42,10 +42,22 @@ export function locale() {
   return language === 'en' ? 'en-US' : 'pt-BR';
 }
 
-export function displayDistance(kilometers: number) {
+const kilometersPerMile = 1.609344;
+const metricMarketRadii = [10, 25, 50, 100, 200];
+const imperialMarketRadii = [5, 10, 25, 50, 100].map(miles => Math.round(miles * kilometersPerMile));
+
+export function marketRadii(inLanguage = language): readonly number[] {
+  return inLanguage === 'en' ? imperialMarketRadii : metricMarketRadii;
+}
+
+export function defaultMarketRadius(inLanguage = language) {
+  return marketRadii(inLanguage)[2];
+}
+
+export function displayDistance(kilometers: number, maximumFractionDigits = 1) {
   const inMiles = language === 'en';
-  const distance = inMiles ? kilometers / 1.609344 : kilometers;
-  return distance.toLocaleString(locale(), { maximumFractionDigits: 1 }) + (inMiles ? ' mi' : ' km');
+  const distance = inMiles ? kilometers / kilometersPerMile : kilometers;
+  return distance.toLocaleString(locale(), { maximumFractionDigits }) + (inMiles ? ' mi' : ' km');
 }
 
 export function displayDate(iso: string | null) {

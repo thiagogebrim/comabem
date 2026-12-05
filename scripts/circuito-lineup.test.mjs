@@ -12,19 +12,21 @@ const exports = {};
 runInNewContext(compiled, { exports });
 
 test('the Bento lineup ranks first appearances before repeats and uses distinct photos', () => {
-  const vendor = (id, average, categories, photos, cover = null) => ({
-    id, rating: { average }, category: categories[0], categories, photos, cover,
+  const vendor = (id, count, average, categories, photos, cover = null) => ({
+    id, rating: { count, average }, category: categories[0], categories, photos, cover,
   });
-  const clothingVendor = vendor('clothes', 5, ['clothing', 'crafts', 'retail', 'other'], ['lookbook', 'lookbook', 'rack'], 'storefront');
-  const foodVendor = vendor('food', 4, ['food', 'retail'], ['stall', 'menu']);
-  const marketVendors = [foodVendor, vendor('unrated', null, ['other'], []), clothingVendor,
-    vendor('music', 4, ['music'], ['stage']), clothingVendor];
+  const clothingVendor = vendor('clothes', 2, 5, ['clothing', 'crafts', 'retail', 'other'], ['lookbook', 'lookbook', 'rack'], 'storefront');
+  const foodVendor = vendor('food', 3, 4, ['food', 'retail'], ['stall', 'menu']);
+  const marketVendors = [foodVendor, vendor('unrated', 0, null, ['other'], []),
+    vendor('music', 2, 4, ['music'], ['stage']), clothingVendor, clothingVendor];
 
   const tiles = exports.lineupTiles(marketVendors);
   const cards = Array.from(tiles, ({ item, category, photo }) => [item.id, category, photo]);
   assert.deepEqual(cards, [
-    ['clothes', 'clothing', 'lookbook'], ['food', 'food', 'stall'], ['music', 'music', 'stage'],
-    ['unrated', 'other', undefined], ['clothes', 'crafts', 'rack'], ['clothes', 'retail', 'storefront'],
-    ['clothes', 'other', undefined], ['food', 'retail', 'menu'],
+    ['food', 'food', 'stall'], ['clothes', 'clothing', 'lookbook'], ['music', 'music', 'stage'],
+    ['unrated', 'other', undefined], ['food', 'retail', 'menu'], ['clothes', 'crafts', 'rack'],
+    ['clothes', 'retail', 'storefront'], ['clothes', 'other', undefined],
   ]);
+  assert.deepEqual(Array.from(exports.lineupTiles(marketVendors, false), ({ item }) => item.id),
+    ['food', 'clothes', 'music', 'unrated']);
 });
