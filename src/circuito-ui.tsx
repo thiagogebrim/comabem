@@ -25,7 +25,7 @@ export const categoryIcons: Record<Category, IconName> = {
 
   food: 'silverware-fork-knife', retail: 'storefront-outline', crafts: 'palette-outline',
 
-  music: 'music-note-outline', entertainment: 'party-popper', other: 'dots-horizontal-circle-outline',
+  music: 'music-note-outline', entertainment: 'party-popper', clothing: 'tshirt-crew-outline', other: 'dots-horizontal-circle-outline',
 
 };
 
@@ -72,20 +72,21 @@ export function useResource<T>(load: (signal: AbortSignal) => Promise<T>, refres
   const [result, setResult] = useState<{ source: typeof load; revision: number; refreshKey: number; value?: T; error?: string }>();
 
   const [revision, setRevision] = useState(0);
+  const current = result?.source === load && result.revision === revision && result.refreshKey === refreshKey ? result : undefined;
+  const loading = !current;
 
   useEffect(() => {
 
+    if (!loading) return;
     const controller = new AbortController();
     load(controller.signal).then(value => { if (!controller.signal.aborted) setResult({ source: load, revision, refreshKey, value }); })
       .catch(error => { if (!controller.signal.aborted) setResult({ source: load, revision, refreshKey, error: errorMessage(error) }); });
 
     return () => controller.abort();
 
-  }, [load, refreshKey, revision]);
+  }, [load, refreshKey, revision, loading]);
 
-  const current = result?.source === load && result.revision === revision && result.refreshKey === refreshKey ? result : undefined;
-
-  return { value: current?.value, error: current?.error, loading: !current, reload: () => setRevision(value => value + 1) };
+  return { value: current?.value, error: current?.error, loading, reload: () => setRevision(value => value + 1) };
 
 }
 
@@ -108,7 +109,11 @@ export function usePagedResource<Page extends { items: unknown[]; more: boolean 
   const [status, setStatus] = useState<{ base: Page; busy: boolean; error?: string }>();
   const active = useRef<{ base: Page; offset: number; controller: AbortController } | null>(null);
   useEffect(() => () => {
-    if (active.current && active.current.base === base) active.current.controller.abort();
+    const request = active.current;
+    if (!request || request.base !== base) return;
+    request.controller.abort();
+    active.current = null;
+    setStatus(current => current?.base === base && current?.busy ? undefined : current);
   }, [base]);
 
   const page = extra?.base === base ? extra?.page : undefined;

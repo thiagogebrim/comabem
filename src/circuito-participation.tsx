@@ -1,8 +1,8 @@
 import { displayDate, locale, t } from './circuito-language';
 import { useDefaultCity } from './circuito-preferences';
-import { useCallback, useState } from 'react';
+import { Activity, useCallback, useEffect, useState } from 'react';
 
-import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
+import { BackHandler, Image, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { api, errorMessage, type Category, type MarketDate, type Opening, type OpeningCategory, type Participation,
 
@@ -157,12 +157,6 @@ export function ParticipationHub({ marketId, initialSection = 'entries', listing
 
   const result = useResource(load, revision);
 
-  if (selected) return <BatchForm selected={selected} renderPage={renderPage} cancel={() => setSelected(undefined)} done={() => {
-
-    setSelected(undefined); onChange();
-
-  }} />;
-
   const openings = result.value?.openings ?? [];
 
   const entries = result.value?.entries ?? [];
@@ -215,12 +209,12 @@ export function ParticipationHub({ marketId, initialSection = 'entries', listing
 
   }
 
-  if (vendorMode && !listingId && result.value?.can_view_openings === false) return renderPage(<>
+  if (!selected && vendorMode && !listingId && result.value?.can_view_openings === false) return renderPage(<>
     <Empty title={t('Nenhum negócio cadastrado')} body={t('Cadastre seu primeiro negócio para se inscrever nas feiras.')} />
     <Button icon="plus" onPress={addVendor}>{t('Cadastrar expositor')}</Button>
   </>);
 
-  return renderPage(<>
+  return <><Activity mode={selected ? 'hidden' : 'visible'}>{renderPage(<>
 
     {marketAdsPage && marketAdsId ? <Panel>
       {!!marketPhoto && <Image source={{ uri: photoUri(marketPhoto) }} resizeMode="cover" style={participationStyles.openingImage} />}
@@ -290,73 +284,10 @@ export function ParticipationHub({ marketId, initialSection = 'entries', listing
 
         t('Esta feira não está recebendo inscrições para novas vagas.')}</Text>}
 
-      {showOpeningResults && <CardList>{openings.map(opening => {
-
-        const canManage = opening.owned && !opening.removed && !opening.ended && opening.state !== 'filled';
-
-        const day = opening.matched_day ?? opening.day;
-
-        return <Panel key={opening.id}>
-
-        {!marketAdsPage && (opening.market_profile.cover ? <Image source={{ uri: photoUri(opening.market_profile.cover) }} resizeMode="cover" style={participationStyles.openingImage} /> :
-          <View style={participationStyles.openingPlaceholder}><View style={participationStyles.openingIcon}>
-            <Icon name={opening.category === 'any' ? 'shape-outline' : categoryIcons[opening.category]} size={34} tint={color.green} />
-          </View></View>)}
-
-        {!listingId && <Text accessibilityRole="header" style={ui.sectionTitle}>{opening.title || (marketAdsPage ? t('Vaga para expositor') : opening.market)}</Text>}
-        <CategoryTags values={[opening.category]} />
-
-        {!marketAdsPage && <>
-          <ProfileSummary item={opening.market_profile} showCategories={false} showInstagram={false} />
-          <Button variant="secondary" icon="storefront-outline" onPress={() => openMarket(opening.market_id)}>{t('Visitar feira')}</Button>
-        </>}
-
-        <Text style={ui.body}>{weekday(day)} · {dateAndTime(day,
-
-          opening.matched_starts ?? opening.starts, opening.matched_ends ?? opening.ends)}</Text>
-
-        <Text style={ui.body}>{feeLabel(opening.fee_cents, opening.fee_frequency, opening.market_profile?.city)}</Text>
-
-        {opening.note ? <Text style={ui.body}>{opening.note}</Text> : null}
-
-        {opening.recurring && <Text style={circuit.tag}>{t('Todas as datas a partir desta')}</Text>}
-
-        {opening.selected_days.length > 1 && <Text style={ui.body}>{opening.selected_days.map(displayDate).join(' · ')}</Text>}
-
-        <StatusTag warning={opening.canceled || opening.removed}>{opening.removed ? t('Removida') :
-
-          opening.state === 'filled' ? t('Preenchida') : opening.ended ? t('Encerrada') : opening.state === 'open' ? t('Aberta') : t('Fechada')}</StatusTag>
-
-        <PendingApprovalTag count={opening.pending_approvals} />
-
-        {opening.canceled && <Text style={ui.small}>{t('Data da feira cancelada')}</Text>}
-
-        <View style={circuit.row}>
-
-          {canManage && !opening.canceled && <Button variant="secondary" onPress={() => editOpening(opening)}>{t('Editar vaga')}</Button>}
-
-          {opening.state === 'open' && !opening.ended && !opening.removed &&
-
-            !opening.owned && opening.can_apply && !opening.application_pending &&
-
-            <Button onPress={() => setSelected({ opening })}>
-
-              {t('Inscrever meu negócio')}
-            </Button>}
-
-        </View>
-
-        {!opening.owned && opening.application_pending && <StatusTag>{t('Aguardando aprovação')}</StatusTag>}
-
-        {!opening.owned && !opening.application_pending && !opening.can_apply &&
-
-          <Text style={ui.small}>{t('Seus negócios não têm disponibilidade ou não atendem à categoria desta vaga.')}</Text>}
-
-        {canManage && <OpeningActions opening={opening} saved={refresh} />}
-
-      </Panel>;
-
-      })}</CardList>}
+      {showOpeningResults && <CardList>{openings.map(opening => <OpeningCard key={opening.id}
+        opening={opening} marketContext={marketAdsPage} showTitle={!listingId}
+        apply={() => setSelected({ opening })} visit={() => openMarket(opening.market_id)}
+        edit={() => editOpening(opening)} saved={refresh} />)}</CardList>}
 
     </>}
 
@@ -411,8 +342,66 @@ export function ParticipationHub({ marketId, initialSection = 'entries', listing
     <Text accessibilityRole="header" style={ui.sectionTitle}>{openings[0].title || openings[0].market}</Text>
     <Text style={ui.small}>{openings[0].market} · {displayDate(listingDay ?? openings[0].day)}</Text>
     <PendingApprovalTag count={openings[0].pending_approvals} />
-  </View> : undefined });
+  </View> : undefined })}</Activity>
+    {selected && <BatchForm selected={selected} renderPage={renderPage} cancel={() => setSelected(undefined)} done={() => {
+      setSelected(undefined);
+      onChange();
+    }} />}
+  </>;
 
+}
+
+function OpeningCard({ opening, marketContext, showTitle, apply, visit, edit, saved }: {
+  opening: Opening; marketContext: boolean; showTitle: boolean;
+  apply: () => void; visit: () => void; edit: () => void; saved: () => void;
+}) {
+  const acceptingApplications = opening.state === 'open' && !opening.canceled && !opening.removed && !opening.ended;
+  const canManage = opening.owned && !opening.removed && !opening.ended && opening.state !== 'filled';
+  const canApply = acceptingApplications && !opening.owned && opening.can_apply && !opening.application_pending;
+  const canEdit = canManage && !opening.canceled;
+  const day = opening.matched_day ?? opening.day;
+  const status = opening.removed ? 'Removida' : opening.canceled ? 'Cancelada' : opening.state === 'filled' ? 'Preenchida' :
+    opening.ended ? 'Encerrada' : opening.state === 'open' ? 'Aberta' : 'Fechada';
+  const badge = <StatusTag warning={opening.canceled || opening.removed}>{t(status)}</StatusTag>;
+  const cover = opening.market_profile.cover;
+
+  return <Panel>
+    {marketContext ? badge : <View style={participationStyles.openingCover}>
+      {cover ? <Image source={{ uri: photoUri(cover) }} resizeMode="cover" style={participationStyles.openingImage} /> :
+        <View style={participationStyles.openingPlaceholder}><View style={participationStyles.openingIcon}>
+          <Icon name={opening.category === 'any' ? 'shape-outline' : categoryIcons[opening.category]} size={34} tint={color.green} />
+        </View></View>}
+      <View pointerEvents="none" style={participationStyles.openingBadge}>{badge}</View>
+    </View>}
+
+    {showTitle && <Text accessibilityRole="header" style={ui.sectionTitle}>
+      {opening.title || (marketContext ? t('Vaga para expositor') : opening.market)}
+    </Text>}
+    <CategoryTags values={[opening.category]} />
+    {!marketContext && <ProfileSummary item={opening.market_profile} showCategories={false} showInstagram={false} />}
+
+    <View style={participationStyles.entrySection}>
+      <Text style={ui.body}>{weekday(day)} · {dateAndTime(day, opening.matched_starts ?? opening.starts, opening.matched_ends ?? opening.ends)}</Text>
+      <Text style={ui.body}>{feeLabel(opening.fee_cents, opening.fee_frequency, opening.market_profile?.city)}</Text>
+      {!!opening.note && <Text style={ui.body}>{opening.note}</Text>}
+      {opening.recurring && <Text style={circuit.tag}>{t('Todas as datas a partir desta')}</Text>}
+      {opening.selected_days.length > 1 && <Text style={ui.body}>{opening.selected_days.map(displayDate).join(' · ')}</Text>}
+      <PendingApprovalTag count={opening.pending_approvals} />
+      {opening.canceled && <Text style={ui.small}>{t('Data da feira cancelada')}</Text>}
+      {!opening.owned && opening.application_pending && <StatusTag>{t('Aguardando aprovação')}</StatusTag>}
+      {acceptingApplications && !opening.owned && !opening.application_pending && !opening.can_apply &&
+        <Text style={ui.small}>{t('Seus negócios não têm disponibilidade ou não atendem à categoria desta vaga.')}</Text>}
+    </View>
+
+    {(canApply || canEdit || !marketContext) && <View style={participationStyles.openingActions}>
+      {canApply && <Button style={participationStyles.openingAction} onPress={apply}>{t('Inscrever meu negócio')}</Button>}
+      {canEdit && <Button style={participationStyles.openingAction} variant="secondary" onPress={edit}>{t('Editar vaga')}</Button>}
+      {!marketContext && <Button style={participationStyles.openingAction} variant="secondary" icon="storefront-outline" onPress={visit}>
+        {t('Visitar feira')}
+      </Button>}
+    </View>}
+    {canManage && <OpeningActions opening={opening} saved={saved} />}
+  </Panel>;
 }
 
 function OpeningActions({ opening, saved }: { opening: Opening; saved: () => void }) {
@@ -768,6 +757,14 @@ function BatchForm({ selected, cancel, done, renderPage }: {
 
   const [error, setError] = useState('');
 
+  useEffect(() => {
+    const listener = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (!busy) cancel();
+      return true;
+    });
+    return () => listener.remove();
+  }, [busy, cancel]);
+
   const loadVendors = useCallback(async (signal: AbortSignal) => (await api.mine(signal)).vendors.filter(item => opening.eligible_vendor_ids.includes(item.id)),
     [opening.eligible_vendor_ids]);
 
@@ -989,8 +986,12 @@ export function OpeningEditor({ date, marketId, marketName, existing, done, canc
 const participationStyles = StyleSheet.create({
   detailSummary: { gap: 6 },
   entrySection: { gap: 10, paddingTop: 14, borderTopWidth: 1, borderTopColor: color.border },
+  openingCover: { position: 'relative', overflow: 'hidden', borderRadius: 18 },
+  openingBadge: { position: 'absolute', top: 10, left: 10 },
   openingImage: { width: '100%', height: 176, borderRadius: 18, backgroundColor: color.light },
   openingPlaceholder: { width: '100%', height: 132, borderRadius: 18, alignItems: 'center', justifyContent: 'center', backgroundColor: '#DCE9FF' },
   openingIcon: { width: 68, height: 68, borderRadius: 24, backgroundColor: 'rgba(255,255,255,0.82)', alignItems: 'center', justifyContent: 'center' },
+  openingActions: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  openingAction: { flexGrow: 1, flexBasis: 150, minWidth: 0, paddingHorizontal: 12 },
 });
 

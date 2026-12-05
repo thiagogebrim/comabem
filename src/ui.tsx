@@ -5,7 +5,7 @@ import { useState } from 'react';
 import type { ComponentProps, ComponentRef, ReactNode, Ref } from 'react';
 import {
   ActivityIndicator, Image, Modal, Platform, Pressable, StyleSheet, Text, TextInput, View, useWindowDimensions,
-  type TextInputProps,
+  type StyleProp, type TextInputProps, type ViewStyle,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { categories, categoryLabel, cityLabel, dateLabel, formatPrice, kindLabels, listingTitle, photoUri, priceLabel, statusLabels, type Kind, type Listing } from './model';
@@ -39,9 +39,9 @@ export function Icon({ name, size = 22, tint = color.green }: { name: IconName; 
   return <MaterialCommunityIcons name={name} size={size} color={tint} allowFontScaling={false} aria-hidden />;
 }
 
-export function Button({ children, onPress, icon, social, variant = 'primary', disabled = false, busy = false, incomplete = false }:
+export function Button({ children, onPress, icon, social, variant = 'primary', disabled = false, busy = false, incomplete = false, style }:
   { children: ReactNode; onPress: () => void; icon?: IconName; social?: Social; variant?: 'primary' | 'secondary' | 'danger';
-    disabled?: boolean; busy?: boolean; incomplete?: boolean }) {
+    disabled?: boolean; busy?: boolean; incomplete?: boolean; style?: StyleProp<ViewStyle> }) {
   const primary = variant === 'primary';
   const brand = social ? socialStyles[social] : undefined;
   const tint = incomplete || primary ? color.white : brand?.ink ?? (variant === 'danger' ? color.danger : color.green);
@@ -53,7 +53,7 @@ export function Button({ children, onPress, icon, social, variant = 'primary', d
         variant === 'danger' && styles.dangerButton, primary && styles.primary, brand && {
         backgroundColor: primary ? brand.ink : brand.surface,
         borderColor: primary ? brand.ink : brand.surface,
-      }, incomplete && { backgroundColor: color.danger, borderColor: color.danger, shadowColor: color.danger }, (pressed || disabled || busy) && styles.pressed]}>
+      }, incomplete && { backgroundColor: color.danger, borderColor: color.danger, shadowColor: color.danger }, style, (pressed || disabled || busy) && styles.pressed]}>
       {busy ? <ActivityIndicator color={tint} /> : buttonIcon ? <Icon name={buttonIcon} size={20} tint={tint} /> : null}
       <Text style={[styles.buttonText, { color: tint }]}>{children}</Text>
     </Pressable>

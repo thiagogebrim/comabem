@@ -31,6 +31,8 @@ The seed downloads and resizes public photographs into a local temporary cache a
 
 For local web testing, point the app at `http://127.0.0.1:56321` and set `EXPO_PUBLIC_CIRCUITO_BOSTON_QA=1` before starting or exporting Expo. In **Conta → Entrar ou criar conta**, use **Organizador de teste**, **Expositor de teste**, or **Consumidor de teste**. The organizer owns all 10 QA markets. The exhibitor owns five of the demo businesses, including a pending applicant and confirmed, declined, withdrawn, and canceled examples. The shopper can browse **Estados Unidos → Massachusetts → Boston**, switch between the list and map, filter fairs, and visit photo galleries and vendor profiles.
 
+In the same local preview, choose **Usar e-mail e senha** and enter `organizer@boston.com`, `exhibitor@boston.com`, or `consumer@boston.com` with the password `TEST`. Run `python scripts/seed-boston.py --accounts-only` to refresh these logins and reset their starting roles in the local database.
+
 The fixtures also cover overlapping and multi-date market listings, recurring vacancies, varying lineups, closed and removed vacancies, canceled dates, free and paid options, and unrated and rated profiles.
 
 ## Hosted HTTPS beta

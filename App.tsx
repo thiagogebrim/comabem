@@ -5,14 +5,20 @@ import { MapScrollView } from './src/map-gestures';
 import { BlurTargetView, BlurView, type BlurViewProps } from 'expo-blur';
 import { StatusBar } from 'expo-status-bar';
 
-import { useCallback, useEffect, useRef, useState, type ComponentRef } from 'react';
+import { Activity, useCallback, useEffect, useLayoutEffect, useRef, useState, type ComponentRef, type ReactNode } from 'react';
 
 import { ActivityIndicator, BackHandler, Image, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, type TextInput, View } from 'react-native';
+import Animated, {
+  Easing, Extrapolation, interpolate, ReduceMotion, useAnimatedReaction, useAnimatedScrollHandler, useAnimatedStyle,
+  useDerivedValue, useReducedMotion, useSharedValue, withTiming, type SharedValue,
+} from 'react-native-reanimated';
+import { scheduleOnRN } from 'react-native-worklets';
 
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 
 import { api, bostonQaEnabled, configured, errorMessage, googleLoginEnabled, guestPreview, type AccountRole, type BostonQaRole, type CircuitoAccount, type Kind, type Market, type MarketDate, type Opening, type OpeningCategory, type Profile, type VisitFilters } from './src/circuito-api';
 import { AppleSignInButton } from './src/apple-sign-in';
+import bostonQaCredentials from './src/boston-qa-credentials.json';
 import { AccountSafety } from './src/circuito-moderation';
 
 import { OrganizerUpcoming, RoleDashboard, VendorUpcoming, type DashboardSection } from './src/circuito-dashboard';
@@ -28,7 +34,7 @@ import { CityField, openUrl, Panel, PhoneField, type RenderPage } from './src/ci
 
 import { bostonCity, cityCountry, normalizeCircuitoPhone, type City } from './src/model';
 
-import { Button, Chip, color, Empty, ErrorText, Field, Icon, layout, SectionHeading, Sheet, styles as ui, useCompactLayout, type IconName } from './src/ui';
+import { Button, color, Empty, ErrorText, Field, Icon, layout, SectionHeading, Sheet, styles as ui, useCompactLayout, type IconName } from './src/ui';
 
 type Tab = 'dashboard' | 'explore' | 'markets' | 'account' | 'calendar' | 'ads';
 type RosterPage = { type: 'roster'; kind: 'market'; id: string; section: RosterSection; filter?: RosterFilter };
@@ -47,7 +53,7 @@ type Page =
   | { type: 'opening'; date: Pick<MarketDate, 'id' | 'day'>; marketId: string; marketName: string; opening?: Opening; specificDateOnly?: boolean; initialCategory?: OpeningCategory }
 
   | { type: 'participations'; marketId: string; section: 'openings' | 'entries'; listingId?: string; listingDay?: string }
-  | { type: 'categories' | 'businesses' };
+  | { type: 'categories' | 'businesses' | 'language' };
 
 const tabs: { id: Tab; label: string; icon: IconName; role?: AccountRole }[] = [
   { id: 'dashboard', label: 'Painel', icon: 'view-dashboard-outline' },
@@ -65,8 +71,10 @@ const languages = [
 const defaultCityForLanguage = (value: Language = getLanguage()) => value === 'en' ? bostonCity : undefined;
 const navBottom = 10;
 const headerMinHeight = 57;
-const backButtonSize = 52;
-const backButtonOffset = 16;
+const headerFadeHeight = 30;
+const headerScrollThreshold = 12;
+const headerBackSize = Platform.OS === 'android' ? 48 : 44;
+const headerEasing = Easing.bezier(0.77, 0, 0.175, 1);
 const tabTitles: Record<Tab, string> = {
   dashboard: 'Meu painel', explore: 'Feiras próximas', ads: 'Anúncios', calendar: 'Agenda', markets: 'Minhas feiras', account: 'Minha conta',
 };
@@ -96,7 +104,12 @@ function currentPageTitle(tab: Tab, page: Page | undefined, role: AccountRole | 
     case 'participations': return page.listingId ? t('Vaga') : page.section === 'openings' || role === 'vendor' ? t('Anúncios') : t('Expositores');
     case 'categories': return t('Categorias');
     case 'businesses': return t('Meus negócios');
+    case 'language': return t('Idioma');
   }
+}
+
+function isEditingPage(page?: Page) {
+  return page?.type === 'profile' || page?.type === 'schedule' || page?.type === 'date' || page?.type === 'opening';
 }
 
 function initialProfilePages(): Page[] {
@@ -118,7 +131,6 @@ function ComaBem() {
 
   const language = useLanguage();
   const compact = useCompactLayout();
-  const pagePadding = compact ? layout.compactPagePadding : layout.pagePadding;
 
   const [account, setAccount] = useState<CircuitoAccount | null>(null);
 
@@ -154,11 +166,16 @@ function ComaBem() {
 
   const [notice, setNotice] = useState('');
 
-  const scroll = useRef<ComponentRef<typeof ScrollView>>(null);
   const navBackdrop = useRef<ComponentRef<typeof View>>(null);
-  const pageBackdrop = useRef<ComponentRef<typeof View>>(null);
   const [navHeight, setNavHeight] = useState(62);
-  const [headerHeight, setHeaderHeight] = useState(headerMinHeight);
+  const headerProgress = useSharedValue(0);
+  const activeScrollReset = useRef<(() => void) | undefined>(undefined);
+  const registerScrollReset = useCallback((reset: () => void) => {
+    activeScrollReset.current = reset;
+    return () => {
+      if (activeScrollReset.current === reset) activeScrollReset.current = undefined;
+    };
+  }, []);
 
   const accountId = useRef<string | undefined>(undefined);
 
@@ -166,11 +183,10 @@ function ComaBem() {
   const stack = stacks[tab] ?? [];
   const page = stack.at(-1);
   const registeringProfile = page?.type === 'profile' && !page.profile && !page.profileId;
-  const editing = page?.type === 'profile' || page?.type === 'schedule' || page?.type === 'date' || page?.type === 'opening';
 
   const needsRole = !!account && !role;
   const showHeader = configured && ready && !needsRole;
-  const showNavigation = showHeader && !editing;
+  const showNavigation = showHeader && !isEditingPage(page);
   const hasDashboard = role === 'admin' || role === 'vendor';
 
   const exploreVisible = configured && ready && !needsRole && tab === 'explore' && !page;
@@ -353,7 +369,7 @@ function ComaBem() {
     }));
   }, []);
   const back = useCallback(() => setStack(values => values.slice(0, -1)), [setStack]);
-  const scrollToTop = useCallback(() => scroll.current?.scrollTo({ y: 0, animated: false }), []);
+  const scrollToTop = useCallback(() => activeScrollReset.current?.(), []);
 
   useEffect(() => {
 
@@ -364,8 +380,6 @@ function ComaBem() {
     return () => listener.remove();
 
   }, [back, stack.length, registeringProfile]);
-
-  useEffect(scrollToTop, [scrollToTop, tab, page, dashboardSection]);
 
   function push(next: Page) { setNotice(''); setStack(value => [...value, next]); }
 
@@ -447,72 +461,23 @@ function ComaBem() {
 
   }
 
-  const renderPage: RenderPage = (body, header) => {
-    const backAction = showHeader && (header?.back ?? (page && { onPress: back }));
-    const profileDetail = page?.type === 'detail';
-    const headerOffset = showHeader ? headerHeight : 0;
-    const summary = header?.summary;
-    const profileHero = header?.profileHero;
-    const backClearance = backButtonOffset + (summary ? 0 : backButtonSize + 12);
-    const paddingTop = headerOffset + (profileDetail ? 0 : backAction && backClearance || 10);
-    const noticeText = !!notice && <Text accessibilityLiveRegion="polite" style={styles.notice}>{notice}</Text>;
+  function renderScreen(page?: Page) {
+    const renderPage: RenderPage = (body, header) => <PageViewport compact={compact} showHeader={showHeader}
+      title={header?.title ?? currentPageTitle(tab, page, role)} backAction={header?.back ?? (page && { onPress: back })}
+      headerProgress={headerProgress} profileDetail={page?.type === 'detail'} profileHero={header?.profileHero}
+      summary={header?.summary} notice={notice} registerScrollReset={registerScrollReset}
+      bottomClearance={showHeader && !isEditingPage(page) ? navHeight + navBottom + 16 : 0}>{body}</PageViewport>;
 
-    return (
-      <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-        {showHeader && <View pointerEvents="box-none" style={styles.headerOverlay}>
-          <PageHeader title={header?.title ?? currentPageTitle(tab, page, role)} compact={compact}
-            backdrop={pageBackdrop} onHeightChange={setHeaderHeight} />
-        </View>}
-        {backAction && <View pointerEvents="box-none" style={[styles.backOverlay, { top: headerOffset + backButtonOffset }]}>
-          <View pointerEvents="box-none" style={[styles.backRail, { paddingHorizontal: pagePadding }]}>
-            <Pressable accessibilityRole="button" accessibilityLabel={t('Voltar')}
-              accessibilityState={{ disabled: backAction.disabled }} disabled={backAction.disabled} onPress={backAction.onPress}
-              style={({ pressed }) => [styles.backButton, styles.glassShadow, (pressed || backAction.disabled) && ui.pressed]}>
-              <NavigationGlass target={pageBackdrop} radius={backButtonSize / 2} />
-              <Icon name="arrow-left" size={26} />
-            </Pressable>
-          </View>
-        </View>}
-        <BlurTargetView ref={pageBackdrop} style={styles.flex}>
-          <MapScrollView ref={scroll} keyboardShouldPersistTaps="handled" style={styles.flex}
-            stickyHeaderIndices={profileHero ? [0] : undefined}
-            contentContainerStyle={[styles.content,
-              { paddingTop: profileHero ? 0 : paddingTop, paddingHorizontal: profileDetail ? 0 : pagePadding },
-              !!profileHero && styles.profileContent,
-              showNavigation && { paddingBottom: navHeight + navBottom + 16 }]}>
-            {profileHero ? (
-              <View style={{ paddingTop: headerOffset }} testID="profile-hero">{profileHero}</View>
-            ) : null}
-            {profileHero ? (
-              <View style={styles.profileForeground} testID="profile-details">
-                {noticeText}
-                {body}
-              </View>
-            ) : <>
-              {!!summary && <View style={backAction && styles.summaryBesideBack}>{summary}</View>}
-              {noticeText}
-              {body}
-            </>}
-          </MapScrollView>
-        </BlurTargetView>
-      </KeyboardAvoidingView>
-    );
-  };
+    function participations(marketId?: string, section?: 'openings' | 'entries', listingId?: string, listingDay?: string) {
+      return account ? <ParticipationHub key={(listingId ?? marketId ?? 'all') + '/' + (section ?? 'entries')}
+        marketId={marketId} initialSection={section} vendorMode={role === 'vendor'}
+        openMarket={id => open('market', id)} openVendor={id => open('vendor', id)} listingId={listingId} listingDay={listingDay}
+        revision={revision} onChange={changed} renderPage={renderPage} addVendor={() => push({ type: 'profile', kind: 'vendor' })}
+        editOpening={opening => push({ type: 'opening', date: { id: opening.occurrence_id, day: opening.day },
+          marketId: opening.market_id, marketName: opening.market, opening })} /> :
+        renderPage(gated(t('Participações'), t('Entre para gerenciar inscrições, vagas e convites.')));
+    }
 
-  function participations(marketId?: string, section?: 'openings' | 'entries', listingId?: string, listingDay?: string) {
-
-    return account ? <ParticipationHub key={(listingId ?? marketId ?? 'all') + '/' + (section ?? 'entries')} marketId={marketId} initialSection={section} vendorMode={role === 'vendor'}
-
-      openMarket={id => open('market',id)} openVendor={id => open('vendor',id)} listingId={listingId} listingDay={listingDay} revision={revision} onChange={changed}
-
-      renderPage={renderPage} addVendor={() => push({ type: 'profile', kind: 'vendor' })}
-      editOpening={opening => push({ type: 'opening', date: { id: opening.occurrence_id, day: opening.day }, marketId: opening.market_id, marketName: opening.market, opening })} /> :
-
-      renderPage(gated(t('Participações'), t('Entre para gerenciar inscrições, vagas e convites.')));
-
-  }
-
-  function renderScreen() {
     if (hasLanguagePreference === undefined) return renderPage(<SplashScreen loadingPreference />);
     if (!hasLanguagePreference) return renderPage(<WelcomeLanguage saving={savingLanguage} choose={chooseLanguage} />);
     if (!configured) return renderPage(<Empty title={t('ComaBem ainda não está configurado')}
@@ -581,10 +546,28 @@ function ComaBem() {
     }} />);
     if (page?.type === 'businesses' && role === 'vendor') return renderPage(<MyBusinesses revision={revision}
       open={id => open('vendor', id)} add={() => push({ type: 'profile', kind: 'vendor' })} />);
+    if (page?.type === 'language') return renderPage(
+      <View accessibilityRole="radiogroup" accessibilityLabel={t('Idioma')} style={styles.languageOptions}>
+        {languages.map(({ id, label }) => {
+          const selected = language === id;
+          const saving = savingLanguage === id;
+          return <Pressable key={id} accessibilityRole="radio" accessibilityLabel={label} accessibilityLanguage={id}
+            aria-checked={selected} accessibilityState={{ busy: saving, disabled: !!savingLanguage }} disabled={!!savingLanguage}
+            onPress={() => void chooseLanguage(id)} style={({ pressed }) => [ui.inlineField, pressed && ui.pressed]}>
+            <Text style={ui.pickerValue}>{label}</Text>
+            {saving ? <ActivityIndicator color={color.green} size="small" /> :
+              <Icon name={selected ? 'check-circle-outline' : 'checkbox-blank-circle-outline'} size={20}
+                tint={selected ? color.green : color.muted} />}
+          </Pressable>;
+        })}
+      </View>);
 
     if (tab === 'dashboard' && hasDashboard) {
       const vendor = role === 'vendor';
-      return renderPage(<RoleDashboard vendor={vendor} section={dashboardSection} select={setDashboardSection}
+      return renderPage(<RoleDashboard vendor={vendor} section={dashboardSection} select={section => {
+        if (section !== dashboardSection) scrollToTop();
+        setDashboardSection(section);
+      }}
         profiles={vendor ? <MyBusinesses revision={revision} open={id => open('vendor', id)}
           add={() => push({ type: 'profile', kind: 'vendor' })} /> :
           <MyMarkets revision={revision} manage={openMarketManager} fullWidthActions add={() => push({ type: 'profile', kind: 'market' })} />}
@@ -608,13 +591,7 @@ function ComaBem() {
         <Button variant="danger" icon="delete-outline" onPress={() => setModal('delete')}>{t('Excluir minha conta')}</Button>
       </Panel> : guestPreview ? <Text style={ui.body}>{t('Nesta prévia pública, você pode explorar feiras e expositores.')}</Text> :
         <Button onPress={login}>{t('Entrar ou criar conta')}</Button>}
-      <Panel>
-        <Text accessibilityRole="header" style={ui.sectionTitle}>{t('Idioma')}</Text>
-        <View accessibilityRole="group" accessibilityLabel={t('Idioma')} style={styles.accountLanguageOptions}>
-          {languages.map(option => <Chip key={option.id} label={option.label} selected={language === option.id}
-            disabled={!!savingLanguage} onPress={() => void chooseLanguage(option.id)} />)}
-        </View>
-      </Panel>
+      <Button variant="secondary" icon="translate" onPress={() => push({ type: 'language' })}>{t('Idioma')}</Button>
       <Button variant="secondary" icon="shield-outline"
         onPress={() => openUrl(process.env.EXPO_PUBLIC_CIRCUITO_PRIVACY_URL || 'https://comabem-suporte.pages.dev/privacidade')}>{t('Política de privacidade')}</Button>
     </>);
@@ -637,7 +614,8 @@ function ComaBem() {
 
         <StatusBar style="dark" />
 
-        {renderScreen()}
+        {[undefined, ...stack].map((screen, depth) => <Activity key={tab + '/' + depth}
+          mode={depth === stack.length ? 'visible' : 'hidden'}>{renderScreen(screen)}</Activity>)}
       </BlurTargetView>
 
       {showNavigation && <View pointerEvents="box-none" style={styles.navPosition}>
@@ -683,24 +661,186 @@ function NavigationGlass({ target, radius }: { target: BlurViewProps['blurTarget
   </View>;
 }
 
-function PageHeader({ title, compact, backdrop, onHeightChange }: {
-  title: string; compact: boolean;
-  backdrop: BlurViewProps['blurTarget']; onHeightChange: (height: number) => void;
+function PageViewport({ children, compact, showHeader, title, backAction, headerProgress, profileDetail, profileHero,
+  summary, notice, bottomClearance, registerScrollReset }: {
+  children: ReactNode; compact: boolean; showHeader: boolean; title: string;
+  backAction?: { onPress: () => void; disabled?: boolean }; headerProgress: SharedValue<number>;
+  profileDetail: boolean; profileHero?: ReactNode; summary?: ReactNode; notice: string; bottomClearance: number;
+  registerScrollReset: (reset: () => void) => () => void;
 }) {
+  const scroll = useRef<ComponentRef<typeof ScrollView>>(null);
+  const backdrop = useRef<ComponentRef<typeof View>>(null);
+  const [headerHeight, setHeaderHeight] = useState(headerMinHeight);
+  const scrollOffset = useSharedValue(0);
+  const headerScrolledAway = useSharedValue(false);
+  const headerScrollAnchor = useSharedValue(0);
+  const savedScroll = useRef({ offset: 0, headerHidden: false });
+  const pendingRestore = useRef<typeof savedScroll.current | null>(null);
+  const size = useRef({ viewport: 0, content: 0 });
+
+  const onPageScroll = useAnimatedScrollHandler(event => {
+    const maxOffset = Math.max(0, event.contentSize.height - event.layoutMeasurement.height);
+    const offset = Math.max(0, Math.min(event.contentOffset.y, maxOffset));
+    scrollOffset.set(offset);
+
+    if (offset <= headerScrollThreshold) {
+      headerScrollAnchor.set(0);
+      headerScrolledAway.set(false);
+      return;
+    }
+
+    // Track the lowest offset while visible and the highest offset while hidden.
+    const hidden = headerScrolledAway.get();
+    const anchor = headerScrollAnchor.get();
+    const distance = hidden ? anchor - offset : offset - anchor;
+    if (distance <= 0 || distance >= headerScrollThreshold) headerScrollAnchor.set(offset);
+    if (distance >= headerScrollThreshold) headerScrolledAway.set(!hidden);
+  });
+
+  const restoreScroll = useCallback(() => {
+    const target = pendingRestore.current;
+    if (!target || !scroll.current || size.current.viewport === 0) return;
+
+    const maxOffset = Math.max(0, size.current.content - size.current.viewport);
+    const offset = Math.min(target.offset, maxOffset);
+    if (target.offset <= maxOffset + 1) pendingRestore.current = null;
+    scrollOffset.set(offset);
+    headerScrollAnchor.set(offset);
+    headerScrolledAway.set(target.headerHidden && offset > headerScrollThreshold);
+    scroll.current.scrollTo({ y: offset, animated: false });
+  }, [scrollOffset, headerScrollAnchor, headerScrolledAway]);
+
+  const scrollToTop = useCallback(() => {
+    pendingRestore.current = null;
+    savedScroll.current = { offset: 0, headerHidden: false };
+    scrollOffset.set(0);
+    headerScrollAnchor.set(0);
+    headerScrolledAway.set(false);
+    scroll.current?.scrollTo({ y: 0, animated: false });
+  }, [scrollOffset, headerScrollAnchor, headerScrolledAway]);
+
+  useLayoutEffect(() => {
+    const unregister = registerScrollReset(scrollToTop);
+    pendingRestore.current = savedScroll.current.offset > 0 ? savedScroll.current : null;
+    const frame = requestAnimationFrame(restoreScroll);
+    return () => {
+      cancelAnimationFrame(frame);
+      savedScroll.current = pendingRestore.current ?? { offset: scrollOffset.get(), headerHidden: headerScrolledAway.get() };
+      pendingRestore.current = null;
+      unregister();
+    };
+  }, [registerScrollReset, scrollToTop, restoreScroll, scrollOffset, headerScrolledAway]);
+
+  const headerOffset = showHeader ? headerHeight : 0;
+  const pagePadding = compact ? layout.compactPagePadding : layout.pagePadding;
+  const noticeText = !!notice && <Text accessibilityLiveRegion="polite" style={styles.notice}>{notice}</Text>;
+
+  return <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+    {showHeader && <PageHeader title={title} compact={compact} backdrop={backdrop} height={headerHeight}
+      onHeightChange={setHeaderHeight} backAction={backAction} progress={headerProgress} scrolledAway={headerScrolledAway} />}
+    <BlurTargetView ref={backdrop} style={styles.flex}>
+      <MapScrollView ref={scroll} animated testID="page-scroll" keyboardShouldPersistTaps="handled" style={styles.flex}
+        onScroll={showHeader ? onPageScroll : undefined} scrollEventThrottle={16}
+        onLayout={event => { size.current.viewport = event.nativeEvent.layout.height; restoreScroll(); }}
+        onContentSizeChange={(_width, height) => { size.current.content = height; restoreScroll(); }}
+        onScrollBeginDrag={() => { pendingRestore.current = null; }}
+        stickyHeaderIndices={profileHero ? [0] : undefined}
+        contentContainerStyle={[styles.content, {
+          paddingTop: profileHero ? 0 : headerOffset + (profileDetail ? 0 : 10),
+          paddingHorizontal: profileDetail ? 0 : pagePadding,
+        }, !!profileHero && styles.profileContent, bottomClearance > 0 && { paddingBottom: bottomClearance }]}>
+        {profileHero ? <View style={{ paddingTop: headerOffset }} testID="profile-hero">{profileHero}</View> : null}
+        {profileHero ? <View style={styles.profileForeground} testID="profile-details">{noticeText}{children}</View> :
+          <>{summary}{noticeText}{children}</>}
+      </MapScrollView>
+    </BlurTargetView>
+  </KeyboardAvoidingView>;
+}
+
+function PageHeader({ title, compact, backdrop, height, onHeightChange, backAction, progress, scrolledAway }: {
+  title: string; compact: boolean;
+  backdrop: BlurViewProps['blurTarget']; height: number; onHeightChange: (height: number) => void;
+  backAction?: { onPress: () => void; disabled?: boolean }; progress: SharedValue<number>;
+  scrolledAway: SharedValue<boolean>;
+}) {
+  const hasBack = !!backAction;
+  const reducedMotion = useReducedMotion();
   const sideStyle = [styles.pageHeaderSide, compact && styles.compactPageHeaderSide];
-  return <View testID="page-header" style={[styles.pageHeader, compact && styles.compactPageHeader]}
-    onLayout={event => onHeightChange(event.nativeEvent.layout.height)}>
-    <HeaderBackdrop target={backdrop} style={styles.headerBackdrop} />
-    <View style={sideStyle}>
-      <Text allowFontScaling={false} style={[styles.brand, styles.headerText, compact && styles.compactBrand]}>
-        Coma<Text style={styles.brandAccent}>Bem</Text>
-      </Text>
+  const [titleHidden, setTitleHidden] = useState(false);
+  const headerTravel = height + headerFadeHeight;
+
+  useAnimatedReaction(() => scrolledAway.get(), (hidden, previous) => {
+    if (hidden !== previous) scheduleOnRN(setTitleHidden, hidden);
+  });
+  const scrollProgress = useDerivedValue(() => withTiming(scrolledAway.get() ? 1 : 0, {
+    duration: reducedMotion ? 95 : 140,
+    easing: headerEasing,
+    reduceMotion: ReduceMotion.Never,
+  }));
+  const scrollMotion = useAnimatedStyle(() => {
+    const position = scrollProgress.get();
+    return {
+      opacity: 1 - position,
+      transform: [{ translateY: reducedMotion ? 0 : -headerTravel * position }],
+    };
+  });
+
+  useEffect(() => {
+    progress.set(withTiming(hasBack ? 1 : 0, {
+      duration: reducedMotion ? 95 : 140,
+      easing: headerEasing,
+      reduceMotion: ReduceMotion.Never,
+    }));
+  }, [hasBack, progress, reducedMotion]);
+
+  const brandMotion = useAnimatedStyle(() => {
+    const position = progress.get();
+    return {
+      opacity: reducedMotion ? 1 - position : interpolate(position, [0, 0.65], [1, 0], Extrapolation.CLAMP),
+      transform: [{ translateX: reducedMotion ? 0 : -22 * position }, { scale: reducedMotion ? 1 : 1 - 0.06 * position }],
+    };
+  });
+  const backMotion = useAnimatedStyle(() => {
+    const position = progress.get();
+    return {
+      opacity: reducedMotion ? position : interpolate(position, [0.28, 1], [0, 1], Extrapolation.CLAMP),
+      transform: [{ translateX: reducedMotion ? 0 : 12 * (1 - position) }, { scale: reducedMotion ? 1 : 0.94 + 0.06 * position }],
+    };
+  });
+
+  return <View pointerEvents="box-none" style={[styles.headerOverlay, { height: headerTravel }]}>
+    <View testID="page-header" pointerEvents="box-none" style={styles.pageHeader}
+      onLayout={event => onHeightChange(event.nativeEvent.layout.height)}>
+      <Animated.View testID="page-header-content" pointerEvents="none" aria-hidden={titleHidden}
+        accessibilityElementsHidden={titleHidden} importantForAccessibility={titleHidden ? 'no-hide-descendants' : 'auto'}
+        style={[styles.pageHeaderContent, compact && styles.compactPageHeaderContent, scrollMotion]}>
+        <HeaderBackdrop target={backdrop} style={styles.headerBackdrop} />
+        <View style={sideStyle}>
+          <Animated.View testID="page-header-brand" aria-hidden={hasBack}
+            accessibilityElementsHidden={hasBack} importantForAccessibility={hasBack ? 'no-hide-descendants' : 'auto'}
+            style={[styles.pageHeaderLeading, brandMotion]}>
+            <Text allowFontScaling={false} style={[styles.brand, styles.headerText, compact && styles.compactBrand]}>
+              Coma<Text style={styles.brandAccent}>Bem</Text>
+            </Text>
+          </Animated.View>
+        </View>
+        <Text accessibilityRole="header" accessibilityLabel={title} numberOfLines={2}
+          style={[styles.pageTitle, styles.headerText, compact && styles.compactPageTitle]}>
+          {title}
+        </Text>
+        <View style={sideStyle} />
+      </Animated.View>
+      <Animated.View pointerEvents={hasBack ? 'box-none' : 'none'} aria-hidden={!hasBack}
+        accessibilityElementsHidden={!hasBack} importantForAccessibility={hasBack ? 'auto' : 'no-hide-descendants'}
+        style={[sideStyle, styles.pageHeaderBackSlot, compact && styles.compactPageHeaderBackSlot, backMotion]}>
+        <Pressable testID="page-header-back" accessibilityRole="button" accessibilityLabel={t('Voltar')}
+          accessibilityState={{ disabled: !backAction || backAction.disabled }} disabled={!backAction || backAction.disabled}
+          onPress={backAction?.onPress}
+          style={({ pressed }) => [styles.headerBackButton, (pressed || backAction?.disabled) && ui.pressed]}>
+          <Icon name="arrow-left" size={24} />
+        </Pressable>
+      </Animated.View>
     </View>
-    <Text accessibilityRole="header" accessibilityLabel={title} numberOfLines={2}
-      style={[styles.pageTitle, styles.headerText, compact && styles.compactPageTitle]}>
-      {title}
-    </Text>
-    <View style={sideStyle} />
   </View>;
 }
 
@@ -883,9 +1023,13 @@ function Login({ close }: { close: () => void }) {
         onPress={() => { setError(''); setShowEmail(true); }}>{t('Usar e-mail e senha')}</Button>
       {bostonQaEnabled && <>
         <SectionHeading>{t('Testes de Boston')}</SectionHeading>
-        <Button variant="secondary" disabled={busy} onPress={() => void signIn('organizer')}>{t('Organizador de teste')}</Button>
-        <Button variant="secondary" disabled={busy} onPress={() => void signIn('vendor')}>{t('Expositor de teste')}</Button>
-        <Button variant="secondary" disabled={busy} onPress={() => void signIn('visitor-0')}>{t('Consumidor de teste')}</Button>
+        <Text style={ui.body}>{t('Para entrar com e-mail, use uma das contas abaixo e a senha {0}.', bostonQaCredentials.password)}</Text>
+        {([
+          ['organizer', 'Organizador de teste'],
+          ['vendor', 'Expositor de teste'],
+          ['visitor-0', 'Consumidor de teste'],
+        ] as const).map(([role, label]) => <Button key={role} variant="secondary" disabled={busy}
+          onPress={() => void signIn(role)}>{t(label)}{'\n'}{bostonQaCredentials.emails[role]}</Button>)}
       </>}
     </>}
     <ErrorText>{error}</ErrorText>
@@ -931,14 +1075,20 @@ const styles = StyleSheet.create({
   flex: { flex: 1 },
 
 
-  headerOverlay: { position: 'absolute', top: 0, left: 0, right: 0, zIndex: 2 },
-  headerBackdrop: { ...StyleSheet.absoluteFill, bottom: -30 },
-  pageHeader: { width: '100%', maxWidth: 760, alignSelf: 'center', flexDirection: 'row', alignItems: 'center',
+  headerOverlay: { position: 'absolute', top: 0, left: 0, right: 0, zIndex: 2, overflow: 'hidden' },
+  headerBackdrop: { ...StyleSheet.absoluteFill, bottom: -headerFadeHeight },
+  pageHeader: { width: '100%', maxWidth: 760, alignSelf: 'center' },
+  pageHeaderContent: { flexDirection: 'row', alignItems: 'center',
     gap: 12, paddingHorizontal: layout.pagePadding, paddingVertical: 6, minHeight: headerMinHeight },
   headerText: { textShadowColor: 'rgba(255, 250, 247, 0.9)', textShadowOffset: { width: 0, height: 0 }, textShadowRadius: 5 },
-  compactPageHeader: { gap: 7, paddingHorizontal: layout.compactPagePadding },
-  pageHeaderSide: { width: 104, alignItems: 'flex-start' },
+  compactPageHeaderContent: { gap: 7, paddingHorizontal: layout.compactPagePadding },
+  pageHeaderSide: { width: 104, minHeight: headerBackSize },
   compactPageHeaderSide: { width: 88 },
+  pageHeaderLeading: { ...StyleSheet.absoluteFill, alignItems: 'flex-start', justifyContent: 'center' },
+  pageHeaderBackSlot: { position: 'absolute', top: 0, bottom: 0, left: layout.pagePadding, alignItems: 'flex-start', justifyContent: 'center' },
+  compactPageHeaderBackSlot: { left: layout.compactPagePadding },
+  headerBackButton: { width: headerBackSize, height: headerBackSize, borderRadius: headerBackSize / 2,
+    alignItems: 'center', justifyContent: 'center', backgroundColor: color.light },
   brand: { fontSize: 21, fontWeight: '900', color: color.ink, letterSpacing: -0.8, flexShrink: 0 },
   compactBrand: { fontSize: 18 },
   brandAccent: { color: color.green },
@@ -949,11 +1099,6 @@ const styles = StyleSheet.create({
   profileContent: { gap: 0 },
   // React Native and React Native Web render the sticky header at z-index 10.
   profileForeground: { marginTop: -30, zIndex: 11 },
-  backOverlay: { position: 'absolute', left: 0, right: 0, alignItems: 'center', zIndex: 1 },
-  backRail: { width: '100%', maxWidth: 760, alignItems: 'flex-start' },
-  backButton: { width: backButtonSize, height: backButtonSize, borderRadius: backButtonSize / 2,
-    alignItems: 'center', justifyContent: 'center' },
-  summaryBesideBack: { minHeight: backButtonSize, paddingLeft: backButtonSize + 12, justifyContent: 'center' },
 
   navPosition: { position: 'absolute', left: layout.compactPagePadding, right: layout.compactPagePadding, bottom: navBottom, alignItems: 'center' },
   nav: { width: '100%', maxWidth: 460, flexDirection: 'row', gap: 3, padding: 4, borderRadius: 30 },
@@ -977,7 +1122,6 @@ const styles = StyleSheet.create({
   welcomeCopy: { gap: 6 },
   welcomeText: { textAlign: 'center' },
   languageOptions: { alignSelf: 'stretch', gap: 10 },
-  accountLanguageOptions: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   authLogoWrap: { width: 126, height: 126, borderRadius: 34, backgroundColor: '#FFF1C9', alignItems: 'center', justifyContent: 'center' },
   authLogo: { width: 112, height: 112 },
   loginBrand: { alignItems: 'center', gap: 6, paddingBottom: 4 },

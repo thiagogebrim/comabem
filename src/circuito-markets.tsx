@@ -1,8 +1,9 @@
-import { displayDate, getLanguage, locale, t } from './circuito-language';
+import { displayDate, displayDistance, getLanguage, locale, t } from './circuito-language';
 import { readDevicePoint } from './circuito-location';
 import { findAddress, reverseAddress } from './circuito-geocoding';
 import { addAdDays } from './ad-dates';
 import { bentoRows } from './bento-grid';
+import { lineupTiles } from './circuito-lineup';
 import { useDefaultCity } from './circuito-preferences';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 
@@ -201,7 +202,7 @@ const brandStyles = StyleSheet.create({
   discoveryArrow: { width: 30, height: 30, borderRadius: 15, backgroundColor: color.light, alignItems: 'center', justifyContent: 'center' },
 });
 
-const categorySurfaces = ['#FADDE3', '#DCE9FF', '#FFE2C6', '#E9DDF5', '#E1EBCF', '#D8EEE8'];
+const categorySurfaces = ['#FADDE3', '#DCE9FF', '#FFE2C6', '#E9DDF5', '#E1EBCF', '#DDEAF7', '#D8EEE8'];
 
 export function CategoryBrowser({ choose }: { choose: (category: Category) => void }) {
   return <>
@@ -216,8 +217,8 @@ export function CategoryBrowser({ choose }: { choose: (category: Category) => vo
 }
 
 function DiscoveryMarketCard({ market, onPress }: { market: Market; onPress: () => void }) {
-  const dateText = (market.next_day ? dateAndTime(market.next_day, market.starts ?? '', market.ends ?? '') : '') +
-    (market.distance != null ? ' · ' + market.distance.toLocaleString(locale()) + ' km' : '');
+  const dateText = [market.next_day && dateAndTime(market.next_day, market.starts ?? '', market.ends ?? ''),
+    market.distance != null && displayDistance(market.distance)].filter(Boolean).join(' · ');
   return <Pressable accessibilityRole="button" onPress={onPress}
     style={({ pressed }) => [brandStyles.discoveryCard, pressed && ui.pressed]}>
     {market.cover ? <Image source={{ uri: photoUri(market.cover) }} resizeMode="cover" style={brandStyles.discoveryImage} /> :
@@ -246,7 +247,7 @@ function ExploreFilters({ filters, apply, onClose }: { filters: VisitFilters; ap
 
     <Text style={ui.label}>{t('Distância máxima')}</Text>
 
-    <View style={circuit.row}>{[10, 25, 50, 100, 200].map(radius => <Chip key={radius} label={radius + ' km'}
+    <View style={circuit.row}>{[10, 25, 50, 100, 200].map(radius => <Chip key={radius} label={displayDistance(radius)}
 
       selected={draft.radius === radius} onPress={() => setDraft({ ...draft, radius })} />)}</View>
 
@@ -596,7 +597,7 @@ export function EntityDetail({ kind, id, signedIn, revision, login, open, edit, 
           {lineupNetwork}
           {lineup.length ? <View style={marketProfileStyles.vendorGrid}>{lineup.map(item =>
             <View key={item.id} style={marketProfileStyles.vendorGridItem}>
-              <VendorGridCard item={item} open={() => open('vendor', item.id)} />
+              <VendorGridCard item={item} photo={item.photos?.[0] ?? item.cover} open={() => open('vendor', item.id)} />
             </View>)}</View> : lineupReady && <Text style={ui.body}>{t('Nenhum expositor confirmado para esta data.')}</Text>}
           {moreVendors}
         </>}
@@ -733,12 +734,12 @@ const marketProfileStyles = StyleSheet.create({
   lineupDate: { flexDirection: 'row', alignItems: 'center', gap: 10, borderRadius: 14,
     backgroundColor: color.light, paddingHorizontal: 12, paddingVertical: 10 },
   lineupDateLabel: { flex: 1, minWidth: 0, color: color.green, fontSize: 22, lineHeight: 28, fontWeight: '800' },
-  lineup: { gap: 10 },
+  lineup: { gap: 10, borderRadius: 14, backgroundColor: color.surfaceStrong },
   lineupRow: { flexDirection: 'row', gap: 10 },
   lineupColumn: { flex: 1, minWidth: 0 },
   lineupLargeColumn: { flex: 1.2 },
   vendorGridCard: { gap: 9, paddingBottom: 8 },
-  vendorTile: { flexGrow: 1, gap: 0, paddingBottom: 0, borderRadius: 14, overflow: 'hidden', backgroundColor: color.white },
+  vendorTile: { flexGrow: 1, gap: 0, paddingBottom: 0, borderRadius: 14, overflow: 'hidden', backgroundColor: color.surface },
   vendorWideTile: { flexDirection: 'row' },
   vendorGridPhoto: { overflow: 'hidden', backgroundColor: color.light },
   vendorGridDetails: { gap: 9 },
@@ -819,14 +820,11 @@ const vendorGridPhotos = StyleSheet.create({
   wide: { width: '48%', minHeight: 128 },
 });
 
-function VendorGridCard({ item, category, layout = 'standard', open }: {
-  item: Profile; category?: Category; layout?: keyof typeof vendorGridPhotos; open: () => void;
+function VendorGridCard({ item, category, photo, layout = 'standard', open }: {
+  item: Profile; category?: Category; photo?: string | null; layout?: keyof typeof vendorGridPhotos; open: () => void;
 }) {
   const tile = layout !== 'standard';
   const wide = layout === 'wide';
-  const loadGallery = useCallback((signal: AbortSignal) => item.photos ? Promise.resolve(item) : api.vendor(item.id, signal), [item]);
-  const gallery = useResource(loadGallery);
-  const background = item.photos?.[0] ?? gallery.value?.photos?.[0];
   const rating = item.rating.average == null ? t('Sem avaliações') :
     item.rating.average.toLocaleString(locale(), { minimumFractionDigits: 1 }) + ` · ${item.rating.count}`;
   return <Pressable accessibilityRole="button" accessibilityLabel={t('Ver perfil de {0}', item.name)}
@@ -834,9 +832,9 @@ function VendorGridCard({ item, category, layout = 'standard', open }: {
     style={({ pressed }) => [marketProfileStyles.vendorGridCard, tile && marketProfileStyles.vendorTile,
       wide && marketProfileStyles.vendorWideTile, pressed && { opacity: 0.72 }]}>
     <View style={[marketProfileStyles.vendorGridPhoto, vendorGridPhotos[layout]]}>
-      {background ? <Image source={{ uri: photoUri(background) }} resizeMode="cover"
+      {photo ? <Image source={{ uri: photoUri(photo) }} resizeMode="cover"
         style={[StyleSheet.absoluteFill, { width: '100%', height: '100%' }]} /> :
-        <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}><Icon name={categoryIcons[item.category]} size={36} /></View>}
+        <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}><Icon name={categoryIcons[category ?? item.category]} size={36} /></View>}
       {category && <View pointerEvents="none" style={marketProfileStyles.vendorCategoryTag}>
         <CategoryTags values={[category]} />
       </View>}
@@ -857,24 +855,19 @@ function VendorGridCard({ item, category, layout = 'standard', open }: {
   </Pressable>;
 }
 
-const rosterCategoryOrder: Category[] = ['music', ...categoryKeys.filter(category => category !== 'music')];
-
 function ConfirmedLineup({ lineup, openVendor }: { lineup: Profile[]; openVendor: (id: string) => void }) {
-  const cards = rosterCategoryOrder.flatMap(category => lineup
-    .filter(item => (item.categories ?? [item.category]).includes(category))
-    .map(item => ({ category, item })));
-  const rows = bentoRows(cards);
+  const rows = bentoRows(lineupTiles(lineup));
 
   return <View style={marketProfileStyles.lineup}>
     {rows.map((row, rowIndex) => {
       const [left] = row;
       const wide = row.length === 1;
       return <View key={left.category + ':' + left.item.id} style={marketProfileStyles.lineupRow}>
-        {row.map(({ category, item }, index) => {
+        {row.map(({ category, item, photo }, index) => {
           const large = !wide && index === rowIndex % 2;
           return <View key={category + ':' + item.id}
             style={[marketProfileStyles.lineupColumn, large && marketProfileStyles.lineupLargeColumn]}>
-            <VendorGridCard item={item} category={category} layout={wide ? 'wide' : large ? 'large' : 'small'}
+            <VendorGridCard item={item} category={category} photo={photo} layout={wide ? 'wide' : large ? 'large' : 'small'}
               open={() => openVendor(item.id)} />
           </View>;
         })}
@@ -882,6 +875,8 @@ function ConfirmedLineup({ lineup, openVendor }: { lineup: Profile[]; openVendor
     })}
   </View>;
 }
+
+const rosterCategoryOrder: Category[] = ['music', ...categoryKeys.filter(category => category !== 'music')];
 
 const rosterCategoryLabel = (category?: OpeningCategory) =>
   category === undefined ? t('Todas as categorias') : category === 'any' ? t('Qualquer categoria') : t(categories[category]);

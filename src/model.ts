@@ -1,3 +1,5 @@
+import { t } from './circuito-language';
+
 export const categories = {
   burger: { label: 'Hambúrguer', icon: 'hamburger', ink: '#93442C', tint: '#F8E1D6' },
   hotdog: { label: 'Cachorro-quente', icon: 'food-hot-dog', ink: '#93442C', tint: '#F8E1D6' },
@@ -251,7 +253,7 @@ export function dateLabel(ad: Listing) {
 }
 
 export function cityLabel(city: City) {
-  return city.name + ' · ' + city.state + (cityCountry(city) === 'US' ? ' · EUA' : '');
+  return city.name + ' · ' + city.state + (cityCountry(city) === 'US' ? ' · ' + t('EUA') : '');
 }
 
 export function listingTitle(ad: Listing) {

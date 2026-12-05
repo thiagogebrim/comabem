@@ -42,6 +42,12 @@ export function locale() {
   return language === 'en' ? 'en-US' : 'pt-BR';
 }
 
+export function displayDistance(kilometers: number) {
+  const inMiles = language === 'en';
+  const distance = inMiles ? kilometers / 1.609344 : kilometers;
+  return distance.toLocaleString(locale(), { maximumFractionDigits: 1 }) + (inMiles ? ' mi' : ' km');
+}
+
 export function displayDate(iso: string | null) {
   if (!iso) return '';
   const [year, month, day] = iso.split('-');

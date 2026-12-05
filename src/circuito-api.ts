@@ -5,12 +5,13 @@ import 'react-native-url-polyfill/auto';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { createClient, type Session } from '@supabase/supabase-js';
 import { AppState, Platform } from 'react-native';
+import bostonQaCredentials from './boston-qa-credentials.json';
 import { cityCenter } from './locations';
 import type { Account, City, Point } from './model';
 
 export const categories = {
   food: 'Comidas e bebidas', retail: 'Lojas e expositores', crafts: 'Artesanato',
-  music: 'Música ao vivo', entertainment: 'Eventos e atrações', other: 'Outros',
+  music: 'Música ao vivo', entertainment: 'Eventos e atrações', clothing: 'Roupas', other: 'Outros',
 } as const;
 export type Category = keyof typeof categories;
 export type OpeningCategory = Category | 'any';
@@ -147,7 +148,7 @@ async function findGuestMarkets(filters: VisitFilters, offset: number) {
   const matches = markets.flatMap(market => {
     const date = market.dates?.find(item => !item.canceled && item.day >= today &&
       (!filters.day || item.day === filters.day) &&
-      (!category || market.category === category ||
+      (!category || market.category === category || market.categories?.includes(category) ||
         item.lineup.some(vendor => (vendor.categories ?? [vendor.category]).includes(category))));
     if (!date) return [];
     const point = market.pin_lat != null && market.pin_lng != null ? { lat: market.pin_lat, lng: market.pin_lng } : undefined;
@@ -183,7 +184,7 @@ function sameStringList(left: string[] = [], right: string[] = []) {
 export const googleLoginEnabled = Platform.OS === 'web' || Platform.OS === 'android' || Platform.OS === 'ios';
 export const bostonQaEnabled = Platform.OS === 'web' && process.env.EXPO_PUBLIC_CIRCUITO_BOSTON_QA === '1' &&
   /^http:\/\/(localhost|127\.0\.0\.1):56321\/?$/.test(backendUrl ?? '');
-export type BostonQaRole = 'organizer' | 'vendor' | 'visitor-0';
+export type BostonQaRole = keyof typeof bostonQaCredentials.emails;
 
 export const api = {
   consumeOAuthError,
@@ -195,11 +196,7 @@ export const api = {
   },
   async signInToBostonQa(role: BostonQaRole) {
     if (!bostonQaEnabled) throw new Error('account_unavailable');
-    const { error } = await client().auth.signInWithPassword({
-      email: role + '@boston.comabem.example',
-      password: 'ComaBem-Boston-Local-2026',
-    });
-    if (error) throw error;
+    await api.signInWithEmail(bostonQaCredentials.emails[role], bostonQaCredentials.password);
   },
   cancelSeries(series: string, vendor: string) { return rpc<void>('cancel_series', {p_series:series,p_vendor:vendor}); },
   saveDefaultCity(city?: City) { return rpc<AccountProfile>('save_default_city', { p_city: city?.id ?? null }); },

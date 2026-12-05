@@ -81,9 +81,9 @@ export function ProfileAlbum({ kind, id, album, revision, viewer }: {
 }
 
 const styles = StyleSheet.create({
-  grid: { gap: 8 },
+  grid: { gap: 8, borderRadius: 14, backgroundColor: color.surfaceStrong },
   row: { flexDirection: 'row', gap: 8 },
-  tile: { flex: 1, minWidth: 0, borderRadius: 14, overflow: 'hidden', backgroundColor: color.white },
+  tile: { flex: 1, minWidth: 0, borderRadius: 14, overflow: 'hidden', backgroundColor: color.surface },
   largeTile: { flex: 1.2 },
   photo: { width: '100%', overflow: 'hidden', backgroundColor: color.light },
   widePhoto: { aspectRatio: 2.1, maxHeight: 264 },
@@ -91,7 +91,7 @@ const styles = StyleSheet.create({
   largePhoto: { aspectRatio: 1.68, maxHeight: 208 },
   image: { ...StyleSheet.absoluteFill, width: '100%', height: '100%' },
   description: { color: color.muted, fontSize: 14, lineHeight: 20, paddingHorizontal: 10, paddingVertical: 8 },
-  coverGrid: { flex: 1, gap: 4, backgroundColor: color.paper },
+  coverGrid: { flex: 1, gap: 4, borderRadius: 0 },
   coverRow: { flex: 1, minHeight: 0, gap: 4 },
   coverLeadRow: { flex: 1.3 },
   coverTile: { borderRadius: 0 },

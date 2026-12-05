@@ -13,12 +13,14 @@ import tempfile
 from urllib.request import Request, urlopen
 from uuid import NAMESPACE_URL, uuid5
 
-from PIL import Image, ImageOps
-
-
 CITY = 102507000
-QA_PASSWORD = 'ComaBem-Boston-Local-2026'
 FIXTURES = Path(__file__).with_name('boston-fixtures.json')
+QA_CREDENTIALS = json.loads((FIXTURES.parent.parent / 'src' / 'boston-qa-credentials.json').read_text(encoding='utf-8'))
+QA_ACCOUNTS = {
+    'organizer': ('Boston QA Organizer', 'admin', 0),
+    'vendor': ('Boston QA Exhibitor', 'vendor', 1),
+    'visitor-0': ('Boston QA Visitor 0', 'consumer', 2),
+}
 
 
 def fixture_id(key):
@@ -43,11 +45,38 @@ def insert(table, **columns):
     return f'insert into {table} ({fields}) values ({values}) on conflict do nothing;'
 
 
+def append_account(lines, key, name, role, index, *, enable_qa_login):
+    uid = fixture_id(f'account/{key}')
+    fixture_email = key + '@boston.comabem.example'
+    local_email = QA_CREDENTIALS['emails'].get(key) if enable_qa_login else None
+    verified_at = '2026-12-03T12:00:00Z'
+    lines.append(insert('auth.users', id=uid, instance_id='00000000-0000-0000-0000-000000000000',
+                        aud='authenticated', role='authenticated', email=local_email or fixture_email,
+                        email_confirmed_at=verified_at, raw_app_meta_data='{"provider":"email","providers":["email"]}',
+                        raw_user_meta_data='{}', confirmation_token='', recovery_token='', email_change='',
+                        email_change_token_new='', email_change_token_current='', reauthentication_token='',
+                        created_at=verified_at, updated_at=verified_at))
+    if local_email:
+        lines.append(f"""update auth.users set
+            email={sql_value(local_email)}, email_confirmed_at=coalesce(email_confirmed_at, now()),
+            encrypted_password=extensions.crypt({sql_value(QA_CREDENTIALS['password'])}, extensions.gen_salt('bf')),
+            created_at=coalesce(created_at, now()), updated_at=now(),
+            email_change_token_new=coalesce(email_change_token_new, ''),
+            email_change_token_current=coalesce(email_change_token_current, ''),
+            reauthentication_token=coalesce(reauthentication_token, '')
+            where id={sql_value(uid)} and email in ({sql_value(fixture_email)}, {sql_value(local_email)});""")
+    lines.append(insert('circuito.account_roles', account_id=uid, role=role, name=name,
+                        phone=f'161755501{index:02d}', city_id=CITY))
+    return uid
+
+
 def photo(url):
     cache = Path(tempfile.gettempdir(), 'comabem-boston-photos')
     cache.mkdir(exist_ok=True)
     path = cache / (sha256(url.encode()).hexdigest() + '.jpg')
     if not path.exists():
+        from PIL import Image, ImageOps
+
         request = Request(url, headers={'User-Agent': 'ComaBemLocalQA/1.0'})
         try:
             with urlopen(request, timeout=30) as response:
@@ -71,31 +100,14 @@ def seed_statements(data, pictures, start, *, enable_qa_login=True):
     visits = {row['key']: row for row in data['vendors']}
     lines = ['begin;']
 
-    def account(key, name, role, index, login=False):
-        uid = fixture_id(f'account/{key}')
-        email = key + '@boston.comabem.example'
-        phone = f'161755501{index:02d}'
-        fields = insert('auth.users', id=uid, instance_id='00000000-0000-0000-0000-000000000000',
-                        aud='authenticated', role='authenticated', email=email, email_confirmed_at='2026-12-03T12:00:00Z',
-                        raw_app_meta_data='{"provider":"email","providers":["email"]}', raw_user_meta_data='{}',
-                        confirmation_token='', recovery_token='', email_change='', email_change_token_new='',
-                        email_change_token_current='', reauthentication_token='',
-                        created_at='2026-12-03T12:00:00Z', updated_at='2026-12-03T12:00:00Z')
-        lines.append(fields)
-        if login and enable_qa_login:
-            lines.append(f"update auth.users set created_at=coalesce(created_at,now()), updated_at=coalesce(updated_at,now()), "
-                         f"email_change_token_new=coalesce(email_change_token_new,''), "
-                         f"email_change_token_current=coalesce(email_change_token_current,''), "
-                         f"reauthentication_token=coalesce(reauthentication_token,'') where id={sql_value(uid)};")
-            lines.append(f"update auth.users set encrypted_password=extensions.crypt({sql_value(QA_PASSWORD)},"
-                         f"extensions.gen_salt('bf')) where id={sql_value(uid)} and coalesce(encrypted_password,'')='';")
-        lines.append(insert('circuito.account_roles', account_id=uid, role=role, name=name, phone=phone, city_id=CITY))
-        return uid
+    def account(key, name, role, index):
+        return append_account(lines, key, name, role, index, enable_qa_login=enable_qa_login)
 
-    organizer = account('organizer', 'Boston QA Organizer', 'admin', 0, login=True)
-    test_vendor = account('vendor', 'Boston QA Exhibitor', 'vendor', 1, login=True)
-    reviewers = [account(f'visitor-{index}', f'Boston QA Visitor {index}', 'consumer', index + 2, login=index == 0)
-                 for index in range(3)]
+    qa_accounts = {key: account(key, *details) for key, details in QA_ACCOUNTS.items()}
+    organizer = qa_accounts['organizer']
+    test_vendor = qa_accounts['vendor']
+    reviewers = [qa_accounts['visitor-0'], account('visitor-1', 'Boston QA Visitor 1', 'consumer', 3),
+                 account('visitor-2', 'Boston QA Visitor 2', 'consumer', 4)]
 
     def images(row):
         return [pictures[url] for url in row['photos']]
@@ -189,12 +201,30 @@ def seed_statements(data, pictures, start, *, enable_qa_login=True):
     return '\n'.join(lines)
 
 
+def apply_local_seed(sql):
+    subprocess.run(['docker', 'exec', '-i', 'supabase_db_circuito', 'psql', '-U', 'postgres',
+                    '-q', '-v', 'ON_ERROR_STOP=1'], input=sql, encoding='utf-8', check=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--start', type=date.fromisoformat, default=date.today() + timedelta(days=1))
-    parser.add_argument('--download-only', action='store_true', help='Validate and cache the source images.')
-    parser.add_argument('--export-sql', type=Path, help='Export a transaction without local QA passwords.')
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--download-only', action='store_true', help='Validate and cache the source images.')
+    mode.add_argument('--export-sql', type=Path, help='Export a transaction without local QA passwords.')
+    mode.add_argument('--accounts-only', action='store_true', help='Refresh the local QA logins and their starting roles.')
     args = parser.parse_args()
+    if args.accounts_only:
+        lines = ['begin;']
+        for key, (name, role, index) in QA_ACCOUNTS.items():
+            uid = append_account(lines, key, name, role, index, enable_qa_login=True)
+            email = QA_CREDENTIALS['emails'][key]
+            lines.append(f"update circuito.account_roles set role={sql_value(role)} where account_id=("
+                         f"select id from auth.users where id={sql_value(uid)} and email={sql_value(email)});")
+        apply_local_seed('\n'.join([*lines, 'commit;']))
+        print('Refreshed the three local Boston QA logins.')
+        return
+
     data = json.loads(FIXTURES.read_text(encoding='utf-8'))
     urls = list(dict.fromkeys(url for row in data['markets'] + data['vendors'] for url in row['photos']))
     failures = []
@@ -212,9 +242,7 @@ def main():
     if args.export_sql:
         args.export_sql.write_text(seed_statements(data, pictures, args.start, enable_qa_login=False), encoding='utf-8')
     elif not args.download_only:
-        subprocess.run(['docker', 'exec', '-i', 'supabase_db_circuito', 'psql', '-U', 'postgres',
-                        '-q', '-v', 'ON_ERROR_STOP=1'], input=seed_statements(data, pictures, args.start),
-                       encoding='utf-8', check=True)
+        apply_local_seed(seed_statements(data, pictures, args.start))
         print(f"Seeded {len(data['markets'])} Boston markets and {len(data['vendors'])} vendors.")
 
 
