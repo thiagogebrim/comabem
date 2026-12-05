@@ -5,7 +5,7 @@ import 'react-native-url-polyfill/auto';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { createClient, type Session } from '@supabase/supabase-js';
 import { AppState, Platform } from 'react-native';
-import bostonQaCredentials from './boston-qa-credentials.json';
+import { bostonQaCredentials, type BostonQaRole } from './boston-qa';
 import { cityCenter } from './locations';
 import type { Account, City, Point } from './model';
 
@@ -184,7 +184,6 @@ function sameStringList(left: string[] = [], right: string[] = []) {
 export const googleLoginEnabled = Platform.OS === 'web' || Platform.OS === 'android' || Platform.OS === 'ios';
 export const bostonQaEnabled = Platform.OS === 'web' && process.env.EXPO_PUBLIC_CIRCUITO_BOSTON_QA === '1' &&
   /^http:\/\/(localhost|127\.0\.0\.1):56321\/?$/.test(backendUrl ?? '');
-export type BostonQaRole = keyof typeof bostonQaCredentials.emails;
 
 export const api = {
   consumeOAuthError,
@@ -195,7 +194,7 @@ export const api = {
     if (error) throw error;
   },
   async signInToBostonQa(role: BostonQaRole) {
-    if (!bostonQaEnabled) throw new Error('account_unavailable');
+    if (!bostonQaEnabled || !bostonQaCredentials) throw new Error('account_unavailable');
     await api.signInWithEmail(bostonQaCredentials.emails[role], bostonQaCredentials.password);
   },
   cancelSeries(series: string, vendor: string) { return rpc<void>('cancel_series', {p_series:series,p_vendor:vendor}); },

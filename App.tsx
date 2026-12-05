@@ -16,9 +16,9 @@ import { scheduleOnRN } from 'react-native-worklets';
 
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 
-import { api, bostonQaEnabled, configured, errorMessage, googleLoginEnabled, guestPreview, type AccountRole, type BostonQaRole, type CircuitoAccount, type Kind, type Market, type MarketDate, type Opening, type OpeningCategory, type Profile, type VisitFilters } from './src/circuito-api';
+import { api, bostonQaEnabled, configured, errorMessage, googleLoginEnabled, guestPreview, type AccountRole, type CircuitoAccount, type Kind, type Market, type MarketDate, type Opening, type OpeningCategory, type Profile, type VisitFilters } from './src/circuito-api';
 import { AppleSignInButton } from './src/apple-sign-in';
-import bostonQaCredentials from './src/boston-qa-credentials.json';
+import { bostonQaCredentials, type BostonQaRole } from './src/boston-qa';
 import { AccountSafety } from './src/circuito-moderation';
 
 import { OrganizerUpcoming, RoleDashboard, VendorUpcoming, type DashboardSection } from './src/circuito-dashboard';
@@ -973,6 +973,7 @@ function RolePicker({ current, signupLanguage, savedLanguage, selected, cityChan
 
 function Login({ close }: { close: () => void }) {
   type Method = 'apple' | 'google' | 'email' | BostonQaRole;
+  const qaCredentials = bostonQaCredentials;
   const [pending, setPending] = useState<Method>();
   const [showEmail, setShowEmail] = useState(false);
   const [email, setEmail] = useState('');
@@ -1021,15 +1022,15 @@ function Login({ close }: { close: () => void }) {
       </> : <Text style={ui.body}>{t('Entre com Google na versão web do ComaBem.')}</Text>}
       <Button variant="secondary" icon="email-outline" disabled={busy}
         onPress={() => { setError(''); setShowEmail(true); }}>{t('Usar e-mail e senha')}</Button>
-      {bostonQaEnabled && <>
+      {bostonQaEnabled && qaCredentials && <>
         <SectionHeading>{t('Testes de Boston')}</SectionHeading>
-        <Text style={ui.body}>{t('Para entrar com e-mail, use uma das contas abaixo e a senha {0}.', bostonQaCredentials.password)}</Text>
+        <Text style={ui.body}>{t('Para entrar com e-mail, use uma das contas abaixo e a senha {0}.', qaCredentials.password)}</Text>
         {([
           ['organizer', 'Organizador de teste'],
           ['vendor', 'Expositor de teste'],
           ['visitor-0', 'Consumidor de teste'],
         ] as const).map(([role, label]) => <Button key={role} variant="secondary" disabled={busy}
-          onPress={() => void signIn(role)}>{t(label)}{'\n'}{bostonQaCredentials.emails[role]}</Button>)}
+          onPress={() => void signIn(role)}>{t(label)}{'\n'}{qaCredentials.emails[role]}</Button>)}
       </>}
     </>}
     <ErrorText>{error}</ErrorText>
