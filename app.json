@@ -8,6 +8,7 @@
     "userInterfaceStyle": "light",
     "scheme": "app.circuito.feiras",
     "ios": {
+      "version": "1.0.1",
       "supportsTablet": false,
       "bundleIdentifier": "app.circuito.feiras",
       "usesAppleSignIn": true,
