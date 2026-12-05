@@ -1,6 +1,6 @@
 import { displayDate, locale, t } from './circuito-language';
 import { PhotoGallery } from './gallery';
-import { Children, useEffect, useState, type ReactNode } from 'react';
+import { Children, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 
 import { ActivityIndicator, Image, Keyboard, Linking, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
@@ -95,6 +95,46 @@ export function NetworkState({ loading, error, retry }: { loading: boolean; erro
 
   return error ? <><ErrorText>{error}</ErrorText><Button variant="secondary" onPress={retry}>{t('Tentar novamente')}</Button></> : null;
 
+}
+
+export function usePagedResource<Page extends { items: unknown[]; more: boolean }>(
+  load: (offset: number, signal: AbortSignal) => Promise<Page>, refreshKey = 0,
+) {
+  type Item = Page['items'][number];
+  const loadFirst = useCallback((signal: AbortSignal) => load(0, signal), [load]);
+  const first = useResource(loadFirst, refreshKey);
+  const base = first.value;
+  const [extra, setExtra] = useState<{ base: Page; page: { items: Item[]; more: boolean } }>();
+  const [status, setStatus] = useState<{ base: Page; busy: boolean; error?: string }>();
+  const active = useRef<{ base: Page; offset: number; controller: AbortController } | null>(null);
+  useEffect(() => () => {
+    if (active.current && active.current.base === base) active.current.controller.abort();
+  }, [base]);
+
+  const page = extra?.base === base ? extra?.page : undefined;
+  const items: Item[] | undefined = page?.items ?? base?.items;
+  const more = page?.more ?? base?.more ?? false;
+  const current = status?.base === base ? status : undefined;
+
+  async function loadMore() {
+    if (!base || !items || !more || (active.current?.base === base && active.current.offset === items.length)) return;
+    const controller = new AbortController();
+    const request = { base, offset: items.length, controller };
+    active.current = request;
+    setStatus({ base, busy: true });
+    try {
+      const next = await load(request.offset, controller.signal);
+      if (!controller.signal.aborted) {
+        setExtra({ base, page: { items: [...items, ...next.items], more: next.more } });
+        setStatus({ base, busy: false });
+      }
+    } catch (failure) {
+      if (active.current === request) active.current = null;
+      if (!controller.signal.aborted) setStatus({ base, busy: false, error: errorMessage(failure) });
+    }
+  }
+
+  return { ...first, items, more, loadMore, moreBusy: current?.busy ?? false, moreError: current?.error };
 }
 
 export function PhoneField({ value, onChange, business = false, city }: {

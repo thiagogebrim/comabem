@@ -17,7 +17,7 @@ import { AccountSafety } from './src/circuito-moderation';
 
 import { OrganizerUpcoming, RoleDashboard, VendorUpcoming, type DashboardSection } from './src/circuito-dashboard';
 
-import { CategoryBrowser, Explore, EntityDetail, MyBusinesses, MyMarkets, ProfileEditor, ScheduleEditor, VendorAgenda, type AgendaSelection, type ManageMarket, type RosterFilter, type RosterSection } from './src/circuito-markets';
+import { CategoryBrowser, Explore, EntityDetail, ExistingProfileEditor, MyBusinesses, MyMarkets, ProfileEditor, ScheduleEditor, VendorAgenda, type AgendaSelection, type ManageMarket, type RosterFilter, type RosterSection } from './src/circuito-markets';
 
 import { readDevicePoint } from './src/circuito-location';
 import { cityAtDevicePoint } from './src/locations';
@@ -40,7 +40,7 @@ type Page =
 
   | RosterPage
 
-  | { type: 'profile'; kind: Kind; profile?: Profile }
+  | { type: 'profile'; kind: Kind; profile?: Profile; profileId?: string }
 
   | { type: 'schedule' | 'date'; market: Market; date?: MarketDate }
 
@@ -88,8 +88,8 @@ function currentPageTitle(tab: Tab, page: Page | undefined, role: AccountRole | 
     case 'roster':
       return { overview: t('Gerenciar feira'), dates: t('Datas da feira'), exhibitors: t('Expositores') }[page.section];
     case 'profile':
-      if (page.kind === 'market') return page.profile ? t('Editar feira') : t('Cadastrar feira');
-      return page.profile ? t('Editar expositor') : t('Cadastrar expositor');
+      if (page.kind === 'market') return page.profile || page.profileId ? t('Editar feira') : t('Cadastrar feira');
+      return page.profile || page.profileId ? t('Editar expositor') : t('Cadastrar expositor');
     case 'schedule': return t('Agenda semanal');
     case 'date': return page.date ? t('Editar data da feira') : t('Nova data da feira');
     case 'opening': return page.opening ? t('Editar vaga') : t('Criar vaga para expositor');
@@ -165,7 +165,7 @@ function ComaBem() {
   const { tab, stacks } = navigation;
   const stack = stacks[tab] ?? [];
   const page = stack.at(-1);
-  const registeringProfile = page?.type === 'profile' && !page.profile;
+  const registeringProfile = page?.type === 'profile' && !page.profile && !page.profileId;
   const editing = page?.type === 'profile' || page?.type === 'schedule' || page?.type === 'date' || page?.type === 'opening';
 
   const needsRole = !!account && !role;
@@ -299,20 +299,33 @@ function ComaBem() {
 
     if (!signedInId) return;
 
-    let active = true;
+    const controller = new AbortController();
 
-    api.accountProfile().then(value => {
-      if (!active) return;
+    api.accountProfile(controller.signal).then(value => {
+      if (controller.signal.aborted) return;
       const activeRole = value.name && value.phone ? value.role : null;
       setRole(activeRole);
-      setDefaultCity(value.city ?? undefined);
+      setDefaultCity(value.city ?? value.vendor_city ?? undefined);
       if (value.city) chooseCity(value.city);
+      else if (activeRole === 'vendor' && value.vendor_city) {
+        const city = value.vendor_city;
+        setFilters(current => current.city || current.point ? current : { ...current, city });
+      } else if (activeRole === 'vendor' && value.vendor_city === undefined) {
+        // Older servers supply only the saved city in the account response.
+        void api.mine(controller.signal).then(profiles => {
+          if (!controller.signal.aborted && profiles.vendors[0]) {
+            const city = profiles.vendors[0].city;
+            setDefaultCity(current => current ?? city);
+            setFilters(current => current.city || current.point ? current : { ...current, city });
+          }
+        }).catch(() => {});
+      }
       if (activeRole) setNavigation(current => current.stacks[current.tab]?.length
         ? current : { ...current, tab: homeTab[activeRole] });
     })
 
       .catch(async failure => {
-        if (!active) return;
+        if (controller.signal.aborted) return;
         const message = failure && typeof failure === 'object' && 'message' in failure ? String(failure.message) : '';
         const code = failure && typeof failure === 'object' && 'code' in failure ? String(failure.code) : '';
         if (message === 'account_unavailable' || code === 'PGRST301' || code === 'PGRST303') {
@@ -329,22 +342,10 @@ function ComaBem() {
         setRoleError(errorMessage(failure));
       });
 
-    return () => { active = false; };
+    return () => controller.abort();
 
   }, [signedInId, roleAttempt]);
 
-  useEffect(() => {
-    if (role !== 'vendor') return;
-    let active = true;
-    api.mine().then(profiles => {
-      if (active && profiles.vendors[0]) {
-        const city = profiles.vendors[0].city;
-        setDefaultCity(value => value ?? city);
-        setFilters(value => value.city || value.point ? value : {...value, city});
-      }
-    }).catch(() => {});
-    return () => {active=false;};
-  }, [role, revision]);
   const setStack = useCallback((update: (pages: Page[]) => Page[]) => {
     setNavigation(current => ({
       ...current,
@@ -423,9 +424,9 @@ function ComaBem() {
   function login() { setModal('login'); }
   function switchRole() { setModal('role'); }
 
-  function roleSelected(value: AccountRole, city?: City) {
-    setDefaultCity(city);
-    chooseCity(city ?? defaultCityForLanguage());
+  function roleSelected(value: AccountRole, city?: City, vendorCity?: City) {
+    setDefaultCity(city ?? vendorCity);
+    chooseCity(city ?? vendorCity ?? defaultCityForLanguage());
 
     setRole(value);
     setMarketDates({});
@@ -530,29 +531,42 @@ function ComaBem() {
         section: page.section, dateId: marketDates[page.id]?.id, day: marketDates[page.id]?.day,
         chooseDate: dateId => setMarketDates(current => ({ ...current, [page.id]: { id: dateId } })),
         openSection: section => push({ ...page, section, filter: undefined }),
+        editMarket: () => push({ type: 'profile', kind: 'market', profileId: page.id }),
         details: page.filter ? { filter: page.filter, changeFilter: updateRoster } : undefined,
       } : undefined}
       revision={revision} login={guestPreview ? undefined : login} open={open}
-      edit={profile => push({ type: 'profile', kind: page.kind, profile })}
+      edit={profile => push(profile.photos_deferred ? { type: 'profile', kind: page.kind, profileId: profile.id } :
+        { type: 'profile', kind: page.kind, profile })}
       showRoster={showRoster}
       showListing={(marketId, listingId, listingDay) => push({ type: 'participations', marketId, section: 'openings', listingId, listingDay })}
       showParticipations={(marketId, section) => push({ type: 'participations', marketId, section })}
       manage={manageMarket} changed={changed} />;
 
-    if (page?.type === 'profile') return <ProfileEditor initial={page.profile} kind={page.kind} cancel={back}
-      scrollToTop={scrollToTop} renderPage={renderPage} deleted={() => {
-        changed();
-        const wasMarket = page.kind === 'market';
-        setNavigation({ tab: wasMarket ? 'markets' : 'account',
-          stacks: wasMarket ? {} : { account: [{ type: 'businesses' }] } });
-        setNotice(wasMarket ? t('Feira excluída.') : t('Negócio excluído.'));
-      }} done={id => {
-        changed();
-        if (page.profile) { back(); setNotice(t('Cadastro atualizado.')); }
-        else setStack(values => [...values.slice(0, -1), page.kind === 'market'
-          ? { type: 'roster', kind: 'market', id, section: 'overview' }
-          : { type: 'detail', kind: 'vendor', id }]);
-      }} />;
+    if (page?.type === 'profile') {
+      const editorProps = {
+        cancel: back, scrollToTop, renderPage,
+        deleted: () => {
+          changed();
+          const wasMarket = page.kind === 'market';
+          setNavigation({ tab: wasMarket ? 'markets' : 'account',
+            stacks: wasMarket ? {} : { account: [{ type: 'businesses' }] } });
+          setNotice(wasMarket ? t('Feira excluída.') : t('Negócio excluído.'));
+        },
+        done: (id: string, city: City) => {
+          changed();
+          if (page.kind === 'vendor' && !defaultCity) {
+            setDefaultCity(city);
+            setFilters(current => current.city || current.point ? current : { ...current, city });
+          }
+          if (page.profile || page.profileId) { back(); setNotice(t('Cadastro atualizado.')); }
+          else setStack(values => [...values.slice(0, -1), page.kind === 'market'
+            ? { type: 'roster', kind: 'market', id, section: 'overview' }
+            : { type: 'detail', kind: 'vendor', id }]);
+        },
+      };
+      return page.profileId ? <ExistingProfileEditor {...editorProps} id={page.profileId} kind={page.kind} /> :
+        <ProfileEditor {...editorProps} initial={page.profile} kind={page.kind} />;
+    }
 
     if (page?.type === 'schedule' || page?.type === 'date') return renderPage(
       <ScheduleEditor market={page.market} date={page.date} repeating={page.type === 'schedule'}
@@ -716,7 +730,7 @@ function SplashScreen({ loadingPreference = false }: { loadingPreference?: boole
 
 function RolePicker({ current, signupLanguage, savedLanguage, selected, cityChanged }: {
   current?: AccountRole; signupLanguage?: Language; savedLanguage?: Language;
-  selected: (role: AccountRole, city?: City) => void; cityChanged?: (city?: City) => void;
+  selected: (role: AccountRole, city?: City, vendorCity?: City) => void; cityChanged?: (city?: City) => void;
 }) {
 
   const [city, setCity] = useState<City | undefined>(() => defaultCityForLanguage());
@@ -726,15 +740,15 @@ function RolePicker({ current, signupLanguage, savedLanguage, selected, cityChan
 
   useEffect(() => {
 
-    let active = true;
+    const controller = new AbortController();
 
-    api.accountProfile().then(profile => {
+    api.accountProfile(controller.signal).then(profile => {
 
-      if (active) { setName(profile.name ?? ''); setPhone(profile.phone ?? ''); setCity(profile.city ?? defaultCityForLanguage()); }
+      if (!controller.signal.aborted) { setName(profile.name ?? ''); setPhone(profile.phone ?? ''); setCity(profile.city ?? defaultCityForLanguage()); }
 
     }).catch(() => {});
 
-    return () => { active = false; };
+    return () => controller.abort();
 
   }, []);
 
@@ -773,8 +787,8 @@ function RolePicker({ current, signupLanguage, savedLanguage, selected, cityChan
 
     try {
       if (signupLanguage && signupLanguage !== savedLanguage) await api.saveAccountLanguage(signupLanguage);
-      await api.saveAccountProfile(role, name.trim(), normalized, city);
-      selected(role, city);
+      const profile = await api.saveAccountProfile(role, name.trim(), normalized, city);
+      selected(role, city, profile.vendor_city ?? undefined);
     }
 
     catch (failure) { setError(errorMessage(failure)); }

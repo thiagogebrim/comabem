@@ -91,7 +91,7 @@ function ModerationCenter({ close, changed }: { close: () => void; changed: () =
 function ModerationDetail({ selection, back, decided }: {
   selection: ModerationSelection; back: () => void; decided: () => void;
 }) {
-  const content = useResource(useCallback(() => api.moderationProfile(selection.profile), [selection.profile]));
+  const content = useResource(useCallback((signal: AbortSignal) => api.moderationProfile(selection.profile, signal), [selection.profile]));
   const [gallery, setGallery] = useState(false);
   const [confirmation, setConfirmation] = useState<'remove' | 'suspend'>();
   const [busy, setBusy] = useState(false);

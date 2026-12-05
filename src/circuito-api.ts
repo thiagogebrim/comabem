@@ -17,7 +17,7 @@ export type OpeningCategory = Category | 'any';
 export type Kind = 'market' | 'vendor';
 export type AccountRole = 'vendor' | 'admin' | 'consumer';
 export type CircuitoAccount = Account & { language: Language };
-export type AccountProfile = { role: AccountRole | null; name: string | null; phone: string | null; city?: City | null };
+export type AccountProfile = { role: AccountRole | null; name: string | null; phone: string | null; city?: City | null; vendor_city?: City | null };
 export type Rating = { average: number | null; count: number; mine: number | null };
 export type Profile = {
   id: string; name: string; city: City; category: Category; description: string;
@@ -25,6 +25,8 @@ export type Profile = {
   published: boolean; owned: boolean; cover: string | null; rating: Rating;
   review_ticket?: string | null; review_rejected?: boolean;
   photos?: string[]; phone?: string; product_descriptions?: string[]; hero_photos?: string[];
+  photos_deferred?: boolean;
+  product_version?: string;
   instagram?: string | null;
   owner_name?: string | null;
   available_from?: string | null; available_until?: string | null;
@@ -35,7 +37,10 @@ export type Market = Profile & {
   next_day?: string; starts?: string; ends?: string; distance?: number;
   pin_lat?: number | null; pin_lng?: number | null;
   dates?: MarketDate[]; schedule?: Schedule | null;
+  lineups_deferred?: boolean;
 };
+export type PhotoAlbum = 'hero' | 'gallery' | 'products';
+export type PhotoPage = { items: { photo: string; description: string }[]; total: number };
 export type MarketDate = { id: string; day: string; starts: string; ends: string; canceled: boolean; ended?: boolean; lineup: Profile[] };
 export type DateRosterListing = {
   id: string; opening_id: string; category: OpeningCategory; fee_cents: number | null;
@@ -81,6 +86,12 @@ export type ProfileDraft = {
 };
 export type Dashboard = { can_view_openings: boolean; can_manage_openings: boolean; openings: Opening[]; entries: Participation[] };
 export type ParticipationFilter = 'open' | 'canceled' | 'pending' | 'rejected' | 'roster';
+type AgendaEvent = Pick<Participation, 'id' | 'status' | 'vendor' | 'market_id' | 'market' | 'series_id' | 'day' |
+  'starts' | 'ends' | 'ended' | 'canceled'>;
+type AgendaPage = { items: AgendaEvent[]; registered: boolean; more: boolean };
+type PendingMarket = { market_id: string; day: string; count: number };
+type OrganizerEventPage = { dates: (MarketDate & { market_id: string })[]; markets: Record<string, Market>; more: boolean };
+type ListingMarket = { id: string; name: string; city_id: number };
 type DashboardQuery = {
   section: 'openings' | 'entries' | 'both';
   offset?: number; marketId?: string; status?: ParticipationFilter; openingId?: string;
@@ -162,6 +173,12 @@ async function rpc<T>(operation: string, args: Record<string, unknown> = {}, sig
   if (error) throw error;
   return data as T;
 }
+function isMissingRpc(failure: unknown) {
+  return !!failure && typeof failure === 'object' && 'code' in failure && failure.code === 'PGRST202';
+}
+function sameStringList(left: string[] = [], right: string[] = []) {
+  return left.length === right.length && left.every((value, index) => value === right[index]);
+}
 
 export const googleLoginEnabled = Platform.OS === 'web' || Platform.OS === 'android' || Platform.OS === 'ios';
 export const bostonQaEnabled = Platform.OS === 'web' && process.env.EXPO_PUBLIC_CIRCUITO_BOSTON_QA === '1' &&
@@ -186,7 +203,7 @@ export const api = {
   },
   cancelSeries(series: string, vendor: string) { return rpc<void>('cancel_series', {p_series:series,p_vendor:vendor}); },
   saveDefaultCity(city?: City) { return rpc<AccountProfile>('save_default_city', { p_city: city?.id ?? null }); },
-  accountProfile() { return rpc<AccountProfile>('account_profile'); },
+  accountProfile(signal?: AbortSignal) { return rpc<AccountProfile>('account_profile', {}, signal); },
   async clearSession() { await client().auth.signOut({ scope: 'local' }); },
   saveAccountProfile(role: AccountRole, name: string, phone: string, city?: City) {
     return rpc<AccountProfile>('save_account_profile', { p_role: role, p_name: name, p_phone: phone, p_city: city?.id ?? null });
@@ -216,30 +233,128 @@ export const api = {
     if (error) throw error;
     await client().auth.signOut({ scope: 'local' });
   },
-  markets(filters: VisitFilters, offset = 0) {
+  markets(filters: VisitFilters, offset = 0, signal?: AbortSignal) {
     if (guestPreview) return findGuestMarkets(filters, offset);
     return rpc<Market[]>('markets', { p_city: filters.city?.id ?? null, p_lat: filters.point?.lat ?? null,
       p_lng: filters.point?.lng ?? null, p_radius: filters.radius, p_day: filters.day || null,
-      p_category: filters.category || null, p_offset: offset });
+      p_category: filters.category || null, p_offset: offset }, signal);
   },
-  async market(id: string) {
+  async market(id: string, signal?: AbortSignal) {
     if (guestPreview) return (await snapshot()).markets.find(market => market.id === id) ?? null;
-    return rpc<Market | null>('market', { p_id: id });
+    return rpc<Market | null>('market', { p_id: id }, signal);
   },
-  dateRoster(id: string) { return rpc<DateRosterListing[]>('date_roster', { p_date: id }); },
-  async vendor(id: string) {
+  async marketPage(id: string, signal?: AbortSignal, headerOnly = false): Promise<Market | null> {
+    if (!guestPreview) {
+      try { return await rpc<Market | null>('market_page', { p_id: id, p_header_only: headerOnly }, signal); }
+      catch (failure) { if (!isMissingRpc(failure)) throw failure; }
+    }
+    return api.market(id, signal);
+  },
+  marketLineup(dateId: string, offset: number, signal?: AbortSignal) {
+    return rpc<{ items: Profile[]; more: boolean }>('market_lineup', { p_date: dateId, p_offset: offset }, signal);
+  },
+  async marketManagement(id: string, signal?: AbortSignal, edit = false) {
+    try {
+      return await rpc<Market | null>('market_management', { p_id: id, p_edit: edit }, signal);
+    } catch (failure) {
+      if (!isMissingRpc(failure)) throw failure;
+      return rpc<Market | null>('market', { p_id: id }, signal);
+    }
+  },
+  async dateRoster(id: string, signal?: AbortSignal, overview = false) {
+    const filters = { p_date: id };
+    if (overview) {
+      try { return await rpc<DateRosterListing[]>('date_roster_overview', filters, signal); }
+      catch (failure) { if (!isMissingRpc(failure)) throw failure; }
+    }
+    return rpc<DateRosterListing[]>('date_roster', filters, signal);
+  },
+  async vendor(id: string, signal?: AbortSignal) {
     if (guestPreview) return (await snapshot()).vendors[id] ?? null;
-    return rpc<Vendor | null>('vendor', { p_id: id });
+    return rpc<Vendor | null>('vendor', { p_id: id }, signal);
   },
-  mine() { return rpc<{ markets: Market[]; vendors: Vendor[] }>('mine'); },
+  async vendorPage(id: string, signal?: AbortSignal): Promise<Vendor | null> {
+    if (!guestPreview) {
+      try { return await rpc<Vendor | null>('vendor_page', { p_id: id }, signal); }
+      catch (failure) { if (!isMissingRpc(failure)) throw failure; }
+    }
+    return api.vendor(id, signal);
+  },
+  profilePhotos(kind: Kind, id: string, album: PhotoAlbum, offset: number, signal?: AbortSignal) {
+    return rpc<PhotoPage>('profile_photos', { p_kind: kind, p_id: id, p_album: album, p_offset: offset }, signal);
+  },
+  async mine(signal?: AbortSignal) {
+    try { return await rpc<{ markets: Market[]; vendors: Vendor[] }>('profile_cards', {}, signal); }
+    catch (failure) {
+      if (!isMissingRpc(failure)) throw failure;
+      return rpc<{ markets: Market[]; vendors: Vendor[] }>('mine', {}, signal);
+    }
+  },
+  async organizerPending(signal?: AbortSignal) {
+    try { return await rpc<PendingMarket[]>('organizer_pending', {}, signal); }
+    catch (failure) { if (!isMissingRpc(failure)) throw failure; return null; }
+  },
+  async organizerEvents(offset: number, limit: number, signal?: AbortSignal) {
+    try {
+      const page = await rpc<OrganizerEventPage>('organizer_events', { p_offset: offset, p_limit: limit }, signal);
+      return { items: page.dates.map(date => ({ market: page.markets[date.market_id], date })), more: page.more };
+    } catch (failure) { if (!isMissingRpc(failure)) throw failure; return null; }
+  },
+  async organizerApprovals(marketId: string, day: string, category: OpeningCategory | undefined, offset: number, signal?: AbortSignal) {
+    try {
+      return await rpc<{ items: Participation[]; more: boolean }>('organizer_approvals',
+        { p_market: marketId, p_day: day, p_category: category ?? null, p_offset: offset }, signal);
+    } catch (failure) { if (!isMissingRpc(failure)) throw failure; return null; }
+  },
+  async vendorAgenda(status: 'roster' | 'canceled' | undefined, offset: number, limit: number, signal?: AbortSignal): Promise<AgendaPage> {
+    try {
+      return await rpc<AgendaPage>('vendor_agenda', { p_status: status ?? null, p_offset: offset, p_limit: limit }, signal);
+    } catch (failure) {
+      if (!isMissingRpc(failure)) throw failure;
+      const result = await api.dashboard({ section: 'entries', status, signal });
+      const events = result.entries.filter(entry => entry.status === 'confirmed' || entry.status === 'canceled')
+        .sort((a, b) => a.day.localeCompare(b.day) || a.starts.localeCompare(b.starts));
+      return { registered: result.can_view_openings, items: events.slice(offset, offset + limit), more: events.length > offset + limit };
+    }
+  },
   registerMarket(values: ProfileDraft, dates: { mode: 'weekly' | 'custom'; first_day: string; last_day: string; weekdays: number[]; days: string[]; starts: string; ends: string }) {
     return rpc<string>('register_market', { p_data: values, p_dates: { ...dates, last_day: dates.last_day || null } });
   },
-  saveProfile(kind: Kind, id: string | null, values: ProfileDraft) {
+  async saveProfile(kind: Kind, id: string | null, values: ProfileDraft, initial?: Profile) {
+    if (id && initial) {
+      const { avatar, photos, hero_photos, product_descriptions, ...details } = values;
+      const originalHero = initial.hero_photos ?? (kind === 'market' ? initial.photos : undefined);
+      const changes = {
+        ...details,
+        ...(avatar === initial.cover ? {} : { avatar }),
+        ...(sameStringList(photos, initial.photos) ? {} : { photos }),
+        ...(sameStringList(hero_photos, originalHero) ? {} : { hero_photos }),
+        ...(sameStringList(product_descriptions, initial.product_descriptions) ? {} : { product_descriptions }),
+      };
+      try { return await rpc<string>('update_profile', { p_kind: kind, p_id: id, p_data: changes }); }
+      catch (failure) { if (!isMissingRpc(failure)) throw failure; }
+    }
     return rpc<string>('save_profile', { p_kind: kind, p_id: id, p_data: values });
   },
   deleteVendor(id: string) { return rpc<void>('delete_vendor', { p_id: id }); },
-  saveProducts(id: string, photos: string[], descriptions: string[]) { return rpc<void>('save_products', { p_id: id, p_photos: photos, p_descriptions: descriptions }); },
+  async saveProducts(original: Profile, photos: string[], descriptions: string[]) {
+    const aligned = photos.map((_, index) => descriptions[index] ?? '');
+    if (original.product_version) {
+      const existing = new Map(original.photos?.map((photo, index) => [photo, index + 1]));
+      const added: string[] = [];
+      const positions = photos.map(photo => {
+        const index = existing.get(photo);
+        if (index !== undefined) return index;
+        added.push(photo);
+        return -added.length;
+      });
+      try {
+        return await rpc<void>('update_products', { p_id: original.id, p_version: original.product_version,
+          p_positions: positions, p_added: added, p_descriptions: aligned });
+      } catch (failure) { if (!isMissingRpc(failure)) throw failure; }
+    }
+    return rpc<void>('save_products', { p_id: original.id, p_photos: photos, p_descriptions: aligned });
+  },
   deleteMarket(id: string) { return rpc<void>('delete_market', { p_id: id }); },
   cancelVendorDate(date: string, vendor: string) {
     return rpc<void>('cancel_vendor_date', { p_date: date, p_vendor: vendor });
@@ -274,13 +389,20 @@ export const api = {
         entries: entries.map(item => ({ ...item, vendor_profile: vendor_profiles[item.vendor_id] })),
       };
     } catch (failure) {
-      if (!failure || typeof failure !== 'object' || !('code' in failure) || failure.code !== 'PGRST202') throw failure;
+      if (!isMissingRpc(failure)) throw failure;
       // Support an app rollout while an older backend still serves the previous RPCs.
       return rpc<Dashboard>(category ? 'category_dashboard' : 'dashboard',
         { ...filters, ...(category ? { p_category: category } : {}) }, signal);
     }
   },
-  listingMarkets(signal?: AbortSignal) { return rpc<{ id: string; name: string; city_id: number }[]>('listing_markets', {}, signal); },
+  async listingMarkets(signal?: AbortSignal, cityId?: number): Promise<ListingMarket[]> {
+    try { return await rpc<ListingMarket[]>('listing_market_options', { p_city: cityId ?? null }, signal); }
+    catch (failure) {
+      if (!isMissingRpc(failure)) throw failure;
+      const options = await rpc<ListingMarket[]>('listing_markets', {}, signal);
+      return cityId == null ? options : options.filter(item => item.city_id === cityId);
+    }
+  },
   setOpeningState(id: string, action: 'open' | 'close' | 'remove') {
     return rpc<void>('set_opening_state', { p_id: id, p_action: action });
   },
@@ -297,10 +419,10 @@ export const api = {
   report(kind: Kind, id: string, reason: string) {
     return rpc<void>('report', { p_kind: kind, p_target: id, p_reason: reason });
   },
-  isModerator() { return rpc<boolean>('is_moderator'); },
-  moderationQueue() { return rpc<{ profiles: ModerationProfileRef[]; reports: ModerationReport[] }>('moderation_queue'); },
-  moderationProfile(profile: ModerationProfileRef) {
-    return rpc<ModerationProfile>('moderation_profile', { p_kind: profile.kind, p_id: profile.id });
+  isModerator(signal?: AbortSignal) { return rpc<boolean>('is_moderator', {}, signal); },
+  moderationQueue(signal?: AbortSignal) { return rpc<{ profiles: ModerationProfileRef[]; reports: ModerationReport[] }>('moderation_queue', {}, signal); },
+  moderationProfile(profile: ModerationProfileRef, signal?: AbortSignal) {
+    return rpc<ModerationProfile>('moderation_profile', { p_kind: profile.kind, p_id: profile.id }, signal);
   },
   reviewProfile(profile: ModerationProfile, approve: boolean) {
     return rpc<void>('review_profile', { p_kind: profile.kind, p_id: profile.id, p_ticket: profile.ticket, p_approve: approve });
@@ -309,7 +431,7 @@ export const api = {
     return rpc<void>('resolve_report', { p_id: id, p_action: action });
   },
   blockProfile(kind: Kind, id: string) { return rpc<void>('block_profile', { p_kind: kind, p_id: id }); },
-  blockedProfiles() { return rpc<ModerationProfileRef[]>('blocked_profiles'); },
+  blockedProfiles(signal?: AbortSignal) { return rpc<ModerationProfileRef[]>('blocked_profiles', {}, signal); },
   unblockProfile(id: string) { return rpc<void>('unblock_profile', { p_id: id }); },
 };
 
@@ -335,6 +457,7 @@ export function errorMessage(error: unknown) {
     content_not_allowed: 'Revise o título e a observação. Esse conteúdo não pode ser publicado.',
     role_required: 'Troque para o perfil que permite esta ação no seletor de perfil.',
     profile_unavailable: 'Este cadastro está indisponível.',
+    gallery_changed: 'As fotos foram alteradas. Reabra o editor e tente novamente.',
     invalid_schedule: 'Confira as datas, os dias da semana e os horários.',
     date_has_openings: 'Esta data tem vagas. Para mudar o dia, cancele a data e crie outra.',
     opening_unavailable: 'Uma das vagas selecionadas não está disponível para este expositor.',

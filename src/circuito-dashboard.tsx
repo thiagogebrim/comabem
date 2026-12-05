@@ -1,10 +1,9 @@
 import { t } from './circuito-language';
-import { useState, type ReactNode } from 'react';
+import { type ReactNode } from 'react';
 import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
 import { api } from './circuito-api';
-import { loadVendorAgenda } from './circuito-markets';
-import { CardList, dateAndTime, NetworkState, RatingSummary, useResource } from './circuito-ui';
-import { Avatar, Button, color, Icon, styles as ui, type IconName } from './ui';
+import { CardList, dateAndTime, NetworkState, RatingSummary, usePagedResource, useResource } from './circuito-ui';
+import { Avatar, Button, color, ErrorText, Icon, styles as ui, type IconName } from './ui';
 
 export type DashboardSection = 'profiles' | 'events';
 
@@ -46,51 +45,55 @@ export function RoleDashboard({ vendor, section, select, profiles, events }: {
 
 const previewCount = 3;
 
-async function loadUpcomingMarkets() {
-  const { markets } = await api.mine();
-  const details = await Promise.all(markets.map(market => api.market(market.id)));
-  return details.flatMap(market => market?.owned ? (market.dates ?? [])
+async function loadUpcomingMarkets(offset: number, signal: AbortSignal) {
+  const limit = offset === 0 ? previewCount : 10;
+  const page = await api.organizerEvents(offset, limit, signal);
+  if (page) return page;
+  const { markets } = await api.mine(signal);
+  const details = await Promise.all(markets.map(async market => ({ market, details: await api.marketManagement(market.id, signal) })));
+  const all = details.flatMap(({ market, details }) => details?.owned ? (details.dates ?? [])
     .filter(date => !date.canceled && !date.ended).map(date => ({ market, date })) : [])
     .sort((a, b) => a.date.day.localeCompare(b.date.day) || a.date.starts.localeCompare(b.date.starts));
+  return { items: all.slice(offset, offset + limit), more: all.length > offset + limit };
 }
 
 export function OrganizerUpcoming({ revision, open }: { revision: number; open: (marketId: string, dateId: string) => void }) {
-  const [visibleCount, setVisibleCount] = useState(previewCount);
-  const result = useResource(loadUpcomingMarkets, revision);
+  const result = usePagedResource(loadUpcomingMarkets, revision);
 
   return <>
     <NetworkState {...result} retry={result.reload} />
-    {result.value?.length === 0 && <Text style={ui.body}>{t('Nenhuma data agendada para suas feiras.')}</Text>}
+    {result.items?.length === 0 && <Text style={ui.body}>{t('Nenhuma data agendada para suas feiras.')}</Text>}
     <CardList>
-      {result.value?.slice(0, visibleCount).map(({ market, date }) =>
+      {result.items?.map(({ market, date }) =>
         <EventRow key={date.id} title={market.name} detail={dateAndTime(date.day, date.starts, date.ends)}
           cover={market.cover} onPress={() => open(market.id, date.id)}>
           <RatingSummary value={market.rating} />
         </EventRow>)}
     </CardList>
-    {(result.value?.length ?? 0) > visibleCount && <Button variant="secondary" onPress={() => setVisibleCount(count => count + 10)}>
+    {result.more && <Button variant="secondary" busy={result.moreBusy} onPress={result.loadMore}>
       {t('Ver mais eventos')}
     </Button>}
+    <ErrorText>{result.moreError}</ErrorText>
   </>;
 }
 
-function loadUpcomingBookings(signal: AbortSignal) { return loadVendorAgenda('roster', signal); }
+function loadUpcomingBookings(signal: AbortSignal) { return api.vendorAgenda('roster', 0, previewCount, signal); }
 
 export function VendorUpcoming({ revision, open, agenda }: {
   revision: number; open: (marketId: string, openingId: string, day: string) => void; agenda: () => void;
 }) {
   const result = useResource(loadUpcomingBookings, revision);
-  const events = result.value?.events.filter(event => event.status === 'confirmed' && !event.canceled && !event.ended);
+  const events = result.value?.items;
 
   return <>
     <NetworkState {...result} retry={result.reload} />
     {events?.length === 0 && <Text style={ui.body}>{t('Nenhuma participação confirmada.')}</Text>}
     <CardList>
-      {events?.slice(0, previewCount).map(event =>
+      {events?.map(event =>
         <EventRow key={event.id} title={event.market} detail={event.vendor + ' · ' + dateAndTime(event.day, event.starts, event.ends)}
           onPress={() => open(event.market_id, event.series_id, event.day)} />)}
     </CardList>
-    {(events?.length ?? 0) > previewCount &&
+    {result.value?.more &&
       <Button variant="secondary" icon="calendar-month-outline" onPress={agenda}>{t('Ver agenda completa')}</Button>}
   </>;
 }

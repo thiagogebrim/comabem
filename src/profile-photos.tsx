@@ -1,18 +1,22 @@
 import { t } from './circuito-language';
-import { useState } from 'react';
+import { useCallback, useState } from 'react';
 import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
 import { bentoRows } from './bento-grid';
-import { PhotoGallery } from './gallery';
+import { api, type Kind, type PhotoAlbum } from './circuito-api';
+import { NetworkState, usePagedResource } from './circuito-ui';
+import { PhotoGallery, type GalleryPaging } from './gallery';
 import { photoUri } from './model';
-import { Button, color, styles as ui } from './ui';
+import { Button, color, Empty, ErrorText, Sheet, styles as ui } from './ui';
 
 const coverPhotoCount = 3;
 const rowsPerBatch = 8;
 
-export function ProfilePhotoGrid({ photos, descriptions, cover = false }: {
+export function ProfilePhotoGrid({ photos, descriptions, cover = false, paging, openPhoto }: {
   photos: string[];
   descriptions?: string[];
   cover?: boolean;
+  paging?: GalleryPaging;
+  openPhoto?: (index: number) => void;
 }) {
   const [selected, setSelected] = useState<number>();
   const [visibleRows, setVisibleRows] = useState(rowsPerBatch);
@@ -31,8 +35,8 @@ export function ProfilePhotoGrid({ photos, descriptions, cover = false }: {
             const large = !wide && column === largerColumn;
             const description = cover ? undefined : descriptions?.[index];
             const photoStyle = cover ? styles.coverPhoto : wide ? styles.widePhoto : large ? styles.largePhoto : styles.smallPhoto;
-            return <Pressable key={index} accessibilityRole="button" accessibilityLabel={t('Ampliar foto {0} de {1}', index + 1, photos.length)}
-              accessibilityHint={description || undefined} onPress={() => setSelected(index)}
+            return <Pressable key={index} accessibilityRole="button" accessibilityLabel={t('Ampliar foto {0} de {1}', index + 1, paging?.total ?? photos.length)}
+              accessibilityHint={description || undefined} onPress={() => openPhoto ? openPhoto(index) : setSelected(index)}
               style={({ pressed }) => [styles.tile, large && styles.largeTile, cover && styles.coverTile, pressed && ui.pressed]}>
               <View style={[styles.photo, photoStyle]}>
                 <Image source={{ uri: photoUri(photo) }} resizeMode="cover" style={styles.image} />
@@ -43,11 +47,37 @@ export function ProfilePhotoGrid({ photos, descriptions, cover = false }: {
         </View>;
       })}
     </View>
-    {!cover && rows.length > visibleRows && <Button variant="secondary" icon="image-multiple-outline"
-      onPress={() => setVisibleRows(count => count + rowsPerBatch)}>{t('Ver mais fotos')}</Button>}
+    {!cover && (rows.length > visibleRows || !!paging && paging.total > photos.length) &&
+      <Button variant="secondary" icon="image-multiple-outline" busy={paging?.busy} onPress={() => {
+        if (rows.length > visibleRows) setVisibleRows(count => count + rowsPerBatch);
+        else paging?.loadMore();
+      }}>{t('Ver mais fotos')}</Button>}
+    {paging?.error && <ErrorText>{paging.error}</ErrorText>}
     {selected !== undefined && selected < photos.length &&
-      <PhotoGallery photos={photos} initialIndex={selected} close={() => setSelected(undefined)} />}
+      <PhotoGallery photos={photos} initialIndex={selected} close={() => setSelected(undefined)} paging={paging} />}
   </>;
+}
+
+export function ProfileAlbum({ kind, id, album, revision, viewer }: {
+  kind: Kind; id: string; album: PhotoAlbum; revision: number; viewer?: { index: number; close: () => void };
+}) {
+  const load = useCallback(async (offset: number, signal: AbortSignal) => {
+    const page = await api.profilePhotos(kind, id, album, offset, signal);
+    return { ...page, more: offset + page.items.length < page.total };
+  }, [album, id, kind]);
+  const result = usePagedResource(load, revision);
+  const photos = result.items?.map(item => item.photo);
+  const network = <NetworkState {...result} retry={result.reload} />;
+  if (viewer && !photos?.length) return <Sheet title={t('Galeria')} onClose={viewer.close}>
+    {network}
+    {photos?.length === 0 && <Text style={ui.body}>{t('Nenhuma foto publicada')}</Text>}
+  </Sheet>;
+  if (!photos) return network;
+  if (!photos.length) return album === 'gallery' ? <Empty icon="image-multiple-outline" title={t('Nenhuma foto publicada')}
+    body={kind === 'market' ? t('As fotos da feira aparecerão aqui.') : t('As fotos dos produtos aparecerão aqui.')} /> : null;
+  const paging = { total: result.value?.total ?? photos.length, busy: result.moreBusy, error: result.moreError, loadMore: result.loadMore };
+  if (viewer) return <PhotoGallery photos={photos} initialIndex={Math.min(viewer.index, photos.length - 1)} close={viewer.close} paging={paging} />;
+  return <ProfilePhotoGrid photos={photos} descriptions={result.items?.map(item => item.description)} paging={paging} />;
 }
 
 const styles = StyleSheet.create({

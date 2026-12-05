@@ -10,7 +10,7 @@ import { api, errorMessage, type Category, type MarketDate, type Opening, type O
 
 import { CardList, categoryIcons, CategoryField, CategoryTags, CityField, dateAndTime, feeLabel, FormActions, NetworkState, openUrl, Panel, ProfileSummary, RatingSummary, styles as circuit,
 
-  today, useResource, type RenderPage } from './circuito-ui';
+  today, usePagedResource, useResource, type RenderPage } from './circuito-ui';
 
 import { DateField } from './calendar';
 
@@ -37,7 +37,7 @@ function defaultEndDate(start: string) {
   return date.toISOString().slice(0, 10);
 }
 
-export async function loadOrganizerApplications(marketId?: string, signal?: AbortSignal) {
+async function loadOrganizerApplications(marketId?: string, signal?: AbortSignal) {
   const applications = new Map<string, Participation>();
   for (let offset = 0; ; offset += 60) {
     const { entries } = await api.dashboard({ section: 'entries', offset, marketId, status: 'pending', signal });
@@ -50,14 +50,31 @@ export async function loadOrganizerApplications(marketId?: string, signal?: Abor
   }
 }
 
+export async function loadOrganizerPending(signal: AbortSignal) {
+  const summary = await api.organizerPending(signal);
+  if (summary) return summary;
+  const pending = new Map<string, { market_id: string; day: string; count: number }>();
+  for (const item of await loadOrganizerApplications(undefined, signal)) {
+    const earliest = pending.get(item.market_id);
+    if (!earliest || item.day < earliest.day) pending.set(item.market_id, { market_id: item.market_id, day: item.day, count: 1 });
+    else if (item.day === earliest.day) earliest.count += 1;
+  }
+  return [...pending.values()];
+}
+
 export function OrganizerApprovals({ marketId, day, category, revision, onChange, openVendor, openListing }: {
   marketId: string; day: string; category?: OpeningCategory; revision: number; onChange: () => void;
   openVendor: (id: string) => void; openListing: (id: string) => void;
 }) {
-  const load = useCallback((signal: AbortSignal) => loadOrganizerApplications(marketId, signal), [marketId]);
-  const result = useResource(load, revision);
-  const entries = result.value?.filter(item =>
-    (item.day === day || item.scope_days.includes(day)) && (!category || item.category === category));
+  const load = useCallback(async (offset: number, signal: AbortSignal) => {
+    const page = await api.organizerApprovals(marketId, day, category, offset, signal);
+    if (page) return page;
+    const all = (await loadOrganizerApplications(marketId, signal)).filter(item =>
+      (item.day === day || item.scope_days.includes(day)) && (!category || item.category === category));
+    return { items: all.slice(offset, offset + 20), more: all.length > offset + 20 };
+  }, [marketId, day, category]);
+  const result = usePagedResource(load, revision);
+  const entries = result.items;
   return <>
     <NetworkState {...result} retry={result.reload} />
     {entries?.length === 0 && <Text style={ui.body}>{t('Nenhuma inscrição aguardando aprovação para esta data.')}</Text>}
@@ -65,6 +82,8 @@ export function OrganizerApprovals({ marketId, day, category, revision, onChange
       {entries?.map(item => <ParticipationCard key={item.id} items={[item]} saved={onChange} openVendor={openVendor}
         allowApproval marketContext openListing={() => openListing(item.series_id)} />)}
     </CardList>
+    {result.more && <Button variant="secondary" busy={result.moreBusy} onPress={result.loadMore}>{t('Ver mais')}</Button>}
+    <ErrorText>{result.moreError}</ErrorText>
   </>;
 }
 
@@ -103,13 +122,17 @@ export function ParticipationHub({ marketId, initialSection = 'entries', listing
   function setFilterCity(city?: City) { setCityOverride({ city, defaultId: defaultCity?.id }); }
   const [filterMarket, setFilterMarket] = useState<string | null>();
   const [choosingMarket, setChoosingMarket] = useState(false);
-  const loadMarkets = useCallback((signal: AbortSignal) => listingId ? Promise.resolve([]) : api.listingMarkets(signal), [listingId]);
+  const [marketPickerUsed, setMarketPickerUsed] = useState(false);
+  const needsMarketOptions = !listingId && !marketId && (!vendorMode || marketPickerUsed);
+  const marketOptionsCity = vendorMode ? filterCity?.id : undefined;
+  const loadMarkets = useCallback((signal: AbortSignal) => needsMarketOptions ? api.listingMarkets(signal, marketOptionsCity) : Promise.resolve([]),
+    [needsMarketOptions, marketOptionsCity]);
   const marketOptions = useResource(loadMarkets, revision);
   const defaultAdminMarket = !vendorMode && requestedSection === 'openings' ? marketOptions.value?.[0]?.id : undefined;
   const effectiveMarket = marketId ?? (filterMarket === undefined ? defaultAdminMarket : filterMarket ?? undefined);
   const [openingStatus, setOpeningStatus] = useState<'open' | 'closed'>('open');
   const allMarketsLabel = vendorMode && requestedSection === 'openings' && filterCity ? t('Todas as feiras em {0}', filterCity.name) : t('Todas as feiras');
-  const visibleMarkets = (marketOptions.value ?? []).filter(item => !vendorMode || !filterCity || item.city_id === filterCity.id);
+  const visibleMarkets = marketOptions.value ?? [];
 
   const entryStatus = !listingId && requestedSection === 'entries' ? statusFilter : undefined;
 
@@ -122,8 +145,8 @@ export function ParticipationHub({ marketId, initialSection = 'entries', listing
   const openingEnd = searchByRange ? range.end : undefined;
 
   const activeCategory = !listingId && requestedSection === 'openings' ? categoryFilter : undefined;
-  const marketAdsId = !listingId && requestedSection === 'openings' ? marketId : undefined;
-  const loadMarketHeader = useCallback(() => marketAdsId ? api.market(marketAdsId) : Promise.resolve(null), [marketAdsId]);
+  const marketAdsId = !listingId ? marketId : undefined;
+  const loadMarketHeader = useCallback((signal: AbortSignal) => marketAdsId ? api.marketPage(marketAdsId, signal, true) : Promise.resolve(null), [marketAdsId]);
   const marketHeader = useResource(loadMarketHeader, revision);
   const cityId = !listingId && !marketId && vendorMode && requestedSection === 'openings' ? filterCity?.id : undefined;
   const load = useCallback((signal: AbortSignal) => api.dashboard({
@@ -136,7 +159,7 @@ export function ParticipationHub({ marketId, initialSection = 'entries', listing
 
   if (selected) return <BatchForm selected={selected} renderPage={renderPage} cancel={() => setSelected(undefined)} done={() => {
 
-    setSelected(undefined); result.reload(); onChange();
+    setSelected(undefined); onChange();
 
   }} />;
 
@@ -172,7 +195,7 @@ export function ParticipationHub({ marketId, initialSection = 'entries', listing
 
   const showOpeningResults = !vendorMode || !!marketId || rangeReady;
 
-  const refresh = () => { result.reload(); onChange(); };
+  const refresh = onChange;
 
   function switchSection(next: typeof section) {
 
@@ -206,10 +229,10 @@ export function ParticipationHub({ marketId, initialSection = 'entries', listing
         <RatingSummary value={marketProfile.rating} />
         <Text style={ui.small}>{cityLabel(marketProfile.city)}</Text>
       </> : <>
-        <Text style={ui.label}>{marketOptions.value?.find(item => item.id === marketAdsId)?.name ?? t('Feira')}</Text>
+        <Text style={ui.label}>{t('Feira')}</Text>
         <NetworkState {...marketHeader} retry={marketHeader.reload} />
       </>}
-    </Panel> : !listingId && marketId && <Text style={ui.body}>{marketOptions.value?.find(item => item.id === marketId)?.name}</Text>}
+    </Panel> : !listingId && marketId && <Text style={ui.body}>{marketHeader.value?.name}</Text>}
 
     {!listingId && vendorMode && !vendorMarketView && <View style={circuit.row}>
 
@@ -223,9 +246,10 @@ export function ParticipationHub({ marketId, initialSection = 'entries', listing
       <SectionHeading>{t('Filtros')}</SectionHeading>
       {vendorMode && requestedSection === 'openings' && <CityField city={filterCity} optional onChange={city => { setFilterCity(city); setFilterMarket(undefined); setPage(0); }} />}
       <PickerField icon="storefront-outline" value={(marketOptions.value ?? []).find(item => item.id === effectiveMarket)?.name ?? allMarketsLabel}
-        expanded={choosingMarket} onPress={() => setChoosingMarket(true)} />
-      <NetworkState {...marketOptions} retry={marketOptions.reload} />
+        expanded={choosingMarket} onPress={() => { setMarketPickerUsed(true); setChoosingMarket(true); }} />
+      {needsMarketOptions && !choosingMarket && !vendorMode && <NetworkState {...marketOptions} retry={marketOptions.reload} />}
       {choosingMarket && <Sheet title={t('Filtrar por feira')} onClose={() => setChoosingMarket(false)}>
+        <NetworkState {...marketOptions} retry={marketOptions.reload} />
         <Button variant="secondary" onPress={() => { setFilterMarket(null); setChoosingMarket(false); setPage(0); }}>{allMarketsLabel}</Button>
         {visibleMarkets.map(item => <Button key={item.id} variant="secondary" onPress={() => { setFilterMarket(item.id); setChoosingMarket(false); setPage(0); }}>{item.name}</Button>)}
       </Sheet>}
@@ -744,7 +768,7 @@ function BatchForm({ selected, cancel, done, renderPage }: {
 
   const [error, setError] = useState('');
 
-  const loadVendors = useCallback(async () => (await api.mine()).vendors.filter(item => opening.eligible_vendor_ids.includes(item.id)),
+  const loadVendors = useCallback(async (signal: AbortSignal) => (await api.mine(signal)).vendors.filter(item => opening.eligible_vendor_ids.includes(item.id)),
     [opening.eligible_vendor_ids]);
 
   const vendors = useResource(loadVendors);
@@ -755,7 +779,9 @@ function BatchForm({ selected, cancel, done, renderPage }: {
 
     matches.length === 1 ? matches[0].id : '';
 
-  const loadDates = useCallback((signal: AbortSignal) => api.dashboard({ section: 'openings', marketId: opening.market_id, signal }), [opening.market_id]);
+  const loadDates = useCallback((signal: AbortSignal) => api.dashboard({
+    section: 'openings', marketId: opening.market_id, category: opening.category, signal,
+  }), [opening.market_id, opening.category]);
 
   const dates = useResource(loadDates);
 
@@ -850,7 +876,7 @@ export function OpeningEditor({ date, marketId, marketName, existing, done, canc
 
   const [error, setError] = useState('');
 
-  const load = useCallback(() => api.market(marketId), [marketId]);
+  const load = useCallback((signal: AbortSignal) => api.marketManagement(marketId, signal), [marketId]);
 
   const market = useResource(load);
 
