@@ -6,7 +6,9 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { createClient, type Session } from '@supabase/supabase-js';
 import { AppState, Platform } from 'react-native';
 import { bostonQaCredentials, type BostonQaRole } from './boston-qa';
+import { rankLineupVendors } from './circuito-lineup';
 import { cityCenter } from './locations';
+import { dfRegion, federalDistrictCityId } from './df-regions';
 import type { Account, City, Point } from './model';
 
 export const categories = {
@@ -36,12 +38,14 @@ export type Market = Profile & {
   address: string; lat: number | null; lng: number | null;
   can_view_openings?: boolean;
   next_day?: string; starts?: string; ends?: string; distance?: number;
+  vendor_photo_date_id?: string | null;
   pin_lat?: number | null; pin_lng?: number | null;
   dates?: MarketDate[]; schedule?: Schedule | null;
   lineups_deferred?: boolean;
 };
 export type PhotoAlbum = 'hero' | 'gallery' | 'products';
 export type PhotoPage = { items: { photo: string; description: string }[]; total: number };
+export type MarketVendorPhoto = { id: string; name: string; photo: string };
 export type MarketDate = { id: string; day: string; starts: string; ends: string; canceled: boolean; ended?: boolean; lineup: Profile[] };
 export type DateRosterListing = {
   id: string; opening_id: string; category: OpeningCategory; fee_cents: number | null;
@@ -78,7 +82,7 @@ export type Participation = {
   note: string; decision_note: string; organizer: boolean; applicant: boolean; ended: boolean; canceled: boolean;
   contact_phone: string | null; fee_cents: number | null;
 };
-export type VisitFilters = { city?: City; point?: Point; radius: number; day?: string; categories?: Category[] };
+export type VisitFilters = { city?: City; point?: Point; regionId?: number; radius: number; day?: string; categories?: Category[] };
 export type ProfileDraft = {
   name: string; description: string; category: Category; city_id: number; phone: string; photos: string[];
   published: boolean; address?: string; lat?: number; lng?: number; owner_name?: string; product_descriptions?: string[]; hero_photos?: string[];
@@ -140,22 +144,33 @@ function distanceKm(from: Point, to: Point) {
   return 6371 * 2 * Math.asin(Math.sqrt(Math.min(1, a)));
 }
 
+function vendorPreviewPhoto(vendor: Profile) {
+  return vendor.published ? vendor.photos?.[0] || vendor.hero_photos?.[0] || vendor.cover : null;
+}
+
 async function findGuestMarkets(filters: VisitFilters, offset: number) {
   const { markets } = await snapshot();
-  const center = filters.point ?? (filters.city ? cityCenter(filters.city) : undefined);
+  const inDf = filters.city?.id === federalDistrictCityId && !filters.point;
+  const region = inDf ? dfRegion(filters.regionId) : undefined;
+  const center = filters.point ?? (inDf ? region?.point : filters.city ? cityCenter(filters.city) : undefined);
   const today = new Intl.DateTimeFormat('sv-SE', { timeZone: 'America/Sao_Paulo' }).format(new Date());
   const selected = filters.categories ?? [];
   const matches = markets.flatMap(market => {
+    if (inDf && market.city.id !== federalDistrictCityId) return [];
     const date = market.dates?.find(item => !item.canceled && item.day >= today &&
       (!filters.day || item.day === filters.day) &&
       (!selected.length || selected.some(category => market.category === category || market.categories?.includes(category) ||
         item.lineup.some(vendor => (vendor.categories ?? [vendor.category]).includes(category)))));
     if (!date) return [];
-    const point = market.pin_lat != null && market.pin_lng != null ? { lat: market.pin_lat, lng: market.pin_lng } : undefined;
+    const lat = inDf ? market.lat : market.pin_lat;
+    const lng = inDf ? market.lng : market.pin_lng;
+    const point = lat != null && lng != null ? { lat, lng } : undefined;
     const distance = center && point ? distanceKm(center, point) : undefined;
     if (distance != null && distance > filters.radius) return [];
-    if (center && distance == null && market.city.id !== filters.city?.id) return [];
-    return [{ ...market, next_day: date.day, starts: date.starts, ends: date.ends, distance }];
+    if (center && distance == null && (region || market.city.id !== filters.city?.id)) return [];
+    return [{ ...market, next_day: date.day, starts: date.starts, ends: date.ends, distance,
+      pin_lat: lat, pin_lng: lng,
+      vendor_photo_date_id: date.lineup.some(vendorPreviewPhoto) ? date.id : null }];
   });
   return matches.sort((a, b) => (a.distance ?? Infinity) - (b.distance ?? Infinity) || a.next_day.localeCompare(b.next_day))
     .slice(offset, offset + 30);
@@ -231,12 +246,24 @@ export const api = {
   },
   markets(filters: VisitFilters, offset = 0, signal?: AbortSignal) {
     if (guestPreview) return findGuestMarkets(filters, offset);
-    const args = { p_city: filters.city?.id ?? null, p_lat: filters.point?.lat ?? null,
-      p_lng: filters.point?.lng ?? null, p_radius: filters.radius, p_day: filters.day || null,
+    const inDf = filters.city?.id === federalDistrictCityId && !filters.point;
+    const point = inDf ? dfRegion(filters.regionId)?.point : filters.point;
+    const args = { p_city: filters.city?.id ?? null, p_lat: point?.lat ?? null,
+      p_lng: point?.lng ?? null, p_radius: filters.radius, p_day: filters.day || null,
       p_offset: offset };
+    if (inDf) return rpc<Market[]>('markets_for_city', { ...args, p_categories: filters.categories ?? null }, signal);
     return filters.categories && filters.categories.length > 1
       ? rpc<Market[]>('markets_by_categories', { ...args, p_categories: filters.categories }, signal)
       : rpc<Market[]>('markets', { ...args, p_category: filters.categories?.[0] ?? null }, signal);
+  },
+  async marketVendorPhotos(marketId: string, dateId: string, signal?: AbortSignal): Promise<MarketVendorPhoto[]> {
+    if (!guestPreview) return rpc<MarketVendorPhoto[]>('market_vendor_photos', { p_date: dateId }, signal);
+    const { markets } = await snapshot();
+    const date = markets.find(market => market.id === marketId)?.dates?.find(item => item.id === dateId && !item.canceled);
+    return rankLineupVendors(date?.lineup ?? []).flatMap(vendor => {
+      const photo = vendorPreviewPhoto(vendor);
+      return photo ? [{ id: vendor.id, name: vendor.name, photo }] : [];
+    }).slice(0, 6);
   },
   async market(id: string, signal?: AbortSignal) {
     if (guestPreview) return (await snapshot()).markets.find(market => market.id === id) ?? null;

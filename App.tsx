@@ -204,7 +204,7 @@ function ComaBem() {
 
       const point = await readDevicePoint();
 
-      if (request === locationRequest.current) setFilters(current => ({ ...current, city: cityAtDevicePoint(point), point }));
+      if (request === locationRequest.current) setFilters(current => ({ ...current, city: cityAtDevicePoint(point), regionId: undefined, point }));
 
     } catch (failure) {
 
@@ -224,7 +224,7 @@ function ComaBem() {
 
   }, [exploreVisible, role, locate, filters.city]);
 
-  function chooseCity(city?: City) {
+  function chooseCity(city?: City, regionId?: number) {
 
     ++locationRequest.current;
 
@@ -232,7 +232,7 @@ function ComaBem() {
 
     setLocationError('');
 
-    setFilters(current => ({ ...current, city, point: undefined }));
+    setFilters(current => ({ ...current, city, regionId, point: undefined }));
 
   }
 

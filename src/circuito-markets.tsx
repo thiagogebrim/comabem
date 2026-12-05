@@ -4,7 +4,9 @@ import { findAddress, reverseAddress } from './circuito-geocoding';
 import { addAdDays } from './ad-dates';
 import { bentoRows } from './bento-grid';
 import { lineupTiles, rankLineupVendors } from './circuito-lineup';
+import { MarketCardPhotos } from './market-card-photos';
 import { useDefaultCity } from './circuito-preferences';
+import { dfRegion, federalDistrictCityId } from './df-regions';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 
 import { ActivityIndicator, BackHandler, Image, Keyboard, Platform, Pressable, ScrollView, Share, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
@@ -29,7 +31,7 @@ import { PublicationStatus } from './circuito-moderation';
 
 import { OrganizerApprovals, PendingApprovalTag, StatusTag, loadOrganizerPending } from './circuito-participation';
 
-import { Avatar, Button, Chip, color, Empty, ErrorText, Field, Icon, IconButton, layout, PickerField, SectionHeading, Sheet, styles as ui, TwoColumnGrid, useCompactLayout } from './ui';
+import { Avatar, Button, Chip, color, Empty, ErrorText, Field, Icon, IconButton, layout, PickerField, SectionHeading, Sheet, styles as ui, useCompactLayout } from './ui';
 
 type OpenEntity = (kind: Kind, id: string) => void;
 
@@ -62,7 +64,7 @@ export function Explore({ open, filters, change, chooseCity, locate, locating, l
 
   open: OpenEntity; filters: VisitFilters; change: (update: (current: VisitFilters) => VisitFilters) => void;
 
-  chooseCity: (city?: City) => void; locate: () => Promise<void>; locating: boolean; locationError: string; revision: number;
+  chooseCity: (city?: City, regionId?: number) => void; locate: () => Promise<void>; locating: boolean; locationError: string; revision: number;
 
 }) {
 
@@ -83,6 +85,9 @@ export function Explore({ open, filters, change, chooseCity, locate, locating, l
   const selectedMap = markets.find(market => market.id === selectedMarketId);
 
   const centerCity = filters.city ?? markets[0]?.city;
+  const inDf = filters.city?.id === federalDistrictCityId && !filters.point;
+  const region = inDf ? dfRegion(filters.regionId) : undefined;
+  const centerPoint = filters.point ?? region?.point ?? null;
 
   const markers = markets.flatMap(market => market.pin_lat != null && market.pin_lng != null ? [{
 
@@ -91,7 +96,8 @@ export function Explore({ open, filters, change, chooseCity, locate, locating, l
   }] : []);
 
   const locationControls = <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-        <View style={{ flex: 1, minWidth: 0 }}><CityField city={filters.city} optional onChange={chooseCity} /></View>
+        <View style={{ flex: 1, minWidth: 0 }}><CityField city={filters.city} optional onChange={chooseCity}
+          regionId={region?.id} onChooseDf={chooseCity} /></View>
         {locating ? <ActivityIndicator accessibilityLabel={t('Obtendo localização')} color={color.green} /> :
           <IconButton name="crosshairs-gps" label={t('Usar minha localização')} onPress={() => void locate()} />}
       </View>;
@@ -125,7 +131,8 @@ export function Explore({ open, filters, change, chooseCity, locate, locating, l
 
     </View>
 
-    <ExploreFilters filters={filters} change={change} expanded={filtering} toggle={() => setFiltering(value => !value)} />
+    <ExploreFilters filters={filters} change={change} showDistance={!inDf || !!region}
+      expanded={filtering} toggle={() => setFiltering(value => !value)} />
 
     <NetworkState {...result} retry={result.reload} />
 
@@ -133,10 +140,10 @@ export function Explore({ open, filters, change, chooseCity, locate, locating, l
 
       body={t(filters.point && !filters.city
         ? 'Nenhuma feira perto da sua localização. Você pode escolher uma cidade manualmente.'
-        : 'Escolha outra cidade, data ou categoria.')} />}
+        : inDf ? 'Escolha outra região, data ou categoria.' : 'Escolha outra cidade, data ou categoria.')} />}
 
     {view === 'map' && (centerCity || filters.point) && <MapPicker
-      key={key + '/' + markers.map(marker => marker.id).join(',')} city={centerCity} point={filters.point ?? null} markers={markers} />}
+      key={key + '/' + markers.map(marker => marker.id).join(',')} city={centerCity} point={centerPoint} markers={markers} />}
 
     {view === 'map' && selectedMap && <EntityCard item={selectedMap}
       subtitle={selectedMap.next_day ? dateAndTime(selectedMap.next_day, selectedMap.starts ?? '', selectedMap.ends ?? '') : undefined}
@@ -144,9 +151,10 @@ export function Explore({ open, filters, change, chooseCity, locate, locating, l
 
     {view === 'map' && markets.length > 0 && markers.length === 0 && <Text style={ui.body}>{t('As feiras encontradas ainda não têm pontos no mapa.')}</Text>}
 
-    {view === 'list' && <TwoColumnGrid>
-      {markets.map(market => <DiscoveryMarketCard key={market.id} market={market} onPress={() => open('market', market.id)} />)}
-    </TwoColumnGrid>}
+    {view === 'list' && <CardList>
+      {markets.map(market => <DiscoveryMarketCard key={market.id} market={market} revision={revision}
+        onPress={() => open('market', market.id)} />)}
+    </CardList>}
 
     {result.more && <Button variant="secondary" busy={result.moreBusy} onPress={result.loadMore}>{t('Ver mais feiras')}</Button>}
 
@@ -166,48 +174,48 @@ const brandStyles = StyleSheet.create({
     backgroundColor: '#FFF0CC', borderWidth: 1, borderColor: '#F6DFA4' },
   categoryShortcutIcon: { width: 34, height: 34, borderRadius: 11, backgroundColor: color.white, alignItems: 'center', justifyContent: 'center' },
   shortcutTitle: { color: color.ink, fontSize: 16, lineHeight: 21, fontWeight: '800' },
-  discoveryCard: { flex: 1, borderRadius: 22, backgroundColor: color.white,
+  discoveryCard: { borderRadius: 22, backgroundColor: color.white,
     borderWidth: 1, borderColor: color.border, shadowColor: color.ink,
     shadowOffset: { width: 0, height: 5 }, shadowOpacity: 0.06, shadowRadius: 14, elevation: 2 },
-  discoveryImage: { width: '100%', aspectRatio: 1.5, borderTopLeftRadius: 21, borderTopRightRadius: 21, backgroundColor: color.light },
-  discoveryPlaceholder: { alignItems: 'center', justifyContent: 'center' },
-  discoveryContent: { gap: 6, padding: 10 },
-  discoveryTitle: { color: color.ink, fontSize: 16, lineHeight: 20, fontWeight: '800' },
-  discoveryMeta: { flexDirection: 'row', alignItems: 'center', gap: 3 },
-  discoveryLocation: { flex: 1 },
-  discoveryDate: { color: color.green, fontSize: 13, lineHeight: 18, fontWeight: '700' },
+  discoveryContent: { gap: 8, padding: 12 },
+  discoveryRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between',
+    columnGap: 12, rowGap: 4 },
+  discoveryTitle: { color: color.ink, fontSize: 18, lineHeight: 23, fontWeight: '800', flexShrink: 1 },
+  discoveryMetadata: { color: color.green, fontSize: 13, lineHeight: 18, fontWeight: '700', flexShrink: 1 },
 });
 
-function DiscoveryMarketCard({ market, onPress }: { market: Market; onPress: () => void }) {
-  const dateText = [market.next_day && dateAndTime(market.next_day, market.starts ?? '', market.ends ?? ''),
-    market.distance != null && displayDistance(market.distance)].filter(Boolean).join(' · ');
-  return <Pressable accessibilityRole="button" onPress={onPress}
-    style={({ pressed }) => [brandStyles.discoveryCard, pressed && ui.pressed]}>
-    {market.cover ? <Image source={{ uri: photoUri(market.cover) }} resizeMode="cover" style={brandStyles.discoveryImage} /> :
-      <View style={[brandStyles.discoveryImage, brandStyles.discoveryPlaceholder]}>
-        <Icon name={categoryIcons[market.category]} size={34} tint={color.green} />
-      </View>}
-    <View style={brandStyles.discoveryContent}>
-      <Text style={brandStyles.discoveryTitle}>{market.name}</Text>
-      <RatingSummary value={market.rating} compact />
-      <View style={brandStyles.discoveryMeta}><Icon name="map-marker-outline" size={15} tint={color.muted} />
-        <Text style={[ui.small, brandStyles.discoveryLocation]}>{cityLabel(market.city)}</Text></View>
-      <CategoryTags values={market.categories ?? [market.category]} />
-      {!!dateText && <Text style={brandStyles.discoveryDate}>{dateText}</Text>}
-    </View>
-  </Pressable>;
+function DiscoveryMarketCard({ market, onPress, revision }: { market: Market; onPress: () => void; revision: number }) {
+  const dateText = market.next_day ? dateAndTime(market.next_day, market.starts ?? '', market.ends ?? '') : '';
+  const distanceText = market.distance != null ? displayDistance(market.distance) : '';
+  const locationText = [market.city.name, distanceText].filter(Boolean).join(' · ');
+  return <View style={brandStyles.discoveryCard}>
+    <MarketCardPhotos market={market} onOpen={onPress} revision={revision} />
+    <Pressable accessibilityRole="button" onPress={onPress}
+      style={({ pressed }) => [brandStyles.discoveryContent, pressed && ui.pressed]}>
+      <View style={brandStyles.discoveryRow}>
+        <Text style={brandStyles.discoveryTitle}>{market.name}</Text>
+        <RatingSummary value={market.rating} compact />
+      </View>
+      <View style={brandStyles.discoveryRow}>
+        {!!dateText && <Text style={brandStyles.discoveryMetadata}>{dateText}</Text>}
+        <Text style={brandStyles.discoveryMetadata}>{locationText}</Text>
+      </View>
+      <CategoryTags values={market.categories ?? [market.category]} summarize />
+    </Pressable>
+  </View>;
 }
 
-function ExploreFilters({ filters, change, expanded, toggle }: {
+function ExploreFilters({ filters, change, showDistance, expanded, toggle }: {
   filters: VisitFilters; change: (update: (current: VisitFilters) => VisitFilters) => void;
-  expanded: boolean; toggle: () => void;
+  showDistance: boolean; expanded: boolean; toggle: () => void;
 }) {
   const selected = filters.categories ?? [];
   const categorySummary = selected.length
     ? selected.slice(0, 2).map(category => t(categories[category])).join(', ') +
       (selected.length > 2 ? ' +' + (selected.length - 2) : '')
     : t('Todas as categorias');
-  const summary = [categorySummary, filters.day && displayDate(filters.day), displayDistance(filters.radius, 0)].filter(Boolean).join(' · ');
+  const summary = [categorySummary, filters.day && displayDate(filters.day),
+    showDistance && displayDistance(filters.radius, 0)].filter(Boolean).join(' · ');
 
   function toggleCategory(category: Category) {
     change(current => {
@@ -240,10 +248,12 @@ function ExploreFilters({ filters, change, expanded, toggle }: {
       </View>
       <DateField label={t('Data da feira')} value={filters.day ?? ''} min={today(filters.city)} optional selectImmediately
         onChange={day => change(current => ({ ...current, day }))} />
-      <Text style={ui.label}>{t('Distância máxima')}</Text>
-      <View style={circuit.row}>{marketRadii().map(radius => <Chip key={radius} label={displayDistance(radius, 0)}
-        selected={filters.radius === radius} onPress={() => change(current => current.radius === radius ? current : { ...current, radius })} />)}
-      </View>
+      {showDistance && <>
+        <Text style={ui.label}>{t('Distância máxima')}</Text>
+        <View style={circuit.row}>{marketRadii().map(radius => <Chip key={radius} label={displayDistance(radius, 0)}
+          selected={filters.radius === radius} onPress={() => change(current => current.radius === radius ? current : { ...current, radius })} />)}
+        </View>
+      </>}
     </Panel>}
   </>;
 }

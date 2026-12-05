@@ -7,6 +7,7 @@ import { ActivityIndicator, Image, Keyboard, Linking, Pressable, ScrollView, Sty
 import { categories, errorMessage, type Category, type OpeningCategory, type Profile, type Rating } from './circuito-api';
 
 import { localCities } from './locations';
+import { dfRegion, dfRegions, federalDistrictCityId } from './df-regions';
 
 import { cityCountry, cityLabel, displayCircuitoPhone, normalizeSearch, photoUri, type City, type Country } from './model';
 
@@ -67,13 +68,13 @@ export const validTime = (value: string) => /^([01]\d|2[0-3]):[0-5]\d$/.test(val
 
 export const openUrl = (url: string) => { void Linking.openURL(url).catch(() => undefined); };
 
-export function useResource<T>(load: (signal: AbortSignal) => Promise<T>, refreshKey = 0) {
+export function useResource<T>(load: (signal: AbortSignal) => Promise<T>, refreshKey = 0, enabled = true) {
 
   const [result, setResult] = useState<{ source: typeof load; revision: number; refreshKey: number; value?: T; error?: string }>();
 
   const [revision, setRevision] = useState(0);
-  const current = result?.source === load && result.revision === revision && result.refreshKey === refreshKey ? result : undefined;
-  const loading = !current;
+  const current = enabled && result?.source === load && result.revision === revision && result.refreshKey === refreshKey ? result : undefined;
+  const loading = enabled && !current;
 
   useEffect(() => {
 
@@ -161,8 +162,9 @@ export function PhoneField({ value, onChange, business = false, city }: {
 
 const cityPageSize = 25;
 
-export function CityField({ city, onChange, label = t('Cidade'), optional = false }: {
+export function CityField({ city, onChange, label = t('Cidade'), optional = false, regionId, onChooseDf }: {
   city?: City; onChange: (city?: City) => void; label?: string; optional?: boolean;
+  regionId?: number; onChooseDf?: (city: City, regionId?: number) => void;
 }) {
   const [open, setOpen] = useState(false);
   const [country, setCountry] = useState<Country>();
@@ -177,6 +179,13 @@ export function CityField({ city, onChange, label = t('Cidade'), optional = fals
     ? code.toLowerCase() === query
     : normalizeSearch(name).includes(query) || code.toLowerCase().startsWith(query)) : [];
   const availableCities = open && stateName ? localCities(state, country) : [];
+  const dfCity = onChooseDf && country === 'BR' && state === 'DF'
+    ? availableCities.find(item => item.id === federalDistrictCityId) : undefined;
+  const selectedDf = !!onChooseDf && city?.id === federalDistrictCityId;
+  const selectedRegion = selectedDf ? dfRegion(regionId) : undefined;
+  const fieldLabel = selectedDf ? (selectedRegion ? selectedRegion.name + ' · DF' : t('Todo o DF'))
+    : city ? cityLabel(city) : label === t('Cidade') ? t('Escolher cidade') : label;
+  const regionResults = dfCity ? dfRegions.filter(item => normalizeSearch(item.name).includes(query)) : [];
   const cityResults = query ? availableCities.filter(item => normalizeSearch(item.name).includes(query))
     : city && city.state === state ? [city, ...availableCities.filter(item => item.id !== city.id)]
     : availableCities;
@@ -205,11 +214,17 @@ export function CityField({ city, onChange, label = t('Cidade'), optional = fals
     onChange(next);
   }
 
+  function chooseRegion(next: City, id?: number) {
+    Keyboard.dismiss();
+    setOpen(false);
+    onChooseDf?.(next, id);
+  }
+
   return <View style={ui.field}>
-    <PickerField icon="map-marker-outline" value={city ? cityLabel(city) : label === t('Cidade') ? t('Escolher cidade') : label}
+    <PickerField icon="map-marker-outline" value={fieldLabel}
       expanded={open} onPress={showPicker} />
 
-    {open && <Sheet title={stateName ? t('Escolher cidade') : country ? t('Escolher estado') : t('Escolher país')} onClose={() => setOpen(false)}
+    {open && <Sheet title={dfCity ? t('Região administrativa') : stateName ? t('Escolher cidade') : country ? t('Escolher estado') : t('Escolher país')} onClose={() => setOpen(false)}
       contentKey={country + '/' + state + '/' + query}
       controls={<>
         {stateName ? <View style={styles.locationContext}>
@@ -226,15 +241,22 @@ export function CityField({ city, onChange, label = t('Cidade'), optional = fals
             <Text style={styles.changeStateLabel}>{t('Trocar país')}</Text>
           </Pressable>
         </View>}
-        {country && <Field key={state} icon="magnify" label={stateName ? t('Buscar cidade') : t('Buscar estado ou sigla')}
+        {country && <Field key={state} icon="magnify" label={dfCity ? t('Buscar região') : stateName ? t('Buscar cidade') : t('Buscar estado ou sigla')}
           autoCorrect={false} returnKeyType="search" value={search}
           onChangeText={value => { setSearch(value); setLimit(cityPageSize); }} />}
       </>}
-      footer={optional && <Button variant="secondary" onPress={() => choose()}>{t('Todas as cidades')}</Button>}>
+      footer={optional && !dfCity && <Button variant="secondary" onPress={() => choose()}>{t('Todas as cidades')}</Button>}>
       {!country ? <View>
         <CityPickerOption name={t('Brasil')} code="BR" onPress={() => changeCountry('BR')} />
         <CityPickerOption name={t('Estados Unidos')} code="US" onPress={() => changeCountry('US')} />
-      </View> : stateName ? <>
+      </View> : dfCity ? <>
+        <CityPickerOption name={t('Todo o DF')} selected={selectedDf && !selectedRegion} onPress={() => chooseRegion(dfCity)} />
+        {regionResults.length === 0 && <Text accessibilityLiveRegion="polite" aria-live="polite" style={ui.body}>
+          {t('Nenhuma região encontrada.')}
+        </Text>}
+        {regionResults.map(item => <CityPickerOption key={item.id} name={item.name} selected={selectedDf && item.id === regionId}
+          onPress={() => chooseRegion(dfCity, item.id)} />)}
+      </> : stateName ? <>
         {cityResults.length === 0 ? <Text accessibilityLiveRegion="polite" aria-live="polite" style={ui.body}>
           {t('Nenhuma cidade encontrada neste estado.')}
         </Text> : <View>{cityResults.slice(0, limit).map(item =>
@@ -283,16 +305,24 @@ export function CategoryField({ value, onChange, optional = false, allLabel = t(
 
 }
 
-export function CategoryTags({ values }: { values: readonly OpeningCategory[] }) {
-
-  return <View style={styles.categoryTags}>{values.map(category => <View key={category} style={styles.categoryTag}>
-
+function CategoryTag({ category }: { category: OpeningCategory }) {
+  return <View style={styles.categoryTag}>
     <Icon name={category === 'any' ? 'shape-outline' : categoryIcons[category]} size={15} tint={color.goldInk} />
-
     <Text style={styles.tag}>{category === 'any' ? t('Qualquer categoria') : t(categories[category])}</Text>
+  </View>;
+}
 
-  </View>)}</View>;
-
+export function CategoryTags({ values, summarize = false }: { values: readonly OpeningCategory[]; summarize?: boolean }) {
+  const remaining = summarize && values.length > 3 ? values.length - 2 : 0;
+  return <View style={styles.categoryTags}>
+    {(remaining ? values.slice(0, 1) : values).map(category => <CategoryTag key={category} category={category} />)}
+    {remaining > 0 && <View style={styles.categoryTagPair}>
+      <CategoryTag category={values[1]} />
+      <View style={[styles.categoryTag, styles.categoryTagCount]}>
+        <Text accessibilityLabel={t('{0} categorias adicionais', remaining)} style={styles.tag}>+{remaining}</Text>
+      </View>
+    </View>}
+  </View>;
 }
 
 export function PhotoStrip({ photos }: { photos?: string[] }) {
@@ -397,6 +427,8 @@ export const styles = StyleSheet.create({
 
   categoryTag: { flexDirection: 'row', alignItems: 'center', gap: 4, maxWidth: '100%', flexShrink: 1,
     backgroundColor: color.goldSurface, borderRadius: 12, paddingHorizontal: 8, paddingVertical: 4 },
+  categoryTagPair: { flexDirection: 'row', alignItems: 'center', gap: 6, flexShrink: 1, minWidth: 0, maxWidth: '100%' },
+  categoryTagCount: { flexShrink: 0 },
 
   locationContext: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   locationOption: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 50, paddingHorizontal: 8,
