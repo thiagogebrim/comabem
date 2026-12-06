@@ -225,7 +225,7 @@ export function CityField({ city, onChange, label = t('Cidade'), optional = fals
       expanded={open} onPress={showPicker} />
 
     {open && <Sheet title={dfCity ? t('Região administrativa') : stateName ? t('Escolher cidade') : country ? t('Escolher estado') : t('Escolher país')} onClose={() => setOpen(false)}
-      contentKey={country + '/' + state + '/' + query}
+      contentKey={country + '/' + state} adjustForKeyboard
       controls={<>
         {stateName ? <View style={styles.locationContext}>
           <View style={styles.locationState}><Text style={styles.locationCode}>{state}</Text></View>

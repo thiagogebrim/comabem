@@ -166,10 +166,15 @@ export function Sheet({ title, children, onClose, controls, footer, contentKey, 
           <Text accessibilityRole="header" style={[styles.sectionTitle, { flex: 1 }]}>{title}</Text>
           <IconButton name="close" label={t('Fechar')} onPress={onClose} />
         </View>
-        {controls && <View style={[styles.sheetControls, horizontalPadding]}>{controls}</View>}
-        <MapScrollView key={contentKey} keyboardShouldPersistTaps="handled"
+        <MapScrollView key={contentKey} keyboardShouldPersistTaps={controls ? 'always' : 'handled'}
+          stickyHeaderIndices={controls ? [0] : undefined}
           automaticallyAdjustKeyboardInsets={adjustForKeyboard && Platform.OS === 'ios'}
-          contentContainerStyle={[styles.sheetBody, horizontalPadding]}>{children}</MapScrollView>
+          contentContainerStyle={!controls && [styles.sheetBody, horizontalPadding]}>
+          {controls ? <View style={styles.sheetStickyHeader}>
+            <View style={[styles.sheetControls, horizontalPadding]}>{controls}</View>
+          </View> : null}
+          {controls ? <View style={[styles.sheetBody, horizontalPadding]}>{children}</View> : children}
+        </MapScrollView>
         {footer && <View style={[styles.sheetFooter, horizontalPadding]}>{footer}</View>}
       </SafeAreaView>
     </Modal>
@@ -230,6 +235,7 @@ export const styles = StyleSheet.create({
   sheetHeader: { width: '100%', maxWidth: 580, alignSelf: 'center', flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 20,
     paddingVertical: 14, borderBottomWidth: 1, borderColor: color.border },
   sheetControls: { width: '100%', maxWidth: 580, alignSelf: 'center', paddingHorizontal: 20, paddingTop: 12, gap: 8 },
+  sheetStickyHeader: { backgroundColor: color.white },
   sheetFooter: { width: '100%', maxWidth: 580, alignSelf: 'center', paddingHorizontal: 20, paddingVertical: 14, backgroundColor: color.white,
     borderTopWidth: 1, borderColor: color.border },
   sheetBody: { paddingHorizontal: 20, paddingTop: 20, gap: 14, paddingBottom: 38, width: '100%', maxWidth: 580, alignSelf: 'center' },
