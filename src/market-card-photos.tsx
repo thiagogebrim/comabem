@@ -19,7 +19,7 @@ export function MarketCardPhotos({ market, loadedCover, onOpen, revision }: {
       <Icon name={categoryIcons[market.category]} size={34} tint={color.green} />}
   </Pressable>;
   const dateId = market.vendor_photo_date_id;
-  return <View style={styles.frame} accessibilityRole={dateId ? 'group' : undefined}
+  return <View style={styles.frame} role={dateId ? 'group' : undefined}
     accessibilityLabel={dateId ? t('Fotos de {0}', market.name) : undefined}>
     {dateId ? <VendorPhotoCarousel key={`${dateId}/${revision}`} marketId={market.id} dateId={dateId}
       cover={cover} onOpen={onOpen} /> : cover}
