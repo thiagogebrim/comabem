@@ -48,8 +48,12 @@ test('Circuito enforces dates, participation privacy, capacity and ratings', asy
   ]);
   const marketDetails = id => value('select public.circuito_market($1) value', [id]);
   const marketPage = id => value('select public.circuito_market_page($1) value', [id]);
+  const marketCovers = ids => value('select public.circuito_market_covers($1::uuid[]) value', [ids]);
   const marketLineup = id => value("select public.circuito_market_lineup($1)->'items' value", [id]);
   const marketVendorPhotos = date => value('select public.circuito_market_vendor_photos($1) value', [date]);
+  const notifications = (before = null) => value('select public.circuito_notifications($1) value', [before]);
+  const unread = () => value('select public.circuito_notification_count() value');
+  const readNotification = id => value('select public.circuito_read_notification($1) value', [id]);
   const marketManagement = (id, edit = false) => value('select public.circuito_market_management($1,$2) value', [id, edit]);
   const vendorDetails = id => value('select public.circuito_vendor($1) value', [id]);
   const vendorPage = id => value('select public.circuito_vendor_page($1) value', [id]);
@@ -163,6 +167,7 @@ test('Circuito enforces dates, participation privacy, capacity and ratings', asy
   );
   assert.deepEqual(new Set(foodListings.openings.map(item => item.id)), new Set([openingA, openingB]));
   await send([openingA, openingB], vendorA, false);
+  assert.deepEqual(await notifications(), []);
   assert.equal((await dashboard(market)).openings.find(item => item.id === openingA).application_pending, true);
   await assert.rejects(send([openingA], vendorA, false), /participation_exists/);
   await as(secondVendor);
@@ -181,7 +186,23 @@ test('Circuito enforces dates, participation privacy, capacity and ratings', asy
   assert.equal(consumerDashboard.can_view_openings, false);
   assert.deepEqual(consumerDashboard.market_profiles, {});
   assert.deepEqual(consumerDashboard.vendor_profiles, {});
+  assert.deepEqual(await notifications(), []);
   await as(owner);
+  const applicationNotices = await notifications();
+  assert.equal(await unread(), 3);
+  assert.deepEqual(await notifications(applicationNotices[0].id), applicationNotices.slice(1));
+  assert.ok(applicationNotices.every(notice => notice.kind === 'application_received' && notice.market_id === market && !notice.read));
+  const firstNotice = applicationNotices.find(notice => notice.listing_id === openingA && notice.vendor_name !== 'Café da Praça');
+  assert.ok(firstNotice);
+  await as(secondVendor);
+  await readNotification(firstNotice.id);
+  assert.deepEqual(await notifications(), []);
+  await as(owner);
+  assert.equal(await unread(), 3);
+  await readNotification(firstNotice.id);
+  await readNotification(firstNotice.id);
+  assert.equal(await unread(), 2);
+  assert.equal((await notifications()).find(notice => notice.id === firstNotice.id).read, true);
   assert.equal((await marketDetails(market)).can_view_openings, true);
   assert.equal((await directory()).find(item => item.id === vendorB).phone, undefined);
   const pending = (await dashboard(market)).entries;
@@ -203,6 +224,14 @@ test('Circuito enforces dates, participation privacy, capacity and ratings', asy
   await assert.rejects(decide(application(openingA, vendorB), 'confirm'), /participation_unavailable/);
   assert.equal((await dashboard(market)).entries.find(item => item.id === application(openingA, vendorB)).status, 'canceled');
   await decide(application(openingB, vendorA), 'decline');
+  await as(firstVendor);
+  const approvals = await notifications();
+  assert.equal(await unread(), 1);
+  assert.deepEqual(approvals.map(({ kind, market_id, listing_id }) => [kind, market_id, listing_id]),
+    [['application_approved', market, openingA]]);
+  await readNotification(approvals[0].id);
+  assert.equal(await unread(), 0);
+  await as(owner);
   await assert.rejects(send([openingB], vendorB, true), /manual_invitations_disabled/);
   await as(secondVendor);
   await send([openingB], vendorB, false);
@@ -212,6 +241,7 @@ test('Circuito enforces dates, participation privacy, capacity and ratings', asy
 
   await as();
   const publicMarket = await marketDetails(market);
+  await assert.rejects(notifications(), /permission denied/);
   assert.equal(publicMarket.can_view_openings, false);
   assert.equal(publicMarket.phone, undefined);
   const publicVendorCard = publicMarket.dates.find(date => date.id === first.id).lineup[0];
@@ -272,6 +302,7 @@ test('Circuito enforces dates, participation privacy, capacity and ratings', asy
   assert.equal((await dashboard(market)).can_view_openings, true);
   await send([recurring], secondStore, false);
   await as(owner);
+  assert.equal((await notifications()).filter(notice => notice.listing_id === recurring).length, 1);
   assert.equal((await dashboard(market)).openings.find(row => row.id === recurring).recurring, true);
   const request = (await dashboard(market)).entries.find(row => row.opening_id === recurring);
   assert.equal(request.vendor, 'A Segunda Loja');
@@ -592,12 +623,21 @@ test('Circuito enforces dates, participation privacy, capacity and ratings', asy
   const account = await value("select public.circuito_save_account_profile('admin','Boston Organizer','16175550100',$1) value", [boston]);
   assert.equal(account.city.name, 'Boston');
   const bostonMarket = await profile('market', { name: 'Boston QA Market', address: '100 Hanover Street',
-    city_id: boston, phone: '16175550100', lat: 42.36208, lng: -71.05788, categories: ['food', 'clothing'] });
+    city_id: boston, phone: '16175550100', lat: 42.36208, lng: -71.05788, categories: ['food', 'clothing'],
+    avatar: cover, hero_photos: [marketPhoto], photos: [productPhoto] });
   const bostonDate = await dateEdit(bostonMarket, null, days.start);
   await as();
   const bostonResults = await value('select public.circuito_markets($1) value', [boston]);
   assert.deepEqual(bostonResults.map(item => item.id), [bostonMarket]);
+  assert.equal(bostonResults[0].cover, marketPhoto);
+  assert.equal(bostonResults[0].hero_photos, undefined);
+  assert.equal(bostonResults[0].photos, undefined);
+  assert.equal((await marketPage(bostonMarket)).cover, cover);
   assert.equal(bostonResults[0].vendor_photo_date_id, null);
+  const bostonDiscovery = await value('select public.circuito_discovery_markets(null,false,$1) value', [boston]);
+  assert.deepEqual(bostonDiscovery, [{ ...bostonResults[0], cover: null, cover_deferred: true }]);
+  assert.deepEqual(await marketCovers([bostonMarket, bostonMarket]), { [bostonMarket]: marketPhoto });
+  assert.deepEqual(await marketCovers(Array(8).fill(owner).concat(bostonMarket)), {}, 'Only the first eight IDs may be read');
   const clothingMarkets = await value("select public.circuito_markets(p_city=>$1,p_category=>'clothing') value", [boston]);
   assert.deepEqual(clothingMarkets.map(item => item.id), [bostonMarket]);
   const multiCategoryMarkets = await value(
@@ -617,13 +657,14 @@ test('Circuito enforces dates, participation privacy, capacity and ratings', asy
   ];
   const dfMarkets = [];
   for (const [name, city_id, lat, lng] of locations) {
-    const id = await profile('market', { ...marketFields, name, city_id, lat, lng });
+    const id = await profile('market', { ...marketFields, name, city_id, lat, lng, avatar: cover, hero_photos: [] });
     await dateEdit(id, null, days.start);
     dfMarkets.push(id);
   }
   await as();
   const districtResults = await value('select public.circuito_markets_for_city(null,$1) value', [df]);
   assert.deepEqual(new Set(districtResults.map(item => item.id)), new Set(dfMarkets.slice(0, 3)));
+  assert.ok(districtResults.every(item => item.cover === marketPhoto));
   assert.equal(districtResults.find(item => item.id === dfMarkets[2]).pin_lat, null);
   const dfSearch = (point, radius) => value(
     "select public.circuito_markets_for_city(array['food','crafts'],$1,$2,$3,$4,$5::date) value",
@@ -632,6 +673,9 @@ test('Circuito enforces dates, participation privacy, capacity and ratings', asy
   assert.deepEqual((await dfSearch(planaltina, 5)).map(item => item.id), [dfMarkets[0]]);
   assert.deepEqual((await dfSearch(sobradinho, 5)).map(item => item.id), [dfMarkets[1]]);
   assert.deepEqual((await dfSearch(planaltina, 25)).map(item => item.id), dfMarkets.slice(0, 2));
+  const districtDiscovery = await value('select public.circuito_discovery_markets(null,true,$1) value', [df]);
+  assert.deepEqual(districtDiscovery, districtResults.map(item => ({ ...item, cover: null, cover_deferred: true })));
+  assert.deepEqual(await marketCovers(dfMarkets), Object.fromEntries(dfMarkets.map(id => [id, marketPhoto])));
 
   await as(owner);
   const clothingOpening = await vacancy(bostonDate, 'clothing');
@@ -657,6 +701,8 @@ test('Circuito enforces dates, participation privacy, capacity and ratings', asy
   assert.deepEqual(clothingLineup[0].photos, [marketPhoto, productPhoto, additionalPhotos[0]]);
   const resultsWithPhotoPreview = await value('select public.circuito_markets($1) value', [boston]);
   assert.equal(resultsWithPhotoPreview[0].vendor_photo_date_id, bostonDate);
+  const discoveryWithPhotoPreview = await value('select public.circuito_discovery_markets(null,false,$1) value', [boston]);
+  assert.equal(discoveryWithPhotoPreview[0].vendor_photo_date_id, bostonDate);
   assert.deepEqual(await marketVendorPhotos(bostonDate), [{ id: clothingVendor, name: 'Boston Clothing Shop', photo: marketPhoto }]);
 
   await as(outsider);
@@ -672,6 +718,7 @@ test('Circuito enforces dates, participation privacy, capacity and ratings', asy
   await as(outsider);
   await value("select public.circuito_report('market',$1,'Denúncia para revisão') value", [market]);
   await value("select public.circuito_block_profile('market',$1) value", [market]);
+  assert.deepEqual(await marketCovers([market, bostonMarket]), {});
   assert.equal(await marketDetails(market), null);
   assert.equal(await marketPage(market), null);
   assert.deepEqual(await marketLineup(first.id), []);
@@ -697,6 +744,7 @@ test('Circuito enforces dates, participation privacy, capacity and ratings', asy
   await profile('market', { ...marketFields, description: 'Perfil corrigido' }, market);
   const correction = await marketDetails(market);
   assert.equal(correction.published, false);
+  assert.deepEqual(await marketCovers([market]), {}, 'Unpublished covers are private');
   assert.ok(correction.review_ticket);
   await as(moderator);
   assert.ok((await value('select public.circuito_moderation_queue() value')).profiles.some(item => item.id === market));
@@ -710,6 +758,7 @@ test('Circuito enforces dates, participation privacy, capacity and ratings', asy
   await value("select public.circuito_resolve_report($1,'suspend') value", [suspension.id]);
   await as();
   assert.equal(await marketDetails(market), null);
+  assert.deepEqual(await marketCovers([market, bostonMarket]), {});
   await db.exec('reset role; set role authenticated');
   await value("select set_config('request.jwt.claim.sub',$1,false) value", [owner]);
   await assert.rejects(value('select public.circuito_mine() value'), /account_suspended/);

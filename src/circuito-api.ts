@@ -19,6 +19,10 @@ export type Category = keyof typeof categories;
 export type OpeningCategory = Category | 'any';
 export type Kind = 'market' | 'vendor';
 export type AccountRole = 'vendor' | 'admin' | 'consumer';
+export type AppNotification = {
+  id: string; kind: 'application_received' | 'application_approved'; market_id: string; market_name: string;
+  vendor_name: string; listing_id: string; listing_title: string | null; created_at: string; read: boolean;
+};
 export type CircuitoAccount = Account & { language: Language };
 export type AccountProfile = { role: AccountRole | null; name: string | null; phone: string | null; city?: City | null; vendor_city?: City | null };
 export type Rating = { average: number | null; count: number; mine: number | null };
@@ -38,6 +42,7 @@ export type Market = Profile & {
   address: string; lat: number | null; lng: number | null;
   can_view_openings?: boolean;
   next_day?: string; starts?: string; ends?: string; distance?: number;
+  cover_deferred?: boolean;
   vendor_photo_date_id?: string | null;
   pin_lat?: number | null; pin_lng?: number | null;
   dates?: MarketDate[]; schedule?: Schedule | null;
@@ -192,6 +197,8 @@ async function rpc<T>(operation: string, args: Record<string, unknown> = {}, sig
 function isMissingRpc(failure: unknown) {
   return !!failure && typeof failure === 'object' && 'code' in failure && failure.code === 'PGRST202';
 }
+let discoveryAvailable = true;
+
 function sameStringList(left: string[] = [], right: string[] = []) {
   return left.length === right.length && left.every((value, index) => value === right[index]);
 }
@@ -201,6 +208,11 @@ export const bostonQaEnabled = Platform.OS === 'web' && process.env.EXPO_PUBLIC_
   /^http:\/\/(localhost|127\.0\.0\.1):56321\/?$/.test(backendUrl ?? '');
 
 export const api = {
+  notificationCount(signal: AbortSignal) { return rpc<number>('notification_count', {}, signal); },
+  notifications(before: string | null, signal: AbortSignal) {
+    return rpc<AppNotification[]>('notifications', { p_before: before }, signal);
+  },
+  readNotification(id: string, signal: AbortSignal) { return rpc<void>('read_notification', { p_id: id }, signal); },
   consumeOAuthError,
   signInWithGoogle() { return startGoogleSignIn(client().auth); },
   signInWithApple() { return startAppleSignIn(client()); },
@@ -244,17 +256,30 @@ export const api = {
     if (error) throw error;
     await client().auth.signOut({ scope: 'local' });
   },
-  markets(filters: VisitFilters, offset = 0, signal?: AbortSignal) {
+  async markets(filters: VisitFilters, offset = 0, signal?: AbortSignal) {
     if (guestPreview) return findGuestMarkets(filters, offset);
     const inDf = filters.city?.id === federalDistrictCityId && !filters.point;
     const point = inDf ? dfRegion(filters.regionId)?.point : filters.point;
     const args = { p_city: filters.city?.id ?? null, p_lat: point?.lat ?? null,
       p_lng: point?.lng ?? null, p_radius: filters.radius, p_day: filters.day || null,
       p_offset: offset };
+    if (discoveryAvailable) {
+      try {
+        return await rpc<Market[]>('discovery_markets', {
+          ...args, p_city_only: inDf, p_categories: filters.categories ?? null,
+        }, signal);
+      } catch (failure) {
+        if (!isMissingRpc(failure)) throw failure;
+        discoveryAvailable = false;
+      }
+    }
     if (inDf) return rpc<Market[]>('markets_for_city', { ...args, p_categories: filters.categories ?? null }, signal);
     return filters.categories && filters.categories.length > 1
       ? rpc<Market[]>('markets_by_categories', { ...args, p_categories: filters.categories }, signal)
       : rpc<Market[]>('markets', { ...args, p_category: filters.categories?.[0] ?? null }, signal);
+  },
+  marketCovers(ids: string[], signal: AbortSignal) {
+    return rpc<Record<string, string | null>>('market_covers', { p_ids: ids }, signal);
   },
   async marketVendorPhotos(marketId: string, dateId: string, signal?: AbortSignal): Promise<MarketVendorPhoto[]> {
     if (!guestPreview) return rpc<MarketVendorPhoto[]>('market_vendor_photos', { p_date: dateId }, signal);
@@ -431,9 +456,6 @@ export const api = {
   },
   setOpeningState(id: string, action: 'open' | 'close' | 'remove') {
     return rpc<void>('set_opening_state', { p_id: id, p_action: action });
-  },
-  directory(date: string, category: OpeningCategory, city?: City, search = '') {
-    return rpc<Vendor[]>('vendor_directory', { p_date: date, p_category: category, p_city: city?.id ?? null, p_search: search });
   },
   send(openings: string[], vendor: string, invite: boolean, note: string) {
     return rpc<void>('participation_send', { p_openings: openings, p_vendor: vendor, p_invite: invite, p_note: note });

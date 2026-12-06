@@ -1,13 +1,13 @@
-import { displayDate, displayDistance, getLanguage, locale, marketRadii, t } from './circuito-language';
+import { displayDate, displayDistance, getLanguage, locale, marketRadii, t, useLanguage } from './circuito-language';
 import { readDevicePoint } from './circuito-location';
 import { findAddress, reverseAddress } from './circuito-geocoding';
-import { addAdDays } from './ad-dates';
 import { bentoRows } from './bento-grid';
 import { lineupTiles, rankLineupVendors } from './circuito-lineup';
 import { MarketCardPhotos } from './market-card-photos';
+import { useCoverWindow, useMarketCovers } from './discovery-covers';
 import { useDefaultCity } from './circuito-preferences';
 import { dfRegion, federalDistrictCityId } from './df-regions';
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 
 import { ActivityIndicator, BackHandler, Image, Keyboard, Platform, Pressable, ScrollView, Share, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 
@@ -19,7 +19,7 @@ import { CardList, categoryIcons, categoryKeys, CategoryTags, CityField, dateAnd
 
   RatingSummary, styles as circuit, time, today, usePagedResource, useResource, validTime, type RenderPage } from './circuito-ui';
 
-import { DateField } from './calendar';
+import { addDays, DateField } from './calendar';
 
 import { MapPicker } from './map';
 
@@ -73,8 +73,10 @@ export function Explore({ open, filters, change, chooseCity, locate, locating, l
 
   const [filtering, setFiltering] = useState(false);
   const [selectedMarketId, setSelectedMarketId] = useState<string>();
+  const [coverWindow, setCoverWindow] = useState<{ key: string; ids: string }>();
 
   const key = JSON.stringify(filters) + '/' + revision;
+  const updateCoverWindow = useCallback((ids: string) => setCoverWindow({ key, ids }), [key]);
 
   const load = useCallback(async (offset: number, signal: AbortSignal) => {
     const items = await api.markets(filters, offset, signal);
@@ -83,17 +85,18 @@ export function Explore({ open, filters, change, chooseCity, locate, locating, l
   const result = usePagedResource(load, revision);
   const markets = result.items ?? [];
   const selectedMap = markets.find(market => market.id === selectedMarketId);
+  const coverIds = view === 'map' ? (selectedMap?.cover_deferred ? selectedMap.id : '')
+    : result.items && coverWindow?.key === key ? coverWindow.ids : '';
+  const { covers, error: coverError, retry: retryCovers } = useMarketCovers(coverIds, revision);
 
   const centerCity = filters.city ?? markets[0]?.city;
   const inDf = filters.city?.id === federalDistrictCityId && !filters.point;
   const region = inDf ? dfRegion(filters.regionId) : undefined;
   const centerPoint = filters.point ?? region?.point ?? null;
 
-  const markers = markets.flatMap(market => market.pin_lat != null && market.pin_lng != null ? [{
-
+  const markers = useMemo(() => (result.items ?? []).flatMap(market => market.pin_lat != null && market.pin_lng != null ? [{
     id: market.id, name: market.name, point: { lat: market.pin_lat, lng: market.pin_lng }, onPress: () => setSelectedMarketId(market.id),
-
-  }] : []);
+  }] : []), [result.items]);
 
   const locationControls = <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
         <View style={{ flex: 1, minWidth: 0 }}><CityField city={filters.city} optional onChange={chooseCity}
@@ -145,16 +148,16 @@ export function Explore({ open, filters, change, chooseCity, locate, locating, l
     {view === 'map' && (centerCity || filters.point) && <MapPicker
       key={key + '/' + markers.map(marker => marker.id).join(',')} city={centerCity} point={centerPoint} markers={markers} />}
 
-    {view === 'map' && selectedMap && <EntityCard item={selectedMap}
+    <NetworkState loading={false} error={coverError} retry={retryCovers} />
+
+    {view === 'map' && selectedMap && <EntityCard item={{ ...selectedMap, cover: covers.get(selectedMap.id) ?? selectedMap.cover }}
       subtitle={selectedMap.next_day ? dateAndTime(selectedMap.next_day, selectedMap.starts ?? '', selectedMap.ends ?? '') : undefined}
       onPress={() => open('market', selectedMap.id)} />}
 
     {view === 'map' && markets.length > 0 && markers.length === 0 && <Text style={ui.body}>{t('As feiras encontradas ainda não têm pontos no mapa.')}</Text>}
 
-    {view === 'list' && <CardList>
-      {markets.map(market => <DiscoveryMarketCard key={market.id} market={market} revision={revision}
-        onPress={() => open('market', market.id)} />)}
-    </CardList>}
+    {view === 'list' && markets.length > 0 && <DiscoveryMarketList key={key} markets={markets} covers={covers}
+      revision={revision} open={open} onCoverWindowChange={updateCoverWindow} />}
 
     {result.more && <Button variant="secondary" busy={result.moreBusy} onPress={result.loadMore}>{t('Ver mais feiras')}</Button>}
 
@@ -184,12 +187,29 @@ const brandStyles = StyleSheet.create({
   discoveryMetadata: { color: color.green, fontSize: 13, lineHeight: 18, fontWeight: '700', flexShrink: 1 },
 });
 
-function DiscoveryMarketCard({ market, onPress, revision }: { market: Market; onPress: () => void; revision: number }) {
+function DiscoveryMarketList({ markets, covers, revision, open, onCoverWindowChange }: {
+  markets: Market[]; covers: ReadonlyMap<string, string | null>; revision: number;
+  open: OpenEntity; onCoverWindowChange: (ids: string) => void;
+}) {
+  const { setListTop, setFrame } = useCoverWindow(onCoverWindowChange);
+  return <View style={circuit.cardList} onLayout={event => setListTop(event.nativeEvent.layout.y)}>
+    {markets.map(market => <DiscoveryMarketCard key={market.id} market={market} cover={covers.get(market.id)} revision={revision}
+      setFrame={setFrame} open={open} />)}
+  </View>;
+}
+
+const DiscoveryMarketCard = memo(function DiscoveryMarketCard({ market, cover, open, setFrame, revision }: {
+  market: Market; cover?: string | null; open: OpenEntity;
+  setFrame: (id: string, frame: { y: number; height: number }) => void; revision: number;
+}) {
+  useLanguage();
   const dateText = market.next_day ? dateAndTime(market.next_day, market.starts ?? '', market.ends ?? '') : '';
   const distanceText = market.distance != null ? displayDistance(market.distance) : '';
   const locationText = [market.city.name, distanceText].filter(Boolean).join(' · ');
-  return <View style={brandStyles.discoveryCard}>
-    <MarketCardPhotos market={market} onOpen={onPress} revision={revision} />
+  const onPress = () => open('market', market.id);
+  return <View style={brandStyles.discoveryCard}
+    onLayout={market.cover_deferred ? event => setFrame(market.id, event.nativeEvent.layout) : undefined}>
+    <MarketCardPhotos market={market} loadedCover={cover} onOpen={onPress} revision={revision} />
     <Pressable accessibilityRole="button" onPress={onPress}
       style={({ pressed }) => [brandStyles.discoveryContent, pressed && ui.pressed]}>
       <View style={brandStyles.discoveryRow}>
@@ -203,7 +223,7 @@ function DiscoveryMarketCard({ market, onPress, revision }: { market: Market; on
       <CategoryTags values={market.categories ?? [market.category]} summarize />
     </Pressable>
   </View>;
-}
+});
 
 function ExploreFilters({ filters, change, showDistance, expanded, toggle }: {
   filters: VisitFilters; change: (update: (current: VisitFilters) => VisitFilters) => void;
@@ -503,7 +523,7 @@ export function EntityDetail({ kind, id, signedIn, revision, login, open, edit, 
             <OrganizerApprovals marketId={market.id} day={date.day} category={category} revision={revision} onChange={changed}
               openVendor={vendorId => open('vendor', vendorId)} openListing={openingId => showListing(market.id, openingId, date.day)} />}
           renderVendor={(item, listing) => <>
-            <EntityCard item={item} showRating onPress={() => open('vendor', item.id)} />
+            <EntityCard item={item} onPress={() => open('vendor', item.id)} />
             {listing.status === 'confirmed' && lineupVendorActions(item, listing.category)}
           </>} />
       </> : <Empty icon="calendar-blank-outline" title={t('Nenhuma data cadastrada')}
@@ -786,7 +806,8 @@ function ProductUpload({ profile, close, saved }: { profile: Profile; close: () 
         </Pressable>)}
       </View>
     </>}
-    <PhotoField profile showPreviews={false} maxPhotos={100} photos={photos} onWorking={setWorking} disabled={busy} hint={t('Selecione fotos e descreva cada produto abaixo. Até 100 fotos.')}
+    <PhotoField title="Fotos do serviço" showPreviews={false} maxPhotos={100} photos={photos} onWorking={setWorking} disabled={busy}
+      hint={t('Selecione fotos e descreva cada produto abaixo. Até 100 fotos.')}
       onChange={next => {
         setNewPhotos(current => [...current.filter(photo => next.includes(photo)), ...next.filter(photo => !photos.includes(photo))]);
         setDescriptions(next.map(photo => descriptions[photos.indexOf(photo)] ?? ''));
@@ -1391,11 +1412,11 @@ export function ProfileEditor({ kind, initial, done, deleted, cancel, scrollToTo
       }
       if (!firstDay || firstDay < minimumDay) return t('Escolha uma data inicial a partir de hoje.');
       if (!weekdays.length) return t('Selecione pelo menos um dia da semana.');
-      if (lastDay && (lastDay < firstDay || lastDay > addAdDays(firstDay, 365))) return t('A data final deve estar até 365 dias após a data inicial.');
+      if (lastDay && (lastDay < firstDay || lastDay > addDays(firstDay, 365))) return t('A data final deve estar até 365 dias após a data inicial.');
       if (lastDay) {
         const firstWeekday = new Date(firstDay + 'T00:00:00Z').getUTCDay();
         const nextOccurrence = Math.min(...weekdays.map(day => (day - firstWeekday + 7) % 7));
-        if (addAdDays(firstDay, nextOccurrence) > lastDay) return t('O período precisa incluir pelo menos um dos dias da semana selecionados.');
+        if (addDays(firstDay, nextOccurrence) > lastDay) return t('O período precisa incluir pelo menos um dos dias da semana selecionados.');
       }
     }
     return '';
@@ -1538,14 +1559,14 @@ export function ProfileEditor({ kind, initial, done, deleted, cancel, scrollToTo
   }
 
   function renderHeroPhotos() {
-    return <PhotoField profile maxPhotos={10} photos={heroPhotos} onChange={setHeroPhotos} onWorking={setPhotoBusy}
+    return <PhotoField maxPhotos={10} photos={heroPhotos} onChange={setHeroPhotos} onWorking={setPhotoBusy}
       disabled={formBusy} title={t('Fotos da capa')} addLabel={t('Adicionar fotos da capa')}
       hint={t('Adicione até 10 fotos para o topo do perfil.')} />;
   }
 
   function renderGallery() {
     return <>
-      <PhotoField profile showPreviews={market} maxPhotos={market ? 10 : 100} photos={photos} onChange={setPhotos}
+      <PhotoField showPreviews={market} maxPhotos={market ? 10 : 100} photos={photos} onChange={setPhotos}
         onWorking={setPhotoBusy} disabled={formBusy}
         title={market ? t('Galeria da feira') : t('Fotos dos produtos')}
         addLabel={market ? t('Adicionar fotos da feira') : t('Adicionar fotos de produtos')}
@@ -1577,7 +1598,7 @@ export function ProfileEditor({ kind, initial, done, deleted, cancel, scrollToTo
       </View>
       {dateMode === 'weekly' ? <>
         <DateField label={t('Primeira data')} min={minimumDay} value={firstDay} onChange={setFirstDay} />
-        <DateField label={t('Última data (opcional)')} optional min={startDay} max={addAdDays(startDay, 365)}
+        <DateField label={t('Última data (opcional)')} optional min={startDay} max={addDays(startDay, 365)}
           value={lastDay} onChange={setLastDay} />
         {!lastDay && <Text style={ui.small}>{t('Sem data de término. As datas dos próximos 12 meses serão geradas.')}</Text>}
         <SectionHeading>{t('Dias da semana')}</SectionHeading>

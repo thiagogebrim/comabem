@@ -19,9 +19,13 @@ export function consumeOAuthError() {
   const hash = new URLSearchParams(url.hash.slice(1));
   const error = url.searchParams.get('error') ?? hash.get('error');
   if (!error) return undefined;
+  const code = url.searchParams.get('error_code') ?? hash.get('error_code');
   ['error', 'error_code', 'error_description'].forEach(key => url.searchParams.delete(key));
   if (hash.has('error')) url.hash = '';
   window.history.replaceState(null, '', url.pathname + url.search + url.hash);
+  if (code === 'flow_state_already_used' || code === 'flow_state_expired') {
+    return 'Este link de login não está mais ativo. Selecione Continuar com Google para entrar novamente.';
+  }
   return error === 'access_denied'
     ? 'O acesso com Google foi cancelado. Você pode tentar novamente.'
     : 'Não foi possível entrar com Google. Tente novamente.';

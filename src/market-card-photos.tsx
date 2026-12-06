@@ -10,9 +10,12 @@ import { color, Icon, IconButton, styles as ui } from './ui';
 const viewabilityConfig = { itemVisiblePercentThreshold: 60 };
 type PhotoVisibilityChange = NonNullable<FlatListProps<MarketVendorPhoto | null>['onViewableItemsChanged']>;
 
-export function MarketCardPhotos({ market, onOpen, revision }: { market: Market; onOpen: () => void; revision: number }) {
+export function MarketCardPhotos({ market, loadedCover, onOpen, revision }: {
+  market: Market; loadedCover?: string | null; onOpen: () => void; revision: number;
+}) {
+  const coverPhoto = market.hero_photos?.[0] || market.photos?.[0] || loadedCover || market.cover;
   const cover = <Pressable onPress={onOpen} accessible={false} focusable={false} style={styles.slide}>
-    {market.cover ? <Image source={{ uri: photoUri(market.cover) }} resizeMode="cover" style={styles.image} /> :
+    {coverPhoto ? <Image source={{ uri: photoUri(coverPhoto) }} resizeMode="cover" style={styles.image} /> :
       <Icon name={categoryIcons[market.category]} size={34} tint={color.green} />}
   </Pressable>;
   const dateId = market.vendor_photo_date_id;

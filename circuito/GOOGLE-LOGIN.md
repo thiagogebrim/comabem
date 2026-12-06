@@ -22,7 +22,7 @@ No Gmail inbox permission is requested. Google accounts can use Gmail or other e
 
 ## Local development
 
-Google login is enabled for the local database at http://127.0.0.1:56321. Open the local app at http://127.0.0.1:4321. The current Google OAuth client must allow http://127.0.0.1:56321/auth/v1/callback in addition to the hosted callback. A dedicated development OAuth client can also be used with the same local settings.
+Google login is enabled for the local database at http://127.0.0.1:56321. Open the local app at http://localhost:4826. The current Google OAuth client must allow http://127.0.0.1:56321/auth/v1/callback in addition to the hosted callback. A dedicated development OAuth client can also be used with the same local settings.
 
 Credentials are read from circuito/supabase/.env (ignored by Git): COMABEM_GOOGLE_CLIENT_ID and COMABEM_GOOGLE_CLIENT_SECRET. Never put the secret in an EXPO_PUBLIC variable. Restart local Supabase after changing the provider configuration; regular stop/start preserves local data. EXPO_PUBLIC_CIRCUITO_GOOGLE_AUTH=1 in .env.local exposes the Google button alongside local Mailpit code login. Local sign-ins create or link accounts in the local database only; hosted registrations remain separate.
 

@@ -359,8 +359,8 @@ export function ProfileSummary({ item, showCategories = true, showInstagram = tr
   </View>;
 }
 
-export function EntityCard({ item, subtitle, showRating, onPress }: {
-  item: Profile; subtitle?: string; showRating?: boolean; onPress: () => void;
+export function EntityCard({ item, subtitle, onPress }: {
+  item: Profile; subtitle?: string; onPress: () => void;
 }) {
   const compact = useCompactLayout();
   return <Pressable accessibilityRole="button" onPress={onPress}

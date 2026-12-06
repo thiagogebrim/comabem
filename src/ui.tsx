@@ -8,7 +8,7 @@ import {
   type StyleProp, type TextInputProps, type ViewStyle,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { categories, categoryLabel, cityLabel, dateLabel, formatPrice, kindLabels, listingTitle, photoUri, priceLabel, statusLabels, type Kind, type Listing } from './model';
+import { photoUri } from './model';
 
 export const color = {
   paper: '#F7F7F7', white: '#FFFFFF', green: '#D94312', ink: '#171717', muted: '#737373',
@@ -153,50 +153,6 @@ export function Avatar({ photo, name, size = 44, onPress }: {
     style={({ pressed }) => pressed && styles.pressed}>{portrait}</Pressable> : portrait;
 }
 
-export function ServiceTypeTag({ kind, heading = false }: { kind: Kind; heading?: boolean }) {
-  return <View style={styles.adKindRow}>
-    <Text accessibilityRole={heading ? 'header' : undefined}
-      style={[styles.adKindTag, kind === 'opening' ? styles.requestTag : styles.offerTag]}>
-      {kindLabels[kind]}
-    </Text>
-  </View>;
-}
-
-export function ListingCard({ ad, onPress, onProfilePress, owner = false }: {
-  ad: Listing; onPress: () => void; onProfilePress?: () => void; owner?: boolean;
-}) {
-  const category = categories[ad.category];
-  const separateProfile = !!ad.avatar && !!onProfilePress;
-  return (
-    <View style={styles.card}>
-      {separateProfile && <Avatar photo={ad.avatar} name={ad.name} onPress={onProfilePress} />}
-      <Pressable accessibilityRole="button" onPress={onPress}
-        style={({ pressed }) => [styles.cardMain, pressed && styles.pressed]}>
-        {!separateProfile && (ad.avatar ? <Avatar photo={ad.avatar} name={ad.name} /> :
-          <View style={[styles.categoryIcon, { backgroundColor: category.tint }]}><Icon name={category.icon} tint={category.ink} /></View>)}
-      <View style={styles.cardContent}>
-        {!ad.restricted && <Text style={[styles.categoryLabel, { color: category.ink }]}>{categoryLabel(ad.category, ad.subcategory)}</Text>}
-        <Text style={styles.cardTitle}>{listingTitle(ad)}</Text>
-        <ServiceTypeTag kind={ad.kind} />
-        {ad.name && <Text style={styles.cardName}>{ad.name}</Text>}
-        <View style={styles.cardMeta}>
-          <Icon name="map-marker-outline" size={15} tint={color.muted} />
-          <Text style={styles.metaText} numberOfLines={1}>{ad.cities[0] && cityLabel(ad.cities[0])}
-            {ad.cities.length > 1 ? ' +' + (ad.cities.length - 1) : ''}</Text>
-        </View>
-        {ad.startDate && <View style={styles.cardMeta}>
-          <Icon name="calendar-blank-outline" size={15} tint={color.muted} />
-          <Text style={styles.metaText}>{dateLabel(ad)}</Text>
-        </View>}
-        {ad.priceCents != null && <Text style={styles.cardPrice}>{priceLabel(ad.kind)} · {formatPrice(ad.priceCents, ad.priceRate)}</Text>}
-        {owner && <Text style={styles.status}>{statusLabels[ad.status]}</Text>}
-      </View>
-        <View style={styles.cardChevron}><Icon name="chevron-right" size={19} tint={color.green} /></View>
-      </Pressable>
-    </View>
-  );
-}
-
 export function Sheet({ title, children, onClose, controls, footer, contentKey, adjustForKeyboard = false }: {
   title: string; children: ReactNode; onClose: () => void;
   controls?: ReactNode; footer?: ReactNode; contentKey?: string; adjustForKeyboard?: boolean;
@@ -263,32 +219,12 @@ export const styles = StyleSheet.create({
   inlineInput: { color: color.ink, fontSize: 16, lineHeight: 23, minHeight: 26, padding: 0, borderWidth: 0 },
   inlineMultiline: { minHeight: 82, textAlignVertical: 'top' },
   label: { color: color.ink, fontSize: 14, fontWeight: '700' },
-  input: { backgroundColor: color.white, color: color.ink, borderColor: color.border, borderWidth: 1, borderRadius: 12,
-    minHeight: 47, paddingHorizontal: 13, paddingVertical: 10, fontSize: 16 },
   inputError: { borderColor: color.danger },
   error: { color: color.danger, fontSize: 14, lineHeight: 20, fontWeight: '600' },
   empty: { alignItems: 'center', gap: 9, paddingHorizontal: 28, paddingVertical: 28, borderWidth: 1, borderColor: color.border, borderRadius: 22, backgroundColor: color.white,
     shadowColor: color.ink, shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.05, shadowRadius: 12, elevation: 1 },
   emptyTitle: { color: color.ink, fontWeight: '800', fontSize: 18, textAlign: 'center' },
-  card: { flexDirection: 'row', alignItems: 'flex-start', gap: 13, padding: 16, backgroundColor: color.white,
-    borderWidth: 1, borderColor: color.border, borderRadius: 20, shadowColor: color.ink,
-    shadowOffset: { width: 0, height: 5 }, shadowOpacity: 0.06, shadowRadius: 14, elevation: 2 },
-  categoryIcon: { width: 43, height: 43, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
   avatar: { backgroundColor: color.light, alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: color.border },
-  adKindRow: { alignItems: 'flex-start' },
-  adKindTag: { borderRadius: 8, paddingHorizontal: 8, paddingVertical: 3, fontSize: 12, fontWeight: '700' },
-  requestTag: { color: '#78501C', backgroundColor: '#F8E8D0' },
-  offerTag: { color: color.green, backgroundColor: color.light },
-  cardPrice: { color: color.green, fontSize: 14, fontWeight: '800', marginTop: 2 },
-  cardMain: { flex: 1, flexDirection: 'row', alignItems: 'flex-start', gap: 12 },
-  cardContent: { flex: 1, gap: 3 },
-  cardChevron: { width: 32, height: 32, borderRadius: 16, backgroundColor: color.light, alignItems: 'center', justifyContent: 'center' },
-  categoryLabel: { fontSize: 12, fontWeight: '800' },
-  cardTitle: { color: color.ink, fontSize: 18, lineHeight: 23, fontWeight: '800', letterSpacing: -0.25 },
-  cardName: { color: color.muted, fontSize: 14, lineHeight: 20 },
-  cardMeta: { flexDirection: 'row', alignItems: 'center', gap: 4 },
-  metaText: { color: color.muted, fontSize: 13, lineHeight: 18, flexShrink: 1 },
-  status: { color: color.green, fontSize: 13, fontWeight: '800', marginTop: 4 },
   sheet: { flex: 1, backgroundColor: color.white },
   sheetHandle: { width: 42, height: 5, borderRadius: 3, backgroundColor: color.surfaceStrong, alignSelf: 'center', marginTop: 8 },
   sheetHeader: { width: '100%', maxWidth: 580, alignSelf: 'center', flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 20,

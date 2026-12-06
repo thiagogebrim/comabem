@@ -12,7 +12,7 @@ import { CardList, categoryIcons, CategoryField, CategoryTags, CityField, dateAn
 
   today, usePagedResource, useResource, type RenderPage } from './circuito-ui';
 
-import { DateField } from './calendar';
+import { addDays, DateField } from './calendar';
 import { CategoryTiles } from './circuito-categories';
 
 import { cityCountry, cityLabel, parsePrice, photoUri, type City } from './model';
@@ -32,10 +32,7 @@ function weekday(day: string) {
 }
 
 function defaultEndDate(start: string) {
-  if (!start) return '';
-  const date = new Date(start + 'T00:00:00Z');
-  date.setUTCDate(date.getUTCDate() + 30);
-  return date.toISOString().slice(0, 10);
+  return start ? addDays(start, 30) : '';
 }
 
 async function loadOrganizerApplications(marketId?: string, signal?: AbortSignal) {

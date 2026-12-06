@@ -33,7 +33,7 @@ export function MapPicker({ city, point, onChange, markers }: {
   useEffect(() => () => { if (dragging.current && Platform.OS !== 'web') setScrollLocked(false); }, [setScrollLocked]);
   const height = 246;
   const browseMap = markers !== undefined;
-  const frame = markers ? fitMarketPins(markers.map(item => item.point), width, height) : null;
+  const frame = useMemo(() => markers ? fitMarketPins(markers.map(item => item.point), width, height) : null, [markers, width]);
   const center = centerOverride ?? frame?.center ?? originalCenter;
   const defaultZoom = frame?.zoom ?? (browseMap ? 9 : point || (city && hasCityCenter(city)) ? initialZoom : 8);
   const zoom = zoomOverride ?? defaultZoom;

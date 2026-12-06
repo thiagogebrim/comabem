@@ -5,6 +5,13 @@ import { Button, color, IconButton, PickerField, Sheet, styles as ui } from './u
 
 const weeks = ['D', 'S', 'T', 'Q', 'Q', 'S', 'S'];
 const isoDate = (day: Date) => day.toISOString().slice(0, 10);
+
+export function addDays(date: string, days: number) {
+  const utc = new Date(date + 'T00:00:00Z');
+  utc.setUTCDate(utc.getUTCDate() + days);
+  return isoDate(utc);
+}
+
 export function DateField({ label, value, min, max, optional, locked, selectImmediately, onChange }:
   { label: string; value: string; min: string; max?: string; optional?: boolean; locked?: boolean;
     selectImmediately?: boolean; onChange: (date: string) => void }) {

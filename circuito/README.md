@@ -12,7 +12,7 @@ npx.cmd --yes supabase start --workdir circuito
 $circuito = npx.cmd --yes supabase status --workdir circuito --output json | Out-String | ConvertFrom-Json
 $env:EXPO_PUBLIC_CIRCUITO_SUPABASE_URL = 'http://127.0.0.1:56321'
 $env:EXPO_PUBLIC_CIRCUITO_SUPABASE_PUBLISHABLE_KEY = $circuito.PUBLISHABLE_KEY
-npx.cmd expo start --web --port 4321
+npx.cmd expo start --web --localhost --port 4826
 ```
 
 Open the local inbox at `http://127.0.0.1:56324` to retrieve the test email code. Run `node --test scripts/circuito.test.mjs` for the database integration tests.

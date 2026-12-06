@@ -1,11 +1,13 @@
 import { defaultMarketRadius, getLanguage, loadLanguagePreference, saveLanguagePreference, setLanguage, t, useLanguage, type Language } from './src/circuito-language';
 import { DefaultCityContext } from './src/circuito-preferences';
+import { PageScrollContext } from './src/discovery-covers';
+import { NotificationBell, NotificationInbox, useNotificationCount } from './src/circuito-notifications';
 import HeaderBackdrop from './src/header-backdrop';
 import { MapScrollView } from './src/map-gestures';
 import { BlurTargetView, BlurView, type BlurViewProps } from 'expo-blur';
 import { StatusBar } from 'expo-status-bar';
 
-import { Activity, useCallback, useEffect, useLayoutEffect, useRef, useState, type ComponentRef, type ReactNode } from 'react';
+import { Activity, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentRef, type ReactNode } from 'react';
 
 import { ActivityIndicator, BackHandler, Image, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, type TextInput, View } from 'react-native';
 import Animated, {
@@ -53,7 +55,7 @@ type Page =
   | { type: 'opening'; date: Pick<MarketDate, 'id' | 'day'>; marketId: string; marketName: string; opening?: Opening; specificDateOnly?: boolean; initialCategory?: OpeningCategory }
 
   | { type: 'participations'; marketId: string; section: 'openings' | 'entries'; listingId?: string; listingDay?: string }
-  | { type: 'businesses' | 'language' };
+  | { type: 'businesses' | 'language' | 'notifications' };
 
 const tabs: { id: Tab; label: string; icon: IconName; role?: AccountRole }[] = [
   { id: 'dashboard', label: 'Painel', icon: 'view-dashboard-outline' },
@@ -104,6 +106,7 @@ function currentPageTitle(tab: Tab, page: Page | undefined, role: AccountRole | 
     case 'participations': return page.listingId ? t('Vaga') : page.section === 'openings' || role === 'vendor' ? t('Anúncios') : t('Expositores');
     case 'businesses': return t('Meus negócios');
     case 'language': return t('Idioma');
+    case 'notifications': return t('Notificações');
   }
 }
 
@@ -164,6 +167,7 @@ function ComaBem() {
   const [revision, setRevision] = useState(0);
 
   const [notice, setNotice] = useState('');
+  const [loginError, setLoginError] = useState('');
 
   const navBackdrop = useRef<ComponentRef<typeof View>>(null);
   const [navHeight, setNavHeight] = useState(62);
@@ -187,6 +191,8 @@ function ComaBem() {
   const showHeader = configured && ready && !needsRole;
   const showNavigation = showHeader && !isEditingPage(page);
   const hasDashboard = role === 'admin' || role === 'vendor';
+  const notificationScope = showHeader && hasDashboard && account ? `${account.id}/${role}` : undefined;
+  const notifications = useNotificationCount(notificationScope, revision);
 
   const exploreVisible = configured && ready && !needsRole && tab === 'explore' && !page;
 
@@ -262,7 +268,7 @@ function ComaBem() {
   }
 
   const showLoginError = useCallback((message: string) => {
-    setNotice(message);
+    setLoginError(message);
     setNavigation({ tab: 'account', stacks: {} });
     setModal('login');
   }, []);
@@ -296,7 +302,7 @@ function ComaBem() {
 
     setReady(true);
     const message = api.consumeOAuthError();
-    if (message) showLoginError(t(message));
+    if (message && !current) showLoginError(t(message));
 
   }, [showLoginError]);
 
@@ -381,9 +387,9 @@ function ComaBem() {
 
   }, [back, stack.length, registeringProfile]);
 
-  function push(next: Page) { setNotice(''); setStack(value => [...value, next]); }
+  const push = useCallback((next: Page) => { setNotice(''); setStack(value => [...value, next]); }, [setStack]);
 
-  function open(kind: Kind, id: string) { push({ type: 'detail', kind, id }); }
+  const open = useCallback((kind: Kind, id: string) => push({ type: 'detail', kind, id }), [push]);
 
   function showRoster(id: string, dateId?: string, filter?: RosterFilter) {
     if (dateId) setMarketDates(current => ({ ...current, [id]: { id: dateId } }));
@@ -435,7 +441,7 @@ function ComaBem() {
 
   function saved(message: string) { changed(); back(); setNotice(message); }
 
-  function login() { setModal('login'); }
+  function login() { setLoginError(''); setModal('login'); }
   function switchRole() { setModal('role'); }
 
   function roleSelected(value: AccountRole, city?: City, vendorCity?: City) {
@@ -464,6 +470,8 @@ function ComaBem() {
   function renderScreen(page?: Page) {
     const renderPage: RenderPage = (body, header) => <PageViewport compact={compact} showHeader={showHeader}
       title={header?.title ?? currentPageTitle(tab, page, role)} backAction={header?.back ?? (page && { onPress: back })}
+      notificationBell={notificationScope && page?.type !== 'notifications'
+        ? { count: notifications.count, onPress: () => push({ type: 'notifications' }) } : undefined}
       headerProgress={headerProgress} profileDetail={page?.type === 'detail'} profileHero={header?.profileHero}
       summary={header?.summary} notice={notice} registerScrollReset={registerScrollReset}
       bottomClearance={showHeader && !isEditingPage(page) ? navHeight + navBottom + 16 : 0}>{body}</PageViewport>;
@@ -539,6 +547,15 @@ function ComaBem() {
     if (page?.type === 'opening') return renderPage(<OpeningEditor date={page.date} marketId={page.marketId}
       marketName={page.marketName} existing={page.opening} specificDateOnly={page.specificDateOnly} initialCategory={page.initialCategory}
       cancel={back} done={() => saved(t('Vaga salva.'))} />);
+    if (page?.type === 'notifications' && notificationScope) return renderPage(
+      <NotificationInbox key={notificationScope} onOpen={item => {
+        notifications.refresh();
+        if (item.kind === 'application_received') {
+          push({ type: 'participations', marketId: item.market_id, section: 'openings', listingId: item.listing_id });
+        } else {
+          open('market', item.market_id);
+        }
+      }} />);
     if (page?.type === 'participations') return participations(page.marketId, page.section, page.listingId, page.listingDay);
     if (page?.type === 'businesses' && role === 'vendor') return renderPage(<MyBusinesses revision={revision}
       open={id => open('vendor', id)} add={() => push({ type: 'profile', kind: 'vendor' })} />);
@@ -631,7 +648,7 @@ function ComaBem() {
       </View>}
     </View>
 
-    {modal === 'login' && <Login close={() => setModal(undefined)} />}
+    {modal === 'login' && <Login callbackError={loginError} close={() => setModal(undefined)} />}
 
     {modal === 'role' && <Sheet title={t('Trocar de perfil')} onClose={() => setModal(undefined)}>
 
@@ -657,10 +674,11 @@ function NavigationGlass({ target, radius }: { target: BlurViewProps['blurTarget
   </View>;
 }
 
-function PageViewport({ children, compact, showHeader, title, backAction, headerProgress, profileDetail, profileHero,
+function PageViewport({ children, compact, showHeader, title, backAction, notificationBell, headerProgress, profileDetail, profileHero,
   summary, notice, bottomClearance, registerScrollReset }: {
   children: ReactNode; compact: boolean; showHeader: boolean; title: string;
   backAction?: { onPress: () => void; disabled?: boolean }; headerProgress: SharedValue<number>;
+  notificationBell?: { count: number; onPress: () => void };
   profileDetail: boolean; profileHero?: ReactNode; summary?: ReactNode; notice: string; bottomClearance: number;
   registerScrollReset: (reset: () => void) => () => void;
 }) {
@@ -668,6 +686,8 @@ function PageViewport({ children, compact, showHeader, title, backAction, header
   const backdrop = useRef<ComponentRef<typeof View>>(null);
   const [headerHeight, setHeaderHeight] = useState(headerMinHeight);
   const scrollOffset = useSharedValue(0);
+  const viewportHeight = useSharedValue(0);
+  const pageScroll = useMemo(() => ({ offset: scrollOffset, height: viewportHeight }), [scrollOffset, viewportHeight]);
   const headerScrolledAway = useSharedValue(false);
   const headerScrollAnchor = useSharedValue(0);
   const savedScroll = useRef({ offset: 0, headerHidden: false });
@@ -733,30 +753,39 @@ function PageViewport({ children, compact, showHeader, title, backAction, header
 
   return <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
     {showHeader && <PageHeader title={title} compact={compact} backdrop={backdrop} height={headerHeight}
-      onHeightChange={setHeaderHeight} backAction={backAction} progress={headerProgress} scrolledAway={headerScrolledAway} />}
+      onHeightChange={setHeaderHeight} backAction={backAction} notificationBell={notificationBell}
+      progress={headerProgress} scrolledAway={headerScrolledAway} />}
     <BlurTargetView ref={backdrop} style={styles.flex}>
-      <MapScrollView ref={scroll} animated testID="page-scroll" keyboardShouldPersistTaps="handled" style={styles.flex}
-        onScroll={showHeader ? onPageScroll : undefined} scrollEventThrottle={16}
-        onLayout={event => { size.current.viewport = event.nativeEvent.layout.height; restoreScroll(); }}
-        onContentSizeChange={(_width, height) => { size.current.content = height; restoreScroll(); }}
-        onScrollBeginDrag={() => { pendingRestore.current = null; }}
-        stickyHeaderIndices={profileHero ? [0] : undefined}
-        contentContainerStyle={[styles.content, {
-          paddingTop: profileHero ? 0 : headerOffset + (profileDetail ? 0 : 10),
-          paddingHorizontal: profileDetail ? 0 : pagePadding,
-        }, !!profileHero && styles.profileContent, bottomClearance > 0 && { paddingBottom: bottomClearance }]}>
-        {profileHero ? <View style={{ paddingTop: headerOffset }} testID="profile-hero">{profileHero}</View> : null}
-        {profileHero ? <View style={styles.profileForeground} testID="profile-details">{noticeText}{children}</View> :
-          <>{summary}{noticeText}{children}</>}
-      </MapScrollView>
+      <PageScrollContext.Provider value={pageScroll}>
+        <MapScrollView ref={scroll} animated testID="page-scroll" keyboardShouldPersistTaps="handled" style={styles.flex}
+          onScroll={showHeader ? onPageScroll : undefined} scrollEventThrottle={16}
+          onLayout={event => {
+            const height = event.nativeEvent.layout.height;
+            size.current.viewport = height;
+            viewportHeight.set(height);
+            restoreScroll();
+          }}
+          onContentSizeChange={(_width, height) => { size.current.content = height; restoreScroll(); }}
+          onScrollBeginDrag={() => { pendingRestore.current = null; }}
+          stickyHeaderIndices={profileHero ? [0] : undefined}
+          contentContainerStyle={[styles.content, {
+            paddingTop: profileHero ? 0 : headerOffset + (profileDetail ? 0 : 10),
+            paddingHorizontal: profileDetail ? 0 : pagePadding,
+          }, !!profileHero && styles.profileContent, bottomClearance > 0 && { paddingBottom: bottomClearance }]}>
+          {profileHero ? <View style={{ paddingTop: headerOffset }} testID="profile-hero">{profileHero}</View> : null}
+          {profileHero ? <View style={styles.profileForeground} testID="profile-details">{noticeText}{children}</View> :
+            <>{summary}{noticeText}{children}</>}
+        </MapScrollView>
+      </PageScrollContext.Provider>
     </BlurTargetView>
   </KeyboardAvoidingView>;
 }
 
-function PageHeader({ title, compact, backdrop, height, onHeightChange, backAction, progress, scrolledAway }: {
+function PageHeader({ title, compact, backdrop, height, onHeightChange, backAction, notificationBell, progress, scrolledAway }: {
   title: string; compact: boolean;
   backdrop: BlurViewProps['blurTarget']; height: number; onHeightChange: (height: number) => void;
   backAction?: { onPress: () => void; disabled?: boolean }; progress: SharedValue<number>;
+  notificationBell?: { count: number; onPress: () => void };
   scrolledAway: SharedValue<boolean>;
 }) {
   const hasBack = !!backAction;
@@ -827,6 +856,11 @@ function PageHeader({ title, compact, backdrop, height, onHeightChange, backActi
         </Text>
         <View style={sideStyle} />
       </Animated.View>
+      {notificationBell && <Animated.View pointerEvents={titleHidden ? 'none' : 'box-none'} aria-hidden={titleHidden}
+        accessibilityElementsHidden={titleHidden} importantForAccessibility={titleHidden ? 'no-hide-descendants' : 'auto'}
+        style={[styles.pageHeaderBellSlot, compact && styles.compactPageHeaderBellSlot, scrollMotion]}>
+        <NotificationBell {...notificationBell} />
+      </Animated.View>}
       <Animated.View pointerEvents={hasBack ? 'box-none' : 'none'} aria-hidden={!hasBack}
         accessibilityElementsHidden={!hasBack} importantForAccessibility={hasBack ? 'auto' : 'no-hide-descendants'}
         style={[sideStyle, styles.pageHeaderBackSlot, compact && styles.compactPageHeaderBackSlot, backMotion]}>
@@ -968,7 +1002,7 @@ function RolePicker({ current, signupLanguage, savedLanguage, selected, cityChan
 
 }
 
-function Login({ close }: { close: () => void }) {
+function Login({ close, callbackError }: { close: () => void; callbackError: string }) {
   type Method = 'apple' | 'google' | 'email' | BostonQaRole;
   const qaCredentials = bostonQaCredentials;
   const [pending, setPending] = useState<Method>();
@@ -976,7 +1010,7 @@ function Login({ close }: { close: () => void }) {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const passwordInput = useRef<ComponentRef<typeof TextInput>>(null);
-  const [error, setError] = useState('');
+  const [error, setError] = useState<string>();
   const busy = !!pending;
   const canSignInWithEmail = !!email.trim() && !!password;
 
@@ -1030,7 +1064,7 @@ function Login({ close }: { close: () => void }) {
           onPress={() => void signIn(role)}>{t(label)}{'\n'}{qaCredentials.emails[role]}</Button>)}
       </>}
     </>}
-    <ErrorText>{error}</ErrorText>
+    <ErrorText>{error ?? callbackError}</ErrorText>
   </Sheet>;
 }
 
@@ -1085,6 +1119,8 @@ const styles = StyleSheet.create({
   pageHeaderLeading: { ...StyleSheet.absoluteFill, alignItems: 'flex-start', justifyContent: 'center' },
   pageHeaderBackSlot: { position: 'absolute', top: 0, bottom: 0, left: layout.pagePadding, alignItems: 'flex-start', justifyContent: 'center' },
   compactPageHeaderBackSlot: { left: layout.compactPagePadding },
+  pageHeaderBellSlot: { position: 'absolute', top: 0, bottom: 0, right: layout.pagePadding, justifyContent: 'center' },
+  compactPageHeaderBellSlot: { right: layout.compactPagePadding },
   headerBackButton: { width: headerBackSize, height: headerBackSize, borderRadius: headerBackSize / 2,
     alignItems: 'center', justifyContent: 'center', backgroundColor: color.light },
   brand: { fontSize: 21, fontWeight: '900', color: color.ink, letterSpacing: -0.8, flexShrink: 0 },

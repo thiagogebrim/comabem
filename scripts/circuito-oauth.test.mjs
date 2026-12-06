@@ -35,6 +35,13 @@ test('Google cancellation displays a friendly error and removes callback errors'
   assert.equal(browser('https://comabem.example/?code=example').api.consumeOAuthError(), undefined);
 });
 
+test('A used Google callback is cleared and prompts a fresh sign-in', () => {
+  const { api, replaced } = browser('http://localhost:4826/?error=invalid_request&error_code=flow_state_already_used&error_description=State+has+already+been+used');
+  assert.match(api.consumeOAuthError(), /Continuar com Google/);
+  assert.equal(replaced(), '/');
+  assert.equal(api.oauthRedirectTo(), 'http://localhost:4826/');
+});
+
 test('web Google login keeps the current origin and account chooser', async () => {
   const { api } = browser('https://comabem.example/app/?profile=market');
   let request;

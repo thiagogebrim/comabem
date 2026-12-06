@@ -4,6 +4,8 @@ ComaBem is a Brazilian Portuguese app for discovering nearby feiras, browsing th
 
 ## Legacy Eventos project
 
+The sections below document the archived Eventos app and its separate database.
+
 Eventos is a Brazilian Portuguese app for finding, requesting, and offering services. Browsing is open and publishing requires a business or professional profile registered in the app. The same Expo app and Supabase project serve iPhone and Android.
 
 ## Run locally
