@@ -10,7 +10,7 @@ import { StatusBar } from 'expo-status-bar';
 
 import { Activity, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentRef, type ReactNode } from 'react';
 
-import { ActivityIndicator, BackHandler, Image, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, type TextInput, View } from 'react-native';
+import { ActivityIndicator, BackHandler, Image, Keyboard, Platform, Pressable, ScrollView, StyleSheet, Text, type TextInput, View } from 'react-native';
 import Animated, {
   Easing, Extrapolation, interpolate, ReduceMotion, useAnimatedReaction, useAnimatedScrollHandler, useAnimatedStyle,
   useDerivedValue, useReducedMotion, useSharedValue, withTiming, type SharedValue,
@@ -130,7 +130,7 @@ function initialProfilePages(): Page[] {
 
 export default function App() {
 
-  return <SafeAreaProvider><ComaBem /></SafeAreaProvider>;
+  return <SafeAreaProvider><KeyboardVerificationFixture /></SafeAreaProvider>;
 
 }
 
@@ -196,6 +196,13 @@ function ComaBem() {
   const needsRole = !!account && !role;
   const showHeader = configured && ready && !needsRole;
   const showNavigation = showHeader && !isEditingPage(page);
+  const [androidKeyboardVisible, setAndroidKeyboardVisible] = useState(false);
+  useEffect(() => {
+    if (Platform.OS !== 'android') return;
+    const show = Keyboard.addListener('keyboardDidShow', () => setAndroidKeyboardVisible(true));
+    const hide = Keyboard.addListener('keyboardDidHide', () => setAndroidKeyboardVisible(false));
+    return () => { show.remove(); hide.remove(); };
+  }, []);
   const hasDashboard = role === 'admin' || role === 'vendor';
   const notificationScope = showHeader && hasDashboard && account ? `${account.id}/${role}` : undefined;
   const notifications = useNotificationCount(notificationScope, revision);
@@ -501,7 +508,6 @@ function ComaBem() {
 
   function renderScreen(page?: Page) {
     const renderPage: RenderPage = (body, header) => <PageViewport compact={compact} showHeader={showHeader}
-      adjustForKeyboard={page?.type === 'opening' || page?.type === 'listingApplication'}
       title={header?.title ?? currentPageTitle(tab, page, role)} backAction={header?.back ?? (page && { onPress: back })}
       notificationBell={notificationScope && page?.type !== 'notifications'
         ? { count: notifications.count, onPress: () => push({ type: 'notifications' }) } : undefined}
@@ -665,7 +671,7 @@ function ComaBem() {
           mode={depth === stack.length ? 'visible' : 'hidden'}>{renderScreen(screen)}</Activity>)}
       </BlurTargetView>
 
-      {showNavigation && <View pointerEvents="box-none" style={styles.navPosition}>
+      {showNavigation && !androidKeyboardVisible && <View pointerEvents="box-none" style={styles.navPosition}>
         <View accessibilityRole="tablist" accessibilityLabel={t('Menu principal')} style={[styles.nav, styles.glassShadow]}
           onLayout={event => setNavHeight(event.nativeEvent.layout.height)}>
           <NavigationGlass target={navBackdrop} radius={30} />
@@ -708,9 +714,9 @@ function NavigationGlass({ target, radius }: { target: BlurViewProps['blurTarget
   </View>;
 }
 
-function PageViewport({ children, compact, showHeader, adjustForKeyboard, title, backAction, notificationBell, headerProgress, profileDetail, profileHero,
+function PageViewport({ children, compact, showHeader, title, backAction, notificationBell, headerProgress, profileDetail, profileHero,
   summary, notice, bottomClearance, registerScrollReset }: {
-  children: ReactNode; compact: boolean; showHeader: boolean; adjustForKeyboard: boolean; title: string;
+  children: ReactNode; compact: boolean; showHeader: boolean; title: string;
   backAction?: { onPress: () => void; disabled?: boolean }; headerProgress: SharedValue<number>;
   notificationBell?: { count: number; onPress: () => void };
   profileDetail: boolean; profileHero?: ReactNode; summary?: ReactNode; notice: string; bottomClearance: number;
@@ -785,14 +791,13 @@ function PageViewport({ children, compact, showHeader, adjustForKeyboard, title,
   const pagePadding = compact ? layout.compactPagePadding : layout.pagePadding;
   const noticeText = !!notice && <Text accessibilityLiveRegion="polite" style={styles.notice}>{notice}</Text>;
 
-  return <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === 'ios' && !adjustForKeyboard ? 'padding' : undefined}>
+  return <View style={styles.flex}>
     {showHeader && <PageHeader title={title} compact={compact} backdrop={backdrop} height={headerHeight}
       onHeightChange={setHeaderHeight} backAction={backAction} notificationBell={notificationBell}
       progress={headerProgress} scrolledAway={headerScrolledAway} />}
     <BlurTargetView ref={backdrop} style={styles.flex}>
       <PageScrollContext.Provider value={pageScroll}>
-        <MapScrollView ref={scroll} animated testID="page-scroll" keyboardShouldPersistTaps={adjustForKeyboard ? 'always' : 'handled'} style={styles.flex}
-          automaticallyAdjustKeyboardInsets={adjustForKeyboard && Platform.OS === 'ios'}
+        <MapScrollView ref={scroll} animated testID="page-scroll" style={styles.flex}
           onScroll={showHeader ? onPageScroll : undefined} scrollEventThrottle={16}
           onLayout={event => {
             const height = event.nativeEvent.layout.height;
@@ -813,7 +818,7 @@ function PageViewport({ children, compact, showHeader, adjustForKeyboard, title,
         </MapScrollView>
       </PageScrollContext.Provider>
     </BlurTargetView>
-  </KeyboardAvoidingView>;
+  </View>;
 }
 
 function PageHeader({ title, compact, backdrop, height, onHeightChange, backAction, notificationBell, progress, scrolledAway }: {
@@ -1064,7 +1069,7 @@ function Login({ close, callbackError }: { close: () => void; callbackError: str
   }
 
   return <Sheet title={t('Entrar no ComaBem')} onClose={() => { if (!busy) close(); }}
-    contentKey={showEmail ? 'email' : 'options'} adjustForKeyboard={showEmail}>
+    contentKey={showEmail ? 'email' : 'options'}>
     {showEmail ? <>
       <Field label={t('E-mail')} icon="email-outline" keyboardType="email-address" autoComplete="username"
         autoCapitalize="none" autoCorrect={false} editable={!busy} value={email} onChangeText={setEmail}
@@ -1198,3 +1203,22 @@ const styles = StyleSheet.create({
 
 });
 
+
+function KeyboardVerificationFixture() {
+  const [login, setLogin] = useState(false);
+  const progress = useSharedValue(0);
+  const register = useCallback(() => () => {}, []);
+  return <SafeAreaView style={styles.safe}>
+    <Activity mode="hidden"><View /></Activity>
+    <Activity mode="visible">
+      <PageViewport title="Create vendor opening" showHeader compact profileDetail={false} notice=""
+        bottomClearance={0} headerProgress={progress} registerScrollReset={register}>
+        <OpeningEditor date={{ id: '00000000-0000-0000-0000-000000000001', day: '2026-12-12' }}
+          marketId="00000000-0000-0000-0000-000000000002" marketName="Keyboard QA"
+          done={() => {}} cancel={() => {}} />
+        <Button onPress={() => setLogin(true)}>Check sign-in</Button>
+      </PageViewport>
+    </Activity>
+    {login && <Login close={() => setLogin(false)} callbackError="" />}
+  </SafeAreaView>;
+}

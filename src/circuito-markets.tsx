@@ -1821,9 +1821,9 @@ export function ProfileEditor({ kind, initial, done, deleted, cancel, scrollToTo
         <Button icon={review ? 'check' : 'arrow-right'} busy={busy} disabled={photoBusy || avatarBusy}
           onPress={review ? () => void save() : nextStep}>{nextLabel}</Button>
       </Panel>
-      {foodSubcategoriesOpen && <Sheet title={t('Subcategorias de comidas e bebidas')} adjustForKeyboard
-        footer={foodSubcategoryDone} onClose={closeFoodSubcategories}>
+      {foodSubcategoriesOpen && <Sheet title={t('Subcategorias de comidas e bebidas')} onClose={closeFoodSubcategories}>
         {renderFoodSubcategories()}
+        {foodSubcategoryDone}
       </Sheet>}
     </>, { back: { onPress: goBack, disabled: formBusy } });
   }
@@ -1874,11 +1874,13 @@ export function ProfileEditor({ kind, initial, done, deleted, cancel, scrollToTo
       <FormActions label={t('Publicar')} busy={formBusy} error={error} onSave={() => void save()} onCancel={cancel} />
       {market && <Button variant="danger" disabled={formBusy} onPress={() => { setDeleteError(''); setConfirmDelete(true); }}>{t('Excluir esta feira')}</Button>}
     </View>
-    {profileSection && <Sheet adjustForKeyboard contentKey={foodSubcategoriesOpen ? 'food' : profileSection}
+    {profileSection && <Sheet contentKey={foodSubcategoriesOpen ? 'food' : profileSection}
       title={foodSubcategoriesOpen ? t('Subcategorias de comidas e bebidas') : sectionTitles[profileSection]}
-      footer={foodSubcategoriesOpen ? foodSubcategoryDone : undefined}
       onClose={() => { if (foodSubcategoriesOpen) closeFoodSubcategories(); else if (!formBusy) setProfileSection(undefined); }}>
-      {foodSubcategoriesOpen ? renderFoodSubcategories() : <>
+      {foodSubcategoriesOpen ? <>
+        {renderFoodSubcategories()}
+        {foodSubcategoryDone}
+      </> : <>
         {profileSection === 'hero' && renderHeroPhotos()}
         {profileSection === 'identity' && renderIdentity()}
         {profileSection === 'details' && renderDetails()}

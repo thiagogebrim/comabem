@@ -101,14 +101,14 @@ export function Field({ label, multiline, style, inputRef, hint, error, social, 
   const [focused, setFocused] = useState(false);
   const leadingIcon = brand?.icon ?? icon;
   return <View style={styles.field}>
-    <View style={[styles.inlineField, multiline && styles.inlineTall, focused && styles.inlineFocused, error && styles.inputError]}>
-      {leadingIcon && <Icon name={leadingIcon} size={21} tint={brand?.ink ?? color.green} />}
-      <View style={styles.inlineContent}>
-        <TextInput {...props} ref={inputRef} accessibilityLabel={label} accessibilityHint={error || props.accessibilityHint || placeholder}
-          placeholder={label} placeholderTextColor={brand?.ink ?? color.muted} multiline={multiline}
-          onFocus={event => { setFocused(true); onFocus?.(event); }} onBlur={event => { setFocused(false); onBlur?.(event); }}
-          style={[styles.inlineInput, styles.fieldWithoutOutline, multiline && styles.inlineMultiline, style]} />
-      </View>
+    <View style={[styles.inputFrame, focused && styles.inlineFocused, error && styles.inputError]}>
+      <TextInput {...props} onPressIn={() => console.log("[Keyboard QA] press input", label)} ref={inputRef} accessibilityLabel={label} accessibilityHint={error || props.accessibilityHint || placeholder}
+        placeholder={label} placeholderTextColor={brand?.ink ?? color.muted} multiline={multiline}
+        onFocus={event => { console.log("[Keyboard QA] focus", label); setFocused(true); onFocus?.(event); }} onBlur={event => { console.log("[Keyboard QA] blur", label); setFocused(false); onBlur?.(event); }}
+        style={[styles.inlineInput, leadingIcon && styles.inputWithIcon, multiline && styles.inlineMultiline, styles.fieldWithoutOutline, style]} />
+      {leadingIcon && <View pointerEvents="none" style={[styles.inputIcon, multiline && styles.multilineInputIcon]}>
+        <Icon name={leadingIcon} size={21} tint={brand?.ink ?? color.green} />
+      </View>}
     </View>
     {hint && <Text style={styles.small}>{hint}</Text>}
     <ErrorText>{error}</ErrorText>
@@ -153,9 +153,9 @@ export function Avatar({ photo, name, size = 44, onPress }: {
     style={({ pressed }) => pressed && styles.pressed}>{portrait}</Pressable> : portrait;
 }
 
-export function Sheet({ title, children, onClose, controls, footer, contentKey, adjustForKeyboard = false }: {
+export function Sheet({ title, children, onClose, controls, footer, contentKey }: {
   title: string; children: ReactNode; onClose: () => void;
-  controls?: ReactNode; footer?: ReactNode; contentKey?: string; adjustForKeyboard?: boolean;
+  controls?: ReactNode; footer?: ReactNode; contentKey?: string;
 }) {
   const horizontalPadding = useCompactLayout() && styles.compactSurface;
   return (
@@ -168,7 +168,6 @@ export function Sheet({ title, children, onClose, controls, footer, contentKey, 
         </View>
         <MapScrollView key={contentKey} keyboardShouldPersistTaps={controls ? 'always' : 'handled'}
           stickyHeaderIndices={controls ? [0] : undefined}
-          automaticallyAdjustKeyboardInsets={adjustForKeyboard && Platform.OS === 'ios'}
           contentContainerStyle={!controls && [styles.sheetBody, horizontalPadding]}>
           {controls ? <View style={styles.sheetStickyHeader}>
             <View style={[styles.sheetControls, horizontalPadding]}>{controls}</View>
@@ -216,13 +215,15 @@ export const styles = StyleSheet.create({
   field: { gap: 6 },
   inlineField: { flexDirection: 'row', gap: 11, alignItems: 'center', minHeight: 54, paddingHorizontal: 14,
     paddingVertical: 7, borderRadius: 16, borderWidth: 1, borderColor: color.border, backgroundColor: color.white },
-  inlineTall: { alignItems: 'flex-start', paddingVertical: 9 },
-  inlineFocused: { borderColor: color.focus, shadowColor: color.focus, shadowOffset: { width: 0, height: 0 }, shadowOpacity: 0.13, shadowRadius: 5 },
+  inputFrame: { borderRadius: 16, borderWidth: 1, borderColor: color.border, backgroundColor: color.white },
+  inputIcon: { position: 'absolute', top: 0, bottom: 0, left: 14, justifyContent: 'center' },
+  multilineInputIcon: { top: 10, bottom: undefined },
+  inlineFocused: { borderColor: color.focus },
   pickerValue: { flex: 1, color: color.ink, fontSize: 16 },
-  inlineContent: { flex: 1, minWidth: 0 },
   fieldWithoutOutline: { ...Platform.select({ web: { outlineWidth: 0, outlineColor: 'transparent' } }) },
-  inlineInput: { color: color.ink, fontSize: 16, lineHeight: 23, minHeight: 26, padding: 0, borderWidth: 0 },
-  inlineMultiline: { minHeight: 82, textAlignVertical: 'top' },
+  inlineInput: { color: color.ink, fontSize: 16, lineHeight: 23, minHeight: 52, paddingHorizontal: 14, paddingVertical: 7, borderWidth: 0 },
+  inputWithIcon: { paddingLeft: 46 },
+  inlineMultiline: { minHeight: 100, paddingVertical: 9, textAlignVertical: 'top' },
   label: { color: color.ink, fontSize: 14, fontWeight: '700' },
   inputError: { borderColor: color.danger },
   error: { color: color.danger, fontSize: 14, lineHeight: 20, fontWeight: '600' },
