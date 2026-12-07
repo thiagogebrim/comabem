@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { AppState, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import { AppState, Linking, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { api, errorMessage, type AppNotification } from './circuito-api';
-import { locale, t } from './circuito-language';
+import { locale, t, type Language } from './circuito-language';
+import { disableRatingPush, enableRatingPush, isRatingPushEnabled } from './rating-push';
 import { CardList, NetworkState, useResource } from './circuito-ui';
 import { Button, color, Empty, ErrorText, Icon, styles as ui } from './ui';
 
@@ -53,6 +54,59 @@ export function NotificationBell({ count, onPress }: { count: number; onPress: (
   </Pressable>;
 }
 
+export function RatingPushPreference({ recipient, language }: { recipient: string; language: Language }) {
+  const [enabled, setEnabled] = useState<boolean>();
+  const [busy, setBusy] = useState(false);
+  const [needsSettings, setNeedsSettings] = useState(false);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    let active = true;
+    const check = () => {
+      void isRatingPushEnabled(recipient).then(value => {
+        if (active) {
+          setEnabled(value);
+          if (value) setNeedsSettings(false);
+        }
+      }).catch(() => { if (active) setEnabled(false); });
+    };
+    check();
+    const listener = AppState.addEventListener('change', state => { if (state === 'active') check(); });
+    return () => { active = false; listener.remove(); };
+  }, [recipient]);
+
+  async function toggle() {
+    if (busy || enabled === undefined) return;
+    setBusy(true);
+    setError('');
+    setNeedsSettings(false);
+    try {
+      if (enabled) {
+        await disableRatingPush(recipient);
+        setEnabled(false);
+      } else {
+        const granted = await enableRatingPush(recipient, language);
+        setEnabled(granted);
+        setNeedsSettings(!granted);
+      }
+    } catch {
+      setError(t('Não foi possível atualizar as notificações do iPhone. Tente novamente.'));
+    } finally { setBusy(false); }
+  }
+
+  return <View style={styles.copy}>
+    <Button variant="secondary" icon={enabled ? 'bell-off-outline' : 'bell-outline'}
+      busy={busy} disabled={enabled === undefined} onPress={() => void toggle()}>
+      {t(enabled ? 'Desativar alertas de avaliação no iPhone' : 'Ativar alertas de avaliação no iPhone')}
+    </Button>
+    {needsSettings && <>
+      <Text style={ui.body}>{t('Permita notificações para o ComaBem nos Ajustes do iPhone.')}</Text>
+      <Button variant="secondary" onPress={() => void Linking.openSettings()}>{t('Abrir Ajustes')}</Button>
+    </>}
+    <ErrorText>{error}</ErrorText>
+  </View>;
+}
+
 export function NotificationInbox({ onOpen }: { onOpen: (item: AppNotification) => void }) {
   const [cursors, setCursors] = useState<string[]>([]);
   const before = cursors.at(-1) ?? null;
@@ -91,23 +145,24 @@ export function NotificationInbox({ onOpen }: { onOpen: (item: AppNotification) 
   return <>
     <NetworkState {...result} retry={result.reload} />
     {result.value?.length === 0 && <Empty icon="bell-outline" title={t('Nenhuma notificação')}
-      body={t('As novidades sobre suas inscrições e vagas aparecerão aqui.')} />}
+      body={t('As novidades sobre inscrições, vagas e avaliações aparecerão aqui.')} />}
     <ErrorText>{error}</ErrorText>
     <CardList>{items.map(item => {
       const application = item.kind === 'application_received';
-      const title = t(application ? 'Nova inscrição' : 'Inscrição aprovada');
-      const message = application
+      const rating = item.kind === 'vendor_rating';
+      const title = t(rating ? 'Nova avaliação' : application ? 'Nova inscrição' : 'Inscrição aprovada');
+      const message = rating ? t('{0} recebeu uma avaliação de {1} de 5.', item.vendor_name, item.rating_stars) : application
         ? t('{0} se inscreveu para uma vaga em {1}.', item.vendor_name, item.market_name)
         : t('{0} aprovou a inscrição de {1}.', item.market_name, item.vendor_name);
       return <Pressable key={item.id} accessibilityRole="button"
         accessibilityLabel={`${title}. ${message}${item.read ? '' : ' ' + t('Não lida') + '.'}`}
         disabled={busy} onPress={() => void open(item)}
         style={({ pressed }) => [styles.item, !item.read && styles.unread, pressed && ui.pressed]}>
-        <Icon name={application ? 'storefront-outline' : 'check-circle-outline'} size={22} />
+        <Icon name={rating ? 'star-outline' : application ? 'storefront-outline' : 'check-circle-outline'} size={22} />
         <View style={styles.copy}>
           <Text style={ui.label}>{title}</Text>
           <Text style={ui.body}>{message}</Text>
-          {!!item.listing_title && <Text style={ui.small}>{item.listing_title}</Text>}
+          {!rating && !!item.listing_title && <Text style={ui.small}>{item.listing_title}</Text>}
           <Text style={ui.small}>{clock.format(new Date(item.created_at))}</Text>
         </View>
         {!item.read && <View style={styles.dot} />}

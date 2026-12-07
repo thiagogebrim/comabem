@@ -81,11 +81,11 @@ export function IconButton({ name, label, onPress, disabled = false }: { name: I
   );
 }
 
-export function Chip({ label, icon, selected, disabled = false, onPress }: {
-  label: string; icon?: IconName; selected?: boolean; disabled?: boolean; onPress: () => void;
+export function Chip({ label, accessibilityLabel, icon, selected, disabled = false, onPress }: {
+  label: string; accessibilityLabel?: string; icon?: IconName; selected?: boolean; disabled?: boolean; onPress: () => void;
 }) {
   return (
-    <Pressable accessibilityRole="button" aria-pressed={selected} disabled={disabled} onPress={onPress}
+    <Pressable accessibilityRole="button" accessibilityLabel={accessibilityLabel} aria-pressed={selected} disabled={disabled} onPress={onPress}
       style={({ pressed }) => [styles.chip, selected && styles.selectedChip, (pressed || disabled) && styles.pressed]}>
       {icon && <Icon name={icon} size={16} tint={selected ? color.white : color.green} />}
       <Text style={[styles.chipText, selected && styles.selectedChipText]}>{label}</Text>

@@ -6,6 +6,7 @@ import { lineupTiles, rankLineupVendors } from './circuito-lineup';
 import { MarketCardPhotos } from './market-card-photos';
 import { useCoverWindow, useMarketCovers } from './discovery-covers';
 import { useDefaultCity } from './circuito-preferences';
+import { VendorSubcategoryFields, VendorSubcategoryTags } from './vendor-subcategories';
 import { dfRegion, federalDistrictCityId } from './df-regions';
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 
@@ -13,7 +14,7 @@ import { ActivityIndicator, BackHandler, Image, Keyboard, Platform, Pressable, S
 
 import { api, categories, errorMessage, type Category, type DateRosterListing, type Kind, type Market, type MarketDate, type Profile,
 
-  type OpeningCategory, type ProfileDraft, type Vendor, type VendorAppearance, type VisitFilters } from './circuito-api';
+  type OpeningCategory, type ProfileDraft, type Vendor, type VendorAppearance, type VendorSubcategories, type VisitFilters } from './circuito-api';
 
 import { CardList, categoryIcons, categoryKeys, CategoryTags, CityField, dateAndTime, EntityCard, feeLabel, FormActions, NetworkState, openUrl, Panel, PhoneField, PhotoStrip, ProfileSummary,
 
@@ -329,7 +330,7 @@ export function MyMarkets({ revision, manage, add, fullWidthActions = false }: {
 
 export type ManageMarket = (action: 'schedule' | 'date' | 'opening', market: Market, date?: MarketDate, specificDateOnly?: boolean, category?: OpeningCategory) => void;
 export type RosterFilter = { status: DateRosterListing['status']; category?: OpeningCategory };
-export type RosterSection = 'overview' | 'dates' | 'exhibitors';
+export type RosterSection = 'overview' | 'summary' | 'dates' | 'exhibitors';
 type RosterDetails = { filter: RosterFilter; changeFilter: (filter: RosterFilter) => void };
 
 function useMarketLineup(dateId: string | undefined, revision: number) {
@@ -338,9 +339,9 @@ function useMarketLineup(dateId: string | undefined, revision: number) {
   return usePagedResource(load, revision);
 }
 
-export function EntityDetail({ kind, id, signedIn, revision, login, open, edit, manage, showParticipations, showListing, showRoster, roster, initialDateId, vendorMode = false, adminMode = false, changed, renderPage }: {
+export function EntityDetail({ kind, id, signedIn, revision, login, open, edit, manage, showParticipations, showListing, showRoster, roster, initialDateId, initialTab, vendorMode = false, adminMode = false, changed, renderPage }: {
 
-  initialDateId?: string;
+  initialDateId?: string; initialTab?: 'reviews';
   kind: Kind; id: string; signedIn: boolean; revision: number; login?: () => void; vendorMode?: boolean;
 
   open: OpenEntity; edit: (item: Profile) => void; manage: ManageMarket;
@@ -371,7 +372,7 @@ export function EntityDetail({ kind, id, signedIn, revision, login, open, edit, 
   const [chosen, setChosen] = useState(initialDateId);
 
   const [showAllDates, setShowAllDates] = useState(false);
-  const [marketTab, setMarketTab] = useState<'info' | 'about' | 'dates' | 'gallery' | 'reviews'>('info');
+  const [marketTab, setMarketTab] = useState<'info' | 'about' | 'dates' | 'gallery' | 'reviews'>(initialTab ?? 'info');
   const [showAllAppearances, setShowAllAppearances] = useState(false);
 
   const [removing, setRemoving] = useState<{ date: string; vendor: string; category: OpeningCategory }>();
@@ -483,6 +484,7 @@ export function EntityDetail({ kind, id, signedIn, revision, login, open, edit, 
       <SectionHeading>{market.name}</SectionHeading>
       <Text style={ui.body}>{cityLabel(market.city)}</Text>
       <PublicationStatus profile={market} />
+      <Button variant="secondary" icon="chart-box-outline" onPress={() => roster.openSection('summary')}>{t('Resumo')}</Button>
       <Panel>
         <SectionHeading>{t('Datas da feira')}</SectionHeading>
         {date && <Text style={ui.body}>{dateAndTime(date.day, date.starts, date.ends)}{date.canceled ? t(' · Cancelada') : ''}</Text>}
@@ -497,6 +499,8 @@ export function EntityDetail({ kind, id, signedIn, revision, login, open, edit, 
         <Button variant="secondary" icon="storefront-outline" onPress={() => open('market', market.id)}>{t('Ver perfil da feira')}</Button>
       </View>
     </>);
+    if (roster.section === 'summary') return renderPage(
+      <MarketSummary market={market} initialDateId={roster.dateId} revision={revision} />);
     if (roster.section === 'dates') return renderPage(<>
       <Text style={ui.label}>{market.name}</Text>
       <View style={circuit.row}>
@@ -626,13 +630,10 @@ export function EntityDetail({ kind, id, signedIn, revision, login, open, edit, 
       </View> : <Empty icon="calendar-blank-outline" title={t('Nenhuma data futura')} body={t('As próximas datas da feira aparecerão aqui.')} />}
     </>;
 
-    const reviews = profile.owned ? <View style={marketProfileStyles.flatSection}>
-      <RatingSummary value={profile.rating} />
-      <Text style={ui.body}>{t('As avaliações recebidas pela feira são exibidas no perfil público.')}</Text>
-    </View> : <Feedback profile={profile} kind="market" signedIn={signedIn} login={login} reload={result.reload} />;
+    const reviews = <Feedback profile={profile} kind="market" signedIn={signedIn} login={login} reload={result.reload} />;
 
     const tabs: { id: typeof marketTab; label: string }[] = [
-      { id: 'info', label: t('Informações') }, { id: 'about', label: t('Sobre') }, { id: 'dates', label: t('Expositores') },
+      { id: 'info', label: t('Atrações') }, { id: 'about', label: t('Sobre') }, { id: 'dates', label: t('Expositores') },
       { id: 'gallery', label: t('Galeria') }, { id: 'reviews', label: t('Avaliações') },
     ];
 
@@ -641,17 +642,19 @@ export function EntityDetail({ kind, id, signedIn, revision, login, open, edit, 
         <Text style={marketProfileStyles.categoryEyebrow}>{t(categories[profile.category]).toUpperCase()}</Text>
         <Text accessibilityRole="header" style={marketProfileStyles.marketName}>{profile.name}</Text>
         <PublicationStatus profile={profile} />
-        <View style={marketProfileStyles.marketMeta}>
-          <View style={marketProfileStyles.ratingPill}><Icon name="star" size={20} tint={color.orange} />
-            <Text style={marketProfileStyles.ratingValue}>{profile.rating.average?.toLocaleString(locale(), { minimumFractionDigits: 1 }) ?? '—'}</Text>
-            <Text style={ui.small}>({profile.rating.count} {profile.rating.count === 1 ? t('avaliação') : t('avaliações')})</Text></View>
-          {!!lineup.length && <View style={marketProfileStyles.avatarStack}>{lineup.slice(0, 3).map((item, index) =>
-            <View key={item.id} style={[marketProfileStyles.stackedAvatar, index > 0 && { marginLeft: -12 }]}>
-              <Avatar name={item.name} photo={item.cover} size={42} />
-            </View>)}</View>}
+        <View style={marketProfileStyles.ratingPill}><Icon name="star" size={20} tint={color.orange} />
+          <Text style={marketProfileStyles.ratingValue}>{profile.rating.average?.toLocaleString(locale(), { minimumFractionDigits: 1 }) ?? '—'}</Text>
+          <Text style={ui.small}>({profile.rating.count} {profile.rating.count === 1 ? t('avaliação') : t('avaliações')})</Text>
         </View>
         <View style={marketProfileStyles.locationLine}><Icon name="map-marker-outline" size={17} tint={color.muted} />
           <Text style={ui.body}>{cityLabel(market.city)}</Text></View>
+        {!!lineup.length && <View style={marketProfileStyles.lineupPreview}>
+          <Text style={[ui.small, marketProfileStyles.lineupPreviewLabel]}>{t('Expositores confirmados')}</Text>
+          <View style={marketProfileStyles.avatarStack}>{lineup.slice(0, 3).map((item, index) =>
+            <View key={item.id} style={[marketProfileStyles.stackedAvatar, index > 0 && { marginLeft: -12 }]}>
+              <Avatar name={item.name} photo={item.cover} size={42} />
+            </View>)}</View>
+        </View>}
         {primaryActions}
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={marketProfileStyles.tabs}>
           {tabs.map(item => <Pressable key={item.id} accessibilityRole="tab" accessibilityState={{ selected: marketTab === item.id }}
@@ -701,6 +704,7 @@ export function EntityDetail({ kind, id, signedIn, revision, login, open, edit, 
       </ScrollView>
       <View style={marketProfileStyles.tabContent}>
         {marketTab === 'info' && <View style={marketProfileStyles.flatSection}><Text style={ui.label}>{t('Sobre o expositor')}</Text><Text style={ui.body}>{profile.description || t('Este expositor ainda não adicionou uma descrição.')}</Text></View>}
+        {marketTab === 'info' && <VendorSubcategoryTags value={profile.subcategories} />}
         {marketTab === 'info' && (profile.photos_deferred ? <ProfileAlbum kind="vendor" id={id} album="products" revision={revision} /> :
           <ProfilePhotoGrid photos={profilePhotos} descriptions={profile.product_descriptions} />)}
         {marketTab === 'gallery' && gallery}
@@ -713,7 +717,7 @@ export function EntityDetail({ kind, id, signedIn, revision, login, open, edit, 
           </CardList> : <Empty title={t('Nenhuma participação futura')} body={t('As próximas feiras aparecerão aqui.')} />}
           {(vendor.appearances?.length ?? 0) > 3 && <Button variant="secondary" onPress={() => setShowAllAppearances(value => !value)}>{showAllAppearances ? t('Ver menos') : t('Ver mais')}</Button>}
         </>}
-        {marketTab === 'reviews' && (profile.owned ? <View style={marketProfileStyles.flatSection}><RatingSummary value={profile.rating} /><Text style={ui.body}>{t('Avaliações recebidas pelo expositor.')}</Text></View> : <Feedback profile={profile} kind="vendor" signedIn={signedIn} login={login} reload={result.reload} />)}
+        {marketTab === 'reviews' && <Feedback profile={profile} kind="vendor" signedIn={signedIn} login={login} reload={result.reload} />}
       </View>
     </View>, { profileHero });
 }
@@ -730,9 +734,10 @@ const marketProfileStyles = StyleSheet.create({
   detailSheet: { marginTop: 0 },
   categoryEyebrow: { color: color.green, fontSize: 13, lineHeight: 18, fontWeight: '900', letterSpacing: 1 },
   marketName: { color: color.ink, fontSize: 30, lineHeight: 36, fontWeight: '900', letterSpacing: -0.7 },
-  marketMeta: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 },
-  ratingPill: { flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 5 },
+  ratingPill: { flexDirection: 'row', alignItems: 'center', gap: 5 },
   ratingValue: { color: color.ink, fontSize: 18, lineHeight: 23, fontWeight: '900' },
+  lineupPreview: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  lineupPreviewLabel: { flexShrink: 1 },
   avatarStack: { flexDirection: 'row', alignItems: 'center', paddingRight: 2 },
   stackedAvatar: { borderWidth: 2, borderColor: color.paper, borderRadius: 23, backgroundColor: color.paper },
   locationLine: { flexDirection: 'row', alignItems: 'center', gap: 5 },
@@ -743,6 +748,7 @@ const marketProfileStyles = StyleSheet.create({
   tabText: { color: color.muted, fontSize: 15, lineHeight: 20, fontWeight: '700' },
   tabTextActive: { color: color.ink, fontWeight: '900' },
   tabContent: { paddingTop: 4, gap: 12 },
+  reviewComment: { borderTopWidth: 1, borderTopColor: color.border, paddingTop: 12, gap: 4 },
   flatSection: { gap: 16, paddingVertical: 4 },
   dataRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 11 },
   dataIcon: { width: 38, height: 38, borderRadius: 12, backgroundColor: color.light, alignItems: 'center', justifyContent: 'center' },
@@ -909,9 +915,12 @@ const rosterFilters: { status: RosterFilter['status']; label: string; empty: str
   { status: 'canceled', label: 'Canceladas', empty: 'Nenhuma vaga ou participação cancelada para esta data.' },
 ];
 
-function RosterDatePicker({ dates, date, chooseDate }: { dates: MarketDate[]; date: MarketDate; chooseDate: (id: string) => void }) {
+function RosterDatePicker({ dates, date, chooseDate, showEnded = false }: {
+  dates: MarketDate[]; date: MarketDate; chooseDate: (id: string) => void; showEnded?: boolean;
+}) {
   const [choosing, setChoosing] = useState(false);
-  const label = (item: MarketDate) => dateAndTime(item.day, item.starts, item.ends) + (item.canceled ? t(' · Cancelada') : '');
+  const label = (item: MarketDate) => dateAndTime(item.day, item.starts, item.ends) +
+    (item.canceled ? t(' · Cancelada') : showEnded && item.ended ? ' · ' + t('Data encerrada') : '');
   return <>
     <Text style={ui.label}>{t('Data da feira')}</Text>
     <PickerField icon="calendar-blank-outline" value={label(date)} expanded={choosing} onPress={() => setChoosing(true)} />
@@ -919,6 +928,52 @@ function RosterDatePicker({ dates, date, chooseDate }: { dates: MarketDate[]; da
       {dates.map(item => <Button key={item.id} variant={item.id === date.id ? 'primary' : item.canceled ? 'danger' : 'secondary'}
         onPress={() => { chooseDate(item.id); setChoosing(false); }}>{label(item)}</Button>)}
     </Sheet>}
+  </>;
+}
+
+function MarketSummary({ market, initialDateId, revision }: { market: Market; initialDateId?: string; revision: number }) {
+  const [selectedId, setSelectedId] = useState(initialDateId);
+  const loadDates = useCallback((signal: AbortSignal) => api.marketSummaryDates(market.id, signal), [market.id]);
+  const datesResult = useResource(loadDates, revision);
+  const dates = datesResult.value ?? [];
+  const date = dates.find(item => item.id === selectedId) ?? dates[0];
+  const dateId = date?.id;
+  const loadSummary = useCallback((signal: AbortSignal) => dateId ? api.marketDateSummary(dateId, signal) : Promise.resolve(null), [dateId]);
+  const summaryResult = useResource(loadSummary, revision, !!dateId);
+  const summary = summaryResult.value;
+  const labels = {
+    confirmed: 'Participações confirmadas',
+    pending: 'Aprovações pendentes',
+    open: 'Anúncios com vagas abertas',
+    canceled: 'Participações canceladas',
+  } as const;
+  const countKeys = summary?.ended || summary?.canceled
+    ? ['confirmed', 'canceled'] as const : ['confirmed', 'pending', 'open', 'canceled'] as const;
+
+  return <>
+    <Text accessibilityRole="header" style={ui.sectionTitle}>{market.name}</Text>
+    <NetworkState {...datesResult} retry={datesResult.reload} />
+    {date ? <RosterDatePicker dates={dates} date={date} chooseDate={setSelectedId} showEnded /> :
+      datesResult.value && <Empty icon="calendar-blank-outline" title={t('Nenhuma data cadastrada')} body={t('Cadastre uma data para acompanhar o resumo.')} />}
+    <NetworkState {...summaryResult} retry={summaryResult.reload} />
+    {summary && <>
+      {summary.canceled ? <StatusTag warning>{t('Data cancelada')}</StatusTag> :
+        summary.ended && <StatusTag>{t('Data encerrada')}</StatusTag>}
+      <View style={rosterStyles.summaryMetrics}>
+        {countKeys.map(key => <View key={key} style={rosterStyles.summaryMetric}>
+          <Text style={ui.sectionTitle}>{summary.counts[key].toLocaleString(locale())}</Text>
+          <Text style={ui.small}>{t(labels[key])}</Text>
+        </View>)}
+      </View>
+      {summary.ended && !summary.canceled && <Panel>
+        <Text accessibilityRole="header" style={ui.sectionTitle}>{t('Expositores mais bem avaliados')}</Text>
+        <Text style={ui.small}>{t('Classificação dos expositores confirmados para esta data pelas avaliações gerais de seus perfis.')}</Text>
+        {summary.vendors.length ? summary.vendors.map(vendor => <View key={vendor.id} style={rosterStyles.summaryVendor}>
+          <Text style={ui.label}>{vendor.name}</Text>
+          <RatingSummary value={{ average: vendor.average, count: vendor.count, mine: null }} compact />
+        </View>) : <Text style={ui.body}>{t('Nenhum expositor confirmado tem avaliações.')}</Text>}
+      </Panel>}
+    </>}
   </>;
 }
 
@@ -1036,6 +1091,10 @@ function DateRoster({ date, city, revision, details, create, show, renderVendor,
 }
 
 const rosterStyles = StyleSheet.create({
+  summaryMetrics: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  summaryMetric: { flexBasis: '46%', flexGrow: 1, gap: 4, padding: 14, borderRadius: 16,
+    backgroundColor: color.white, borderWidth: 1, borderColor: color.border },
+  summaryVendor: { borderTopWidth: 1, borderTopColor: color.border, paddingTop: 12, gap: 4 },
   category: { borderTopWidth: 1, borderTopColor: color.border, paddingTop: 16, gap: 8 },
   filters: { gap: 8, marginTop: 4 },
   tiles: { flexDirection: 'row', alignItems: 'stretch', gap: 8, marginTop: 8 },
@@ -1107,6 +1166,13 @@ function Feedback({ kind, profile, signedIn, login, reload }: {
 }) {
 
   const [stars, setStars] = useState(0);
+  const [comment, setComment] = useState('');
+  const loadComments = useCallback((offset: number, signal: AbortSignal) =>
+    api.reviewComments(kind, profile.id, offset, signal), [kind, profile.id]);
+  const comments = usePagedResource(loadComments);
+  const myRating = profile.rating.mine;
+  const canAddComment = !myRating || (comments.value && !comments.value.mineHasComment);
+  const commentDate = new Intl.DateTimeFormat(locale(), { dateStyle: 'medium' });
 
   const [reporting, setReporting] = useState(false);
   const [blocking, setBlocking] = useState(false);
@@ -1135,7 +1201,9 @@ function Feedback({ kind, profile, signedIn, login, reload }: {
         await api.blockProfile(kind, profile.id);
         reload();
       } else {
-        await api.rate(kind, profile.id, stars);
+        await api.rate(kind, profile.id, myRating ?? stars, comment.trim());
+        setComment('');
+        comments.reload();
         reload();
       }
 
@@ -1145,47 +1213,57 @@ function Feedback({ kind, profile, signedIn, login, reload }: {
 
   }
 
-  if (!signedIn) return login ? <Button variant="secondary" onPress={login}>{t('Entrar para avaliar')}</Button> : null;
-
-  return <Panel>
-
-    {profile.rating.mine ? <Text style={ui.body}>{t('Sua avaliação ·') + ' '}{profile.rating.mine}{' ' + t('de 5')}</Text> : <>
-
-      <Text accessibilityRole="header" style={ui.sectionTitle}>{kind === 'market' ? t('Avaliar feira') : t('Avaliar expositor')}</Text>
-
-      <View style={circuit.row}>{[1, 2, 3, 4, 5].map(value => <Chip key={value} label={value + (value === 1 ? t(' estrela') : t(' estrelas'))}
-
-        icon={value <= stars ? 'star' : 'star-outline'} selected={value === stars} onPress={() => setStars(value)} />)}</View>
-
-      <Button busy={busy} disabled={!stars} onPress={() => void submit('rate')}>{t('Enviar avaliação')}</Button>
-
-    </>}
-
-    <Button variant="secondary" icon="flag-outline" disabled={busy} onPress={() => {
-      setBlocking(false);
-      setReporting(value => !value);
-    }}>{t('Denunciar perfil')}</Button>
-
-    {reporting && <>
-
-      <Field icon="flag-outline" label={t('Motivo da denúncia')} value={reason} onChangeText={setReason} maxLength={600} multiline />
-
-      <Button busy={busy} disabled={reason.trim().length < 5} onPress={() => void submit('report')}>{t('Enviar denúncia')}</Button>
-
-    </>}
-
-    {blocking ? <>
-      <Text style={ui.body}>{t('As publicações deste perfil ficarão ocultas. Você pode desbloqueá-lo em Conta.')}</Text>
-      <Button variant="danger" busy={busy} onPress={() => void submit('block')}>{t('Confirmar bloqueio')}</Button>
-      <Button variant="secondary" disabled={busy} onPress={() => setBlocking(false)}>{t('Cancelar')}</Button>
-    </> : <Button variant="secondary" disabled={busy} onPress={() => {
-      setReporting(false);
-      setBlocking(true);
-    }}>{t('Bloquear perfil')}</Button>}
-
-    <Text accessibilityLiveRegion="polite" style={ui.small}>{message}</Text>
-
-  </Panel>;
+  return <>
+    <Panel>
+      <Text accessibilityRole="header" style={ui.sectionTitle}>{t('Comentários')}</Text>
+      <RatingSummary value={profile.rating} />
+      <NetworkState {...comments} retry={comments.reload} />
+      {comments.items?.length === 0 && <Text style={ui.body}>{t('Ainda não há comentários.')}</Text>}
+      {comments.items?.map((item, index) => <View key={item.created_at + '/' + index} style={marketProfileStyles.reviewComment}>
+        <View style={circuit.row}>
+          <Icon name="star" size={16} tint={color.goldInk} />
+          <Text style={ui.label}>{item.stars} {t('de 5')}</Text>
+          <Text style={ui.small}>{commentDate.format(new Date(item.created_at))}</Text>
+        </View>
+        <Text style={ui.body}>{item.comment}</Text>
+      </View>)}
+      {comments.more && <Button variant="secondary" busy={comments.moreBusy} onPress={comments.loadMore}>{t('Ver mais comentários')}</Button>}
+      <ErrorText>{comments.moreError}</ErrorText>
+    </Panel>
+    {!signedIn && login && <Button variant="secondary" onPress={login}>{t('Entrar para avaliar')}</Button>}
+    {signedIn && !profile.owned && <Panel>
+      {myRating ? <Text style={ui.body}>{t('Sua avaliação ·') + ' '}{myRating}{' ' + t('de 5')}</Text> : <>
+        <Text accessibilityRole="header" style={ui.sectionTitle}>{kind === 'market' ? t('Avaliar feira') : t('Avaliar expositor')}</Text>
+        <View style={circuit.row}>{[1, 2, 3, 4, 5].map(value => <Chip key={value}
+          label={value + (value === 1 ? t(' estrela') : t(' estrelas'))} icon={value <= stars ? 'star' : 'star-outline'}
+          selected={value === stars} onPress={() => setStars(value)} />)}</View>
+      </>}
+      {canAddComment && <>
+        <Field label={myRating ? t('Adicionar comentário') : t('Comentário (opcional)')} multiline maxLength={600}
+          value={comment} onChangeText={setComment} editable={!busy} />
+        <Button busy={busy} disabled={myRating ? !comment.trim() : !stars} onPress={() => void submit('rate')}>
+          {myRating ? t('Enviar comentário') : t('Enviar avaliação')}
+        </Button>
+      </>}
+      <Button variant="secondary" icon="flag-outline" disabled={busy} onPress={() => {
+        setBlocking(false);
+        setReporting(value => !value);
+      }}>{t('Denunciar perfil')}</Button>
+      {reporting && <>
+        <Field icon="flag-outline" label={t('Motivo da denúncia')} value={reason} onChangeText={setReason} maxLength={600} multiline />
+        <Button busy={busy} disabled={reason.trim().length < 5} onPress={() => void submit('report')}>{t('Enviar denúncia')}</Button>
+      </>}
+      {blocking ? <>
+        <Text style={ui.body}>{t('As publicações deste perfil ficarão ocultas. Você pode desbloqueá-lo em Conta.')}</Text>
+        <Button variant="danger" busy={busy} onPress={() => void submit('block')}>{t('Confirmar bloqueio')}</Button>
+        <Button variant="secondary" disabled={busy} onPress={() => setBlocking(false)}>{t('Cancelar')}</Button>
+      </> : <Button variant="secondary" disabled={busy} onPress={() => {
+        setReporting(false);
+        setBlocking(true);
+      }}>{t('Bloquear perfil')}</Button>}
+      <Text accessibilityLiveRegion="polite" style={ui.small}>{message}</Text>
+    </Panel>}
+  </>;
 
 }
 
@@ -1236,6 +1314,7 @@ export function ProfileEditor({ kind, initial, done, deleted, cancel, scrollToTo
   const [description, setDescription] = useState(initial?.description ?? '');
 
   const [profileCategories, setProfileCategories] = useState<Category[]>(initial?.categories ?? (initial ? [initial.category] : []));
+  const [subcategories, setSubcategories] = useState<VendorSubcategories>(initial?.subcategories ?? {});
 
   const defaultCity = useDefaultCity();
   const [city, setCity] = useState<City | undefined>(initial?.city ?? defaultCity);
@@ -1359,6 +1438,8 @@ export function ProfileEditor({ kind, initial, done, deleted, cancel, scrollToTo
   const profileNameLabel = market ? t('Nome da feira') : t('Nome de exposição');
   const handle = market ? null : normalizeInstagram(instagram);
   const normalizedPhone = normalizeCircuitoPhone(phone, cityCountry(city));
+  const selectedSubcategories = Object.fromEntries(profileCategories.flatMap(category =>
+    subcategories[category]?.length ? [[category, subcategories[category]]] : []));
 
   const goToStep = useCallback((step: RegistrationStep, editFromReview = false) => {
     setRegistrationStep(step);
@@ -1480,7 +1561,8 @@ export function ProfileEditor({ kind, initial, done, deleted, cancel, scrollToTo
       name, description, category: primary, city_id: city.id, phone: normalizedPhone, photos,
       product_descriptions: market ? undefined : photos.map((_, index) => productDescriptions[index] ?? ''),
       hero_photos: heroPhotos, published: true, address, lat: point?.lat, lng: point?.lng,
-      avatar, categories: profileCategories, ...(market ? {} : { instagram: handle, owner_name: ownerName.trim() }),
+      avatar, categories: profileCategories,
+      ...(market ? {} : { instagram: handle, owner_name: ownerName.trim(), subcategories: selectedSubcategories }),
     };
 
     try {
@@ -1553,6 +1635,7 @@ export function ProfileEditor({ kind, initial, done, deleted, cancel, scrollToTo
       <View style={circuit.row}>{categoryKeys.map(key => <Chip key={key} icon={categoryIcons[key]} label={t(categories[key])}
         selected={profileCategories.includes(key)} onPress={() => setProfileCategories(current =>
           current.includes(key) ? current.filter(value => value !== key) : [...current, key])} />)}</View>
+      {!market && <VendorSubcategoryFields selected={profileCategories} value={subcategories} onChange={setSubcategories} />}
       <Field icon="text-box-outline" label={market ? t('Sobre a feira (opcional)') : t('Sobre o negócio (opcional)')}
         multiline value={description} onChangeText={setDescription} maxLength={1500} />
     </>;

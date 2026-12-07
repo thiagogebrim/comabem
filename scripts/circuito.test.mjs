@@ -715,6 +715,152 @@ test('Circuito enforces dates, participation privacy, capacity and ratings', asy
   await as();
   assert.deepEqual(await marketVendorPhotos(bostonDate), []);
 
+  await as(owner);
+  const summaryMarket = await profile('market', { ...marketFields, name: 'Feira para resumo' });
+  const summaryDates = () => value('select public.circuito_market_summary_dates($1) value', [summaryMarket]);
+  assert.deepEqual(await summaryDates(), []);
+  await db.exec('reset role');
+  const plannedDate = await value(`insert into circuito.occurrences(market_id,day,starts,ends)
+    values ($1,current_date+10,'10:00','17:00') returning id value`, [summaryMarket]);
+  const completedDate = await value(`insert into circuito.occurrences(market_id,day,starts,ends)
+    values ($1,current_date-10,'10:00','17:00') returning id value`, [summaryMarket]);
+  const canceledDate = await value(`insert into circuito.occurrences(market_id,day,starts,ends,canceled)
+    values ($1,current_date-11,'10:00','17:00',true) returning id value`, [summaryMarket]);
+  const summaryOpening = (date, closed = false) => value(`insert into circuito.openings(occurrence_id,category,spots,closed)
+    values ($1,'food',1,$2) returning id value`, [date, closed]);
+  const summaryBooking = async (date, vendor, status = 'confirmed', closed = false) => {
+    const openingId = await summaryOpening(date, closed);
+    await db.query('insert into circuito.participations(opening_id,vendor_id,status) values($1,$2,$3)', [openingId, vendor, status]);
+  };
+  await summaryBooking(plannedDate, vendorA);
+  await summaryBooking(plannedDate, vendorB, 'applied');
+  await summaryBooking(plannedDate, secondStore, 'canceled', true);
+  await summaryBooking(completedDate, vendorA);
+  await summaryBooking(completedDate, vendorB);
+  await summaryBooking(completedDate, ownVendor);
+  await summaryBooking(completedDate, vendorA);
+  await db.query('insert into circuito.vendor_ratings(target,reviewer,stars) values($1,$2,4)', [vendorB, outsider]);
+  const dateSummary = date => value('select public.circuito_market_date_summary($1) value', [date]);
+  await as();
+  await assert.rejects(dateSummary(plannedDate), /permission denied/);
+  await as(outsider, 'admin');
+  await assert.rejects(summaryDates(), /profile_unavailable/);
+  await assert.rejects(dateSummary(plannedDate), /profile_unavailable/);
+  await as(owner);
+  assert.deepEqual((await summaryDates()).map(date => [date.id, date.ended]), [
+    [plannedDate, false], [completedDate, true], [canceledDate, true],
+  ]);
+  assert.deepEqual(await dateSummary(plannedDate), {
+    ended: false, canceled: false, counts: { confirmed: 1, pending: 1, open: 1, canceled: 1 }, vendors: [],
+  });
+  const completedSummary = await dateSummary(completedDate);
+  assert.deepEqual(completedSummary.vendors.map(vendor => [vendor.id, vendor.average, vendor.count]),
+    [[vendorA, 5, 1], [vendorB, 4, 1]]);
+  assert.equal(completedSummary.counts.open, 0);
+  assert.deepEqual((await dateSummary(canceledDate)).vendors, []);
+
+  const rateWithComment = (kind, id, stars, comment) =>
+    value('select public.circuito_rate($1,$2,$3,$4) value', [kind, id, stars, comment]);
+  const reviewComments = (kind, id) => value('select public.circuito_review_comments($1,$2) value', [kind, id]);
+  const allNotices = () => value('select public.circuito_notifications(p_before=>null,p_include_ratings=>true) value');
+  const allUnread = () => value('select public.circuito_notification_count(true) value');
+  const pushDevice = '00000000-0000-4000-8000-000000000087';
+  const token = 'ExpoPushToken[test_vendor_device]';
+  const registerPush = (recipient, deviceToken = token) => value(
+    "select public.circuito_register_rating_push($1,$2,$3,'en') value", [pushDevice, recipient, deviceToken],
+  );
+  const openPush = id => value('select public.circuito_open_rating_push($1) value', [id]);
+  await assert.rejects(registerPush(owner), /role_required/);
+  await as(secondVendor);
+  await assert.rejects(registerPush(firstVendor), /invalid_selection/);
+  await registerPush(secondVendor);
+  await registerPush(secondVendor);
+  await as(firstVendor);
+  await assert.rejects(registerPush(firstVendor, 'ExpoPushToken[wrong_vendor_device]'), /profile_unavailable/);
+  await as(owner);
+  await assert.rejects(rateWithComment('vendor', vendorB, 4, 'a'.repeat(601)), /invalid_review_comment/);
+  await assert.rejects(rateWithComment('vendor', vendorB, 4, 'kill yourself'), /content_not_allowed/);
+  await rateWithComment('vendor', vendorB, 4, '  Ótimo café.  ');
+  await assert.rejects(rateWithComment('vendor', vendorB, 4, 'Outra avaliação'), /rating_exists/);
+  assert.equal((await reviewComments('vendor', vendorB)).mineHasComment, true);
+  assert.equal((await reviewComments('vendor', vendorB)).items[0].comment, 'Ótimo café.');
+  assert.deepEqual((await allNotices()).filter(item => item.kind === 'vendor_rating'), []);
+  await as(secondVendor);
+  const ratingAlert = (await allNotices()).filter(item => item.kind === 'vendor_rating');
+  assert.equal(ratingAlert.length, 1);
+  assert.equal(ratingAlert[0].vendor_id, vendorB);
+  assert.equal(ratingAlert[0].rating_stars, 4);
+  assert.equal(await allUnread(), await unread() + 1);
+  assert.equal(await openPush(ratingAlert[0].id), vendorB);
+  assert.equal(await openPush(ratingAlert[0].id), vendorB);
+  assert.equal(await allUnread(), await unread());
+  assert.equal((await allNotices()).find(item => item.id === ratingAlert[0].id).read, true);
+  await assert.rejects(rateWithComment('vendor', vendorB, 4, 'Meu perfil'), /own_rating/);
+
+  await as(firstVendor);
+  assert.equal(await openPush(ratingAlert[0].id), null);
+  await db.exec('reset role');
+  assert.equal(await value('select count(*)::integer value from circuito.push_deliveries where device_id=$1', [pushDevice]), 1);
+  await db.exec(`
+    create schema net;
+    create table net._http_response(id bigint,status_code integer,content text);
+    create table net.requests(id bigint generated always as identity,url text,body jsonb);
+    create function net.http_post(url text,headers jsonb,body jsonb) returns bigint language sql as $$
+      insert into net.requests(url,body) values ($1,$3) returning id
+    $$;
+    select circuito.dispatch_vendor_rating_push();
+  `);
+  const payload = await value('select body value from net.requests where id=1');
+  assert.deepEqual(payload.data, { type: 'vendor_rating', id: ratingAlert[0].id });
+  assert.equal(payload.to, token);
+  assert.equal(payload.title, 'New vendor rating');
+  await db.exec(`
+    insert into net._http_response values (1,200,'{"data":{"status":"ok","id":"expo-ticket"}}');
+    update circuito.push_deliveries set due_at=now();
+    select circuito.dispatch_vendor_rating_push();
+    update circuito.push_deliveries set due_at=now();
+    select circuito.dispatch_vendor_rating_push();
+  `);
+  assert.deepEqual(await value('select body value from net.requests where id=2'), { ids: ['expo-ticket'] });
+  await db.exec(`
+    insert into net._http_response values (2,200,'{"data":{"expo-ticket":{"status":"error","details":{"error":"DeviceNotRegistered"}}}}');
+    update circuito.push_deliveries set due_at=now();
+    select circuito.dispatch_vendor_rating_push();
+  `);
+  assert.equal(await value('select count(*)::integer value from circuito.push_devices where id=$1', [pushDevice]), 0);
+  await as(secondVendor);
+  await registerPush(secondVendor);
+  await value('select public.circuito_unregister_rating_push($1,$2) value', [pushDevice, secondVendor]);
+  await db.exec('reset role');
+  assert.equal(await value('select count(*)::integer value from circuito.push_devices where id=$1', [pushDevice]), 0);
+  await as(secondVendor);
+
+  const vendorDraft = { name: 'Café da Praça', categories: ['food','retail'],
+    subcategories: { food: ['  Hot   dog  ', 'hot dog', 'Suco de caju'], retail: ['Canecas artesanais'] } };
+  await profile('vendor', vendorDraft, vendorB);
+  assert.deepEqual((await vendorDetails(vendorB)).subcategories, {
+    food: ['Hot dog', 'Suco de caju'], retail: ['Canecas artesanais'],
+  });
+  await assert.rejects(profile('vendor', { ...vendorDraft, subcategories: { music: ['Samba'] } }, vendorB),
+    /invalid_vendor_subcategories/);
+  await profile('vendor', { name: 'Café da Praça', categories: ['food'] }, vendorB);
+  assert.deepEqual((await vendorDetails(vendorB)).subcategories, { food: ['Hot dog', 'Suco de caju'] });
+
+  await as();
+  const publicComments = await reviewComments('vendor', vendorB);
+  assert.equal(publicComments.mineHasComment, false);
+  assert.deepEqual(Object.keys(publicComments.items[0]).sort(), ['comment', 'created_at', 'stars']);
+  assert.deepEqual((await vendorPage(vendorB)).subcategories, { food: ['Hot dog', 'Suco de caju'] });
+  await assert.rejects(allNotices(), /permission denied/);
+  await as(outsider);
+  const earlierRating = (await vendorDetails(vendorB)).rating;
+  await rateWithComment('vendor', vendorB, 4, 'Gostei dos sucos.');
+  assert.deepEqual((await vendorDetails(vendorB)).rating, earlierRating);
+  await rateWithComment('market', market, 4, 'Ótima feira.');
+  assert.equal((await reviewComments('market', market)).items[0].comment, 'Ótima feira.');
+  await as(secondVendor);
+  assert.equal((await allNotices()).filter(item => item.kind === 'vendor_rating').length, 1);
+
   await as(outsider);
   await value("select public.circuito_report('market',$1,'Denúncia para revisão') value", [market]);
   await value("select public.circuito_block_profile('market',$1) value", [market]);

@@ -34,6 +34,7 @@
     "plugins": [
       "expo-apple-authentication",
       "expo-font",
+      "expo-notifications",
       [
         "expo-image-picker",
         {

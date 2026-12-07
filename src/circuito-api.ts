@@ -16,19 +16,24 @@ export const categories = {
   music: 'Música ao vivo', entertainment: 'Eventos e atrações', clothing: 'Roupas', other: 'Outros',
 } as const;
 export type Category = keyof typeof categories;
+export type VendorSubcategories = Partial<Record<Category, string[]>>;
 export type OpeningCategory = Category | 'any';
 export type Kind = 'market' | 'vendor';
 export type AccountRole = 'vendor' | 'admin' | 'consumer';
 export type AppNotification = {
-  id: string; kind: 'application_received' | 'application_approved'; market_id: string; market_name: string;
-  vendor_name: string; listing_id: string; listing_title: string | null; created_at: string; read: boolean;
-};
+  id: string; vendor_name: string; created_at: string; read: boolean;
+} & ({
+  kind: 'application_received' | 'application_approved'; market_id: string; market_name: string;
+  listing_id: string; listing_title: string | null;
+} | { kind: 'vendor_rating'; vendor_id: string; rating_stars: number });
 export type CircuitoAccount = Account & { language: Language };
 export type AccountProfile = { role: AccountRole | null; name: string | null; phone: string | null; city?: City | null; vendor_city?: City | null };
 export type Rating = { average: number | null; count: number; mine: number | null };
+type ReviewComment = { stars: number; comment: string; created_at: string };
 export type Profile = {
   id: string; name: string; city: City; category: Category; description: string;
   categories?: Category[];
+  subcategories?: VendorSubcategories;
   published: boolean; owned: boolean; cover: string | null; rating: Rating;
   review_ticket?: string | null; review_rejected?: boolean;
   photos?: string[]; phone?: string; product_descriptions?: string[]; hero_photos?: string[];
@@ -52,6 +57,11 @@ export type PhotoAlbum = 'hero' | 'gallery' | 'products';
 export type PhotoPage = { items: { photo: string; description: string }[]; total: number };
 export type MarketVendorPhoto = { id: string; name: string; photo: string };
 export type MarketDate = { id: string; day: string; starts: string; ends: string; canceled: boolean; ended?: boolean; lineup: Profile[] };
+export type MarketDateSummary = {
+  ended: boolean; canceled: boolean;
+  counts: { confirmed: number; pending: number; open: number; canceled: number };
+  vendors: { id: string; name: string; average: number; count: number }[];
+};
 export type DateRosterListing = {
   id: string; opening_id: string; category: OpeningCategory; fee_cents: number | null;
   title: string | null; fee_frequency?: string;
@@ -93,6 +103,7 @@ export type ProfileDraft = {
   published: boolean; address?: string; lat?: number; lng?: number; owner_name?: string; product_descriptions?: string[]; hero_photos?: string[];
   avatar?: string | null; instagram?: string | null;
   categories?: Category[];
+  subcategories?: VendorSubcategories;
 };
 export type Dashboard = { can_view_openings: boolean; can_manage_openings: boolean; openings: Opening[]; entries: Participation[] };
 export type ParticipationFilter = 'open' | 'canceled' | 'pending' | 'rejected' | 'roster';
@@ -208,11 +219,22 @@ export const bostonQaEnabled = Platform.OS === 'web' && process.env.EXPO_PUBLIC_
   /^http:\/\/(localhost|127\.0\.0\.1):56321\/?$/.test(backendUrl ?? '');
 
 export const api = {
-  notificationCount(signal: AbortSignal) { return rpc<number>('notification_count', {}, signal); },
+  notificationCount(signal: AbortSignal) { return rpc<number>('notification_count', { p_include_ratings: true }, signal); },
   notifications(before: string | null, signal: AbortSignal) {
-    return rpc<AppNotification[]>('notifications', { p_before: before }, signal);
+    return rpc<AppNotification[]>('notifications', { p_before: before, p_include_ratings: true }, signal);
   },
-  readNotification(id: string, signal: AbortSignal) { return rpc<void>('read_notification', { p_id: id }, signal); },
+  readNotification(id: string, signal: AbortSignal) {
+    return rpc<void>('read_notification', { p_id: id, p_include_ratings: true }, signal);
+  },
+  registerRatingPush(device: string, recipient: string, token: string, language: Language) {
+    return rpc<void>('register_rating_push', {
+      p_device: device, p_recipient: recipient, p_token: token, p_language: language,
+    });
+  },
+  unregisterRatingPush(device: string, recipient: string) {
+    return rpc<void>('unregister_rating_push', { p_device: device, p_recipient: recipient });
+  },
+  openRatingPush(id: string) { return rpc<string | null>('open_rating_push', { p_id: id }); },
   consumeOAuthError,
   signInWithGoogle() { return startGoogleSignIn(client().auth); },
   signInWithApple() { return startAppleSignIn(client()); },
@@ -311,6 +333,12 @@ export const api = {
       if (!isMissingRpc(failure)) throw failure;
       return rpc<Market | null>('market', { p_id: id }, signal);
     }
+  },
+  marketSummaryDates(marketId: string, signal?: AbortSignal) {
+    return rpc<MarketDate[]>('market_summary_dates', { p_market: marketId }, signal);
+  },
+  marketDateSummary(dateId: string, signal?: AbortSignal) {
+    return rpc<MarketDateSummary>('market_date_summary', { p_date: dateId }, signal);
   },
   async dateRoster(id: string, signal?: AbortSignal, overview = false) {
     const filters = { p_date: id };
@@ -463,7 +491,14 @@ export const api = {
   decide(id: string, action: 'confirm' | 'decline' | 'withdraw', note: string) {
     return rpc<void>('participation_decide', { p_id: id, p_action: action, p_note: note });
   },
-  rate(kind: Kind, id: string, stars: number) { return rpc<void>('rate', { p_kind: kind, p_target: id, p_stars: stars }); },
+  rate(kind: Kind, id: string, stars: number, comment: string) {
+    return rpc<void>('rate', { p_kind: kind, p_target: id, p_stars: stars, p_comment: comment });
+  },
+  reviewComments(kind: Kind, id: string, offset: number, signal?: AbortSignal) {
+    if (guestPreview) return Promise.resolve({ items: [] as ReviewComment[], more: false, mineHasComment: false });
+    return rpc<{ items: ReviewComment[]; more: boolean; mineHasComment: boolean }>('review_comments',
+      { p_kind: kind, p_target: id, p_offset: offset }, signal);
+  },
   report(kind: Kind, id: string, reason: string) {
     return rpc<void>('report', { p_kind: kind, p_target: id, p_reason: reason });
   },
@@ -526,6 +561,8 @@ export function errorMessage(error: unknown) {
     invalid_rating: 'Escolha entre 1 e 5 estrelas.',
     own_rating: 'Você não pode avaliar o próprio cadastro.',
     rating_exists: 'Você já avaliou este perfil.',
+    invalid_review_comment: 'O comentário pode ter até 600 caracteres.',
+    invalid_vendor_subcategories: 'Use até 12 subcategorias de até 40 caracteres por categoria.',
     invalid_photos: 'Escolha até três fotos válidas.',
     invalid_instagram: 'Informe um nome de usuário válido do Instagram.',
     invalid_owner_name: 'Informe o nome do responsável pela loja.',

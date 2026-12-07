@@ -1,7 +1,8 @@
 import { defaultMarketRadius, getLanguage, loadLanguagePreference, saveLanguagePreference, setLanguage, t, useLanguage, type Language } from './src/circuito-language';
 import { DefaultCityContext } from './src/circuito-preferences';
 import { PageScrollContext } from './src/discovery-covers';
-import { NotificationBell, NotificationInbox, useNotificationCount } from './src/circuito-notifications';
+import { NotificationBell, NotificationInbox, RatingPushPreference, useNotificationCount } from './src/circuito-notifications';
+import { disableRatingPush, observeRatingPush, ratingPushAvailable } from './src/rating-push';
 import HeaderBackdrop from './src/header-backdrop';
 import { MapScrollView } from './src/map-gestures';
 import { BlurTargetView, BlurView, type BlurViewProps } from 'expo-blur';
@@ -44,7 +45,7 @@ type Navigation = { tab: Tab; stacks: Partial<Record<Tab, Page[]>> };
 
 type Page =
 
-  | { type: 'detail'; kind: Kind; id: string; dateId?: string }
+  | { type: 'detail'; kind: Kind; id: string; dateId?: string; initialTab?: 'reviews' }
 
   | RosterPage
 
@@ -96,7 +97,7 @@ function currentPageTitle(tab: Tab, page: Page | undefined, role: AccountRole | 
   switch (page.type) {
     case 'detail': return page.kind === 'market' ? t('Feira') : t('Perfil do expositor');
     case 'roster':
-      return { overview: t('Gerenciar feira'), dates: t('Datas da feira'), exhibitors: t('Expositores') }[page.section];
+      return { overview: t('Gerenciar feira'), summary: t('Resumo'), dates: t('Datas da feira'), exhibitors: t('Expositores') }[page.section];
     case 'profile':
       if (page.kind === 'market') return page.profile || page.profileId ? t('Editar feira') : t('Cadastrar feira');
       return page.profile || page.profileId ? t('Editar expositor') : t('Cadastrar expositor');
@@ -389,6 +390,23 @@ function ComaBem() {
 
   const push = useCallback((next: Page) => { setNotice(''); setStack(value => [...value, next]); }, [setStack]);
 
+  const ratingPushRecipient = ratingPushAvailable && ready && role === 'vendor' ? account?.id : undefined;
+  const refreshNotifications = notifications.refresh;
+  useEffect(() => {
+    if (!ratingPushRecipient) return;
+    let active = true;
+    const stop = observeRatingPush(ratingPushRecipient, language, id => {
+      void api.openRatingPush(id).then(vendorId => {
+        if (!active || accountId.current !== ratingPushRecipient || !vendorId) return;
+        refreshNotifications();
+        push({ type: 'detail', kind: 'vendor', id: vendorId, initialTab: 'reviews' });
+      }).catch(() => {
+        if (active) setNotice(t('Abra Notificações para ver sua avaliação.'));
+      });
+    }, refreshNotifications);
+    return () => { active = false; stop(); };
+  }, [ratingPushRecipient, language, push, refreshNotifications]);
+
   const open = useCallback((kind: Kind, id: string) => push({ type: 'detail', kind, id }), [push]);
 
   function showRoster(id: string, dateId?: string, filter?: RosterFilter) {
@@ -500,6 +518,7 @@ function ComaBem() {
     if (page?.type === 'detail' || page?.type === 'roster') return <EntityDetail key={page.type + page.kind + page.id} renderPage={renderPage}
       kind={page.kind} id={page.id} signedIn={!!account} vendorMode={role === 'vendor'} adminMode={role === 'admin'}
       initialDateId={page.type === 'detail' ? page.dateId : undefined}
+      initialTab={page.type === 'detail' ? page.initialTab : undefined}
       roster={page.type === 'roster' ? {
         section: page.section, dateId: marketDates[page.id]?.id, day: marketDates[page.id]?.day,
         chooseDate: dateId => setMarketDates(current => ({ ...current, [page.id]: { id: dateId } })),
@@ -552,6 +571,8 @@ function ComaBem() {
         notifications.refresh();
         if (item.kind === 'application_received') {
           push({ type: 'participations', marketId: item.market_id, section: 'openings', listingId: item.listing_id });
+        } else if (item.kind === 'vendor_rating') {
+          push({ type: 'detail', kind: 'vendor', id: item.vendor_id, initialTab: 'reviews' });
         } else {
           open('market', item.market_id);
         }
@@ -598,8 +619,10 @@ function ComaBem() {
         <Button variant="secondary" icon="account-switch-outline" onPress={switchRole}>{t('Trocar de perfil')}</Button>
         {role === 'vendor' && <Button variant="secondary" icon="storefront-outline"
           onPress={() => push({ type: 'businesses' })}>{t('Meus negócios')}</Button>}
+        {ratingPushAvailable && role === 'vendor' &&
+          <RatingPushPreference key={account.id} recipient={account.id} language={language} />}
         <AccountSafety key={account.id} changed={changed} />
-        <Button variant="secondary" icon="logout" onPress={() => void api.signOut()
+        <Button variant="secondary" icon="logout" onPress={() => void disableRatingPush(account.id).then(() => api.signOut())
           .then(() => setNotice(t('Você saiu da conta.'))).catch(failure => setNotice(errorMessage(failure)))}>{t('Sair da conta')}</Button>
         <Button variant="danger" icon="delete-outline" onPress={() => setModal('delete')}>{t('Excluir minha conta')}</Button>
       </Panel> : guestPreview ? <Text style={ui.body}>{t('Nesta prévia pública, você pode explorar feiras e expositores.')}</Text> :
