@@ -1,7 +1,7 @@
 import { displayDate, locale, t } from './circuito-language';
 import { useDefaultCity } from './circuito-preferences';
 import { useCoverWindow, useMarketCovers } from './discovery-covers';
-import { Activity, useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 
 import { BackHandler, Image, Pressable, StyleSheet, Text, View, type ViewProps } from 'react-native';
 
@@ -86,7 +86,8 @@ export function OrganizerApprovals({ marketId, day, category, revision, onChange
   </>;
 }
 
-export function ParticipationHub({ marketId, initialSection = 'entries', listingId, listingDay, vendorMode, revision, editOpening, openVendor, openMarket, onChange, addVendor, renderPage }: {
+export function ParticipationHub({ marketId, initialSection = 'entries', listingId, listingDay, vendorMode, revision,
+  editOpening, openVendor, openMarket, applyOpening, onChange, addVendor, renderPage }: {
 
   marketId?: string; initialSection?: 'openings' | 'entries'; revision: number;
 
@@ -94,7 +95,8 @@ export function ParticipationHub({ marketId, initialSection = 'entries', listing
 
   openMarket: (id: string) => void; vendorMode: boolean; openVendor: (id: string) => void;
 
-  editOpening: (opening: Opening) => void; onChange: () => void; addVendor: () => void; renderPage: RenderPage;
+  editOpening: (opening: Opening) => void; applyOpening: (opening: Opening) => void; onChange: () => void;
+  addVendor: () => void; renderPage: RenderPage;
 
 }) {
 
@@ -115,7 +117,6 @@ export function ParticipationHub({ marketId, initialSection = 'entries', listing
 
   const [statusFilter, setStatusFilter] = useState<ParticipationFilter | undefined>('open');
 
-  const [selected, setSelected] = useState<{ opening: Opening }>();
 
   const [cityOverride, setCityOverride] = useState<{ city?: City; defaultId?: number }>();
   const filterCity = cityOverride && cityOverride.defaultId === defaultCity?.id ? cityOverride.city : defaultCity;
@@ -218,12 +219,12 @@ export function ParticipationHub({ marketId, initialSection = 'entries', listing
     setChoosingCategory(false);
   }
 
-  if (!selected && vendorMode && !listingId && result.value?.can_view_openings === false) return renderPage(<>
+  if (vendorMode && !listingId && result.value?.can_view_openings === false) return renderPage(<>
     <Empty title={t('Nenhum negócio cadastrado')} body={t('Cadastre seu primeiro negócio para se inscrever nas feiras.')} />
     <Button icon="plus" onPress={addVendor}>{t('Cadastrar expositor')}</Button>
   </>);
 
-  return <><Activity mode={selected ? 'hidden' : 'visible'}>{renderPage(<>
+  return renderPage(<>
 
     {marketAdsPage && marketAdsId ? <Panel>
       {!!marketPhoto && <Image source={{ uri: photoUri(marketPhoto) }} resizeMode="cover" style={participationStyles.openingImage} />}
@@ -301,7 +302,7 @@ export function ParticipationHub({ marketId, initialSection = 'entries', listing
         t('Esta feira não está recebendo inscrições para novas vagas.')}</Text>}
 
       {showOpeningResults && openings.length > 0 && <OpeningCards openings={openings} revision={revision}
-        marketContext={marketAdsPage} showTitle={!listingId} apply={opening => setSelected({ opening })}
+        marketContext={marketAdsPage} showTitle={!listingId} apply={applyOpening}
         visit={openMarket} edit={editOpening} saved={refresh} />}
 
     </>}
@@ -357,12 +358,7 @@ export function ParticipationHub({ marketId, initialSection = 'entries', listing
     <Text accessibilityRole="header" style={ui.sectionTitle}>{openings[0].title || openings[0].market}</Text>
     <Text style={ui.small}>{openings[0].market} · {displayDate(listingDay ?? openings[0].day)}</Text>
     <PendingApprovalTag count={openings[0].pending_approvals} />
-  </View> : undefined })}</Activity>
-    {selected && <BatchForm selected={selected} renderPage={renderPage} cancel={() => setSelected(undefined)} done={() => {
-      setSelected(undefined);
-      onChange();
-    }} />}
-  </>;
+  </View> : undefined });
 
 }
 
@@ -770,14 +766,13 @@ function EntryActions({ item, saved, allowApproval }: { item: Participation; sav
 
 }
 
-function BatchForm({ selected, cancel, done, renderPage }: {
+export function ListingApplicationForm({ opening, cancel, done, renderPage }: {
 
-  selected: { opening: Opening }; cancel: () => void; done: () => void;
+  opening: Opening; cancel: () => void; done: () => void;
   renderPage: RenderPage;
 
 }) {
 
-  const { opening } = selected;
 
   const [chosenVendor, setChosenVendor] = useState('');
 
@@ -870,7 +865,8 @@ function BatchForm({ selected, cancel, done, renderPage }: {
 
     </View>
 
-    <Field icon="note-text-outline" label={t('Observação (opcional)')} value={note} onChangeText={setNote} maxLength={600} multiline />
+    <Field testID="listing-application-note" icon="note-text-outline" label={t('Observação (opcional)')}
+      value={note} onChangeText={setNote} maxLength={600} multiline />
 
     <ErrorText>{error}</ErrorText>
 

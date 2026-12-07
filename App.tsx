@@ -31,7 +31,7 @@ import { Explore, EntityDetail, ExistingProfileEditor, MyBusinesses, MyMarkets, 
 import { readDevicePoint } from './src/circuito-location';
 import { cityAtDevicePoint } from './src/locations';
 
-import { OpeningEditor, ParticipationHub } from './src/circuito-participation';
+import { ListingApplicationForm, OpeningEditor, ParticipationHub } from './src/circuito-participation';
 
 import { CityField, openUrl, Panel, PhoneField, type RenderPage } from './src/circuito-ui';
 
@@ -56,6 +56,7 @@ type Page =
   | { type: 'opening'; date: Pick<MarketDate, 'id' | 'day'>; marketId: string; marketName: string; opening?: Opening; specificDateOnly?: boolean; initialCategory?: OpeningCategory }
 
   | { type: 'participations'; marketId: string; section: 'openings' | 'entries'; listingId?: string; listingDay?: string }
+  | { type: 'listingApplication'; opening: Opening }
   | { type: 'businesses' | 'language' | 'notifications' | 'pushAlerts' };
 
 const tabs: { id: Tab; label: string; icon: IconName; role?: AccountRole }[] = [
@@ -105,6 +106,7 @@ function currentPageTitle(tab: Tab, page: Page | undefined, role: AccountRole | 
     case 'date': return page.date ? t('Editar data da feira') : t('Nova data da feira');
     case 'opening': return page.opening ? t('Editar vaga') : t('Criar vaga para expositor');
     case 'participations': return page.listingId ? t('Vaga') : page.section === 'openings' || role === 'vendor' ? t('Anúncios') : t('Expositores');
+    case 'listingApplication': return t('Inscrever negócio');
     case 'businesses': return t('Meus negócios');
     case 'language': return t('Idioma');
     case 'notifications': return t('Notificações');
@@ -113,7 +115,8 @@ function currentPageTitle(tab: Tab, page: Page | undefined, role: AccountRole | 
 }
 
 function isEditingPage(page?: Page) {
-  return page?.type === 'profile' || page?.type === 'schedule' || page?.type === 'date' || page?.type === 'opening';
+  return page?.type === 'profile' || page?.type === 'schedule' || page?.type === 'date'
+    || page?.type === 'opening' || page?.type === 'listingApplication';
 }
 
 function initialProfilePages(): Page[] {
@@ -188,6 +191,7 @@ function ComaBem() {
   const stack = stacks[tab] ?? [];
   const page = stack.at(-1);
   const registeringProfile = page?.type === 'profile' && !page.profile && !page.profileId;
+  const applyingToListing = page?.type === 'listingApplication';
 
   const needsRole = !!account && !role;
   const showHeader = configured && ready && !needsRole;
@@ -381,13 +385,13 @@ function ComaBem() {
 
   useEffect(() => {
 
-    if (!stack.length || registeringProfile) return;
+    if (!stack.length || registeringProfile || applyingToListing) return;
 
     const listener = BackHandler.addEventListener('hardwareBackPress', () => { back(); return true; });
 
     return () => listener.remove();
 
-  }, [back, stack.length, registeringProfile]);
+  }, [back, stack.length, registeringProfile, applyingToListing]);
 
   const push = useCallback((next: Page) => { setNotice(''); setStack(value => [...value, next]); }, [setStack]);
 
@@ -497,6 +501,7 @@ function ComaBem() {
 
   function renderScreen(page?: Page) {
     const renderPage: RenderPage = (body, header) => <PageViewport compact={compact} showHeader={showHeader}
+      adjustForKeyboard={page?.type === 'opening' || page?.type === 'listingApplication'}
       title={header?.title ?? currentPageTitle(tab, page, role)} backAction={header?.back ?? (page && { onPress: back })}
       notificationBell={notificationScope && page?.type !== 'notifications'
         ? { count: notifications.count, onPress: () => push({ type: 'notifications' }) } : undefined}
@@ -509,6 +514,7 @@ function ComaBem() {
         marketId={marketId} initialSection={section} vendorMode={role === 'vendor'}
         openMarket={id => open('market', id)} openVendor={id => open('vendor', id)} listingId={listingId} listingDay={listingDay}
         revision={revision} onChange={changed} renderPage={renderPage} addVendor={() => push({ type: 'profile', kind: 'vendor' })}
+        applyOpening={opening => push({ type: 'listingApplication', opening })}
         editOpening={opening => push({ type: 'opening', date: { id: opening.occurrence_id, day: opening.day },
           marketId: opening.market_id, marketName: opening.market, opening })} /> :
         renderPage(gated(t('Participações'), t('Entre para gerenciar inscrições, vagas e convites.')));
@@ -581,6 +587,8 @@ function ComaBem() {
     if (page?.type === 'pushAlerts' && pushAlertRecipient && pushAlertRole) return renderPage(
       <PushAlertSettings key={`${pushAlertRecipient}/${pushAlertRole}`} recipient={pushAlertRecipient} role={pushAlertRole} language={language} />);
     if (page?.type === 'participations') return participations(page.marketId, page.section, page.listingId, page.listingDay);
+    if (page?.type === 'listingApplication') return <ListingApplicationForm opening={page.opening} renderPage={renderPage}
+      cancel={back} done={() => { changed(); back(); }} />;
     if (page?.type === 'businesses' && role === 'vendor') return renderPage(<MyBusinesses revision={revision}
       open={id => open('vendor', id)} add={() => push({ type: 'profile', kind: 'vendor' })} />);
     if (page?.type === 'language') return renderPage(
@@ -700,9 +708,9 @@ function NavigationGlass({ target, radius }: { target: BlurViewProps['blurTarget
   </View>;
 }
 
-function PageViewport({ children, compact, showHeader, title, backAction, notificationBell, headerProgress, profileDetail, profileHero,
+function PageViewport({ children, compact, showHeader, adjustForKeyboard, title, backAction, notificationBell, headerProgress, profileDetail, profileHero,
   summary, notice, bottomClearance, registerScrollReset }: {
-  children: ReactNode; compact: boolean; showHeader: boolean; title: string;
+  children: ReactNode; compact: boolean; showHeader: boolean; adjustForKeyboard: boolean; title: string;
   backAction?: { onPress: () => void; disabled?: boolean }; headerProgress: SharedValue<number>;
   notificationBell?: { count: number; onPress: () => void };
   profileDetail: boolean; profileHero?: ReactNode; summary?: ReactNode; notice: string; bottomClearance: number;
@@ -777,13 +785,14 @@ function PageViewport({ children, compact, showHeader, title, backAction, notifi
   const pagePadding = compact ? layout.compactPagePadding : layout.pagePadding;
   const noticeText = !!notice && <Text accessibilityLiveRegion="polite" style={styles.notice}>{notice}</Text>;
 
-  return <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+  return <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === 'ios' && !adjustForKeyboard ? 'padding' : undefined}>
     {showHeader && <PageHeader title={title} compact={compact} backdrop={backdrop} height={headerHeight}
       onHeightChange={setHeaderHeight} backAction={backAction} notificationBell={notificationBell}
       progress={headerProgress} scrolledAway={headerScrolledAway} />}
     <BlurTargetView ref={backdrop} style={styles.flex}>
       <PageScrollContext.Provider value={pageScroll}>
-        <MapScrollView ref={scroll} animated testID="page-scroll" keyboardShouldPersistTaps="handled" style={styles.flex}
+        <MapScrollView ref={scroll} animated testID="page-scroll" keyboardShouldPersistTaps={adjustForKeyboard ? 'always' : 'handled'} style={styles.flex}
+          automaticallyAdjustKeyboardInsets={adjustForKeyboard && Platform.OS === 'ios'}
           onScroll={showHeader ? onPageScroll : undefined} scrollEventThrottle={16}
           onLayout={event => {
             const height = event.nativeEvent.layout.height;
