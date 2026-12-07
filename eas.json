@@ -17,6 +17,9 @@
     "beta": {
       "ios": { "ascAppId": "6842752748" },
       "android": { "track": "internal", "releaseStatus": "completed" }
+    },
+    "closed-testing": {
+      "android": { "track": "alpha", "releaseStatus": "completed" }
     }
   }
 }

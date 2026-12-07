@@ -110,7 +110,7 @@ export function PushAlertSettings({ recipient, role, language }: { recipient: st
         const checked = selected.includes(kind);
         const label = t(alertLabels[kind]);
         return <Pressable key={kind} testID={`push-alert-${kind}`} accessibilityRole="switch" accessibilityLabel={label}
-          accessibilityState={{ checked, disabled: busy }} disabled={busy}
+          aria-checked={checked} accessibilityState={{ checked, disabled: busy }} disabled={busy}
           onPress={() => {
             setDraft(checked ? selected.filter(value => value !== kind) : [...selected, kind]);
             setSaved(false);
