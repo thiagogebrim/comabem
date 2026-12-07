@@ -2,7 +2,7 @@ import { displayDate, locale, t } from './circuito-language';
 import { PhotoGallery } from './gallery';
 import { Children, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 
-import { ActivityIndicator, Image, Keyboard, Linking, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Image, Keyboard, Linking, Pressable, ScrollView, StyleSheet, Text, View, type ViewProps } from 'react-native';
 
 import { categories, errorMessage, type Category, type OpeningCategory, type Profile, type Rating } from './circuito-api';
 
@@ -73,6 +73,7 @@ export function useResource<T>(load: (signal: AbortSignal) => Promise<T>, refres
   const [result, setResult] = useState<{ source: typeof load; revision: number; refreshKey: number; value?: T; error?: string }>();
 
   const [revision, setRevision] = useState(0);
+  const reload = useCallback(() => setRevision(value => value + 1), []);
   const current = enabled && result?.source === load && result.revision === revision && result.refreshKey === refreshKey ? result : undefined;
   const loading = enabled && !current;
 
@@ -87,7 +88,7 @@ export function useResource<T>(load: (signal: AbortSignal) => Promise<T>, refres
 
   }, [load, refreshKey, revision, loading]);
 
-  return { value: current?.value, error: current?.error, loading, reload: () => setRevision(value => value + 1) };
+  return { value: current?.value, error: current?.error, loading, reload };
 
 }
 
@@ -411,14 +412,14 @@ export function FormActions({ busy, error, onSave, onCancel, label = t('Salvar')
 
 }
 
-export function Panel({ children }: { children: ReactNode }) {
+export function Panel({ children, onLayout }: { children: ReactNode; onLayout?: ViewProps['onLayout'] }) {
   const compact = useCompactLayout();
-  return <View style={[styles.panel, compact && ui.compactSurface]}>{children}</View>;
+  return <View style={[styles.panel, compact && ui.compactSurface]} onLayout={onLayout}>{children}</View>;
 }
 
-export function CardList({ children }: { children: ReactNode }) {
+export function CardList({ children, onLayout }: { children: ReactNode; onLayout?: ViewProps['onLayout'] }) {
   const cards = Children.toArray(children);
-  return cards.length ? <View style={styles.cardList}>{cards}</View> : null;
+  return cards.length ? <View style={styles.cardList} onLayout={onLayout}>{cards}</View> : null;
 }
 
 export const styles = StyleSheet.create({

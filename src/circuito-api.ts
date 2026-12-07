@@ -20,6 +20,10 @@ export type VendorSubcategories = Partial<Record<Category, string[]>>;
 export type OpeningCategory = Category | 'any';
 export type Kind = 'market' | 'vendor';
 export type AccountRole = 'vendor' | 'admin' | 'consumer';
+export type PushAlertKind = 'application_received' | 'application_approved' | 'vendor_rating';
+export type PushAlertRole = Extract<AccountRole, 'admin' | 'vendor'>;
+export type NotificationTarget = { kind: 'vendor_rating'; vendor_id: string } |
+  { kind: 'application_received' | 'application_approved'; market_id: string; listing_id: string };
 export type AppNotification = {
   id: string; vendor_name: string; created_at: string; read: boolean;
 } & ({
@@ -226,15 +230,19 @@ export const api = {
   readNotification(id: string, signal: AbortSignal) {
     return rpc<void>('read_notification', { p_id: id, p_include_ratings: true }, signal);
   },
-  registerRatingPush(device: string, recipient: string, token: string, language: Language) {
-    return rpc<void>('register_rating_push', {
-      p_device: device, p_recipient: recipient, p_token: token, p_language: language,
+  pushAlertPreferences(device: string, recipient: string, role: PushAlertRole, signal?: AbortSignal) {
+    return rpc<PushAlertKind[]>('push_alert_preferences', { p_device: device, p_recipient: recipient, p_role: role }, signal);
+  },
+  configurePushAlerts(device: string, recipient: string, role: PushAlertRole, language: Language,
+    kinds: PushAlertKind[] | null, token: string | null) {
+    return rpc<void>('configure_push_alerts', {
+      p_device: device, p_recipient: recipient, p_role: role, p_language: language, p_kinds: kinds, p_token: token,
     });
   },
-  unregisterRatingPush(device: string, recipient: string) {
+  unregisterPushAlerts(device: string, recipient: string) {
     return rpc<void>('unregister_rating_push', { p_device: device, p_recipient: recipient });
   },
-  openRatingPush(id: string) { return rpc<string | null>('open_rating_push', { p_id: id }); },
+  openNotificationPush(id: string) { return rpc<NotificationTarget | null>('open_notification_push', { p_id: id }); },
   consumeOAuthError,
   signInWithGoogle() { return startGoogleSignIn(client().auth); },
   signInWithApple() { return startAppleSignIn(client()); },
@@ -302,6 +310,14 @@ export const api = {
   },
   marketCovers(ids: string[], signal: AbortSignal) {
     return rpc<Record<string, string | null>>('market_covers', { p_ids: ids }, signal);
+  },
+  async marketBannerPhotos(ids: string[], signal: AbortSignal) {
+    try {
+      return await rpc<Record<string, string | null>>('market_banner_photos', { p_ids: ids }, signal);
+    } catch (failure) {
+      if (!isMissingRpc(failure)) throw failure;
+      return {};
+    }
   },
   async marketVendorPhotos(marketId: string, dateId: string, signal?: AbortSignal): Promise<MarketVendorPhoto[]> {
     if (!guestPreview) return rpc<MarketVendorPhoto[]>('market_vendor_photos', { p_date: dateId }, signal);

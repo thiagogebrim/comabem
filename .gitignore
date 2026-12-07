@@ -47,6 +47,8 @@ yarn-error.*
 /circuito/supabase/.branches/
 
 # Local credentials, Python caches, and logs
+/google-services.json
+/*-firebase-adminsdk-*.json
 .env*
 !.env.example
 !**/.env.example

@@ -34,7 +34,7 @@
     "plugins": [
       "expo-apple-authentication",
       "expo-font",
-      "expo-notifications",
+      ["expo-notifications", { "defaultChannel": "vendor-ratings" }],
       [
         "expo-image-picker",
         {

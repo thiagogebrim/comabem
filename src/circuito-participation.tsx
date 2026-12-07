@@ -1,8 +1,9 @@
 import { displayDate, locale, t } from './circuito-language';
 import { useDefaultCity } from './circuito-preferences';
+import { useCoverWindow, useMarketCovers } from './discovery-covers';
 import { Activity, useCallback, useEffect, useState } from 'react';
 
-import { BackHandler, Image, Pressable, StyleSheet, Text, View } from 'react-native';
+import { BackHandler, Image, Pressable, StyleSheet, Text, View, type ViewProps } from 'react-native';
 
 import { api, categories, errorMessage, type Category, type MarketDate, type Opening, type OpeningCategory, type Participation,
 
@@ -183,7 +184,10 @@ export function ParticipationHub({ marketId, initialSection = 'entries', listing
   const section = requestedSection;
   const marketAdsPage = !!marketAdsId && (section === 'openings' || !result.value);
   const marketProfile = marketHeader.value ?? openings[0]?.market_profile;
-  const marketPhoto = marketProfile?.hero_photos?.[0] ?? marketProfile?.cover ?? marketProfile?.photos?.[0];
+  const headerPhoto = marketProfile?.hero_photos?.[0] || marketProfile?.photos?.[0];
+  const headerPhotoId = marketAdsPage && !marketHeader.loading && marketProfile && !headerPhoto ? marketAdsId ?? '' : '';
+  const headerPhotos = useMarketCovers(headerPhotoId, revision, api.marketBannerPhotos);
+  const marketPhoto = headerPhoto || headerPhotos.covers.get(headerPhotoId);
   const minimumDay = today(marketHeader.value?.city ?? filterCity);
 
   const showOpeningResults = !vendorMode || !!marketId || rangeReady;
@@ -227,6 +231,7 @@ export function ParticipationHub({ marketId, initialSection = 'entries', listing
         <Text accessibilityRole="header" style={ui.sectionTitle}>{marketProfile.name}</Text>
         <RatingSummary value={marketProfile.rating} />
         <Text style={ui.small}>{cityLabel(marketProfile.city)}</Text>
+        <NetworkState loading={false} error={headerPhotos.error} retry={headerPhotos.retry} />
       </> : <>
         <Text style={ui.label}>{t('Feira')}</Text>
         <NetworkState {...marketHeader} retry={marketHeader.reload} />
@@ -295,10 +300,9 @@ export function ParticipationHub({ marketId, initialSection = 'entries', listing
 
         t('Esta feira não está recebendo inscrições para novas vagas.')}</Text>}
 
-      {showOpeningResults && <CardList>{openings.map(opening => <OpeningCard key={opening.id}
-        opening={opening} marketContext={marketAdsPage} showTitle={!listingId}
-        apply={() => setSelected({ opening })} visit={() => openMarket(opening.market_id)}
-        edit={() => editOpening(opening)} saved={refresh} />)}</CardList>}
+      {showOpeningResults && openings.length > 0 && <OpeningCards openings={openings} revision={revision}
+        marketContext={marketAdsPage} showTitle={!listingId} apply={opening => setSelected({ opening })}
+        visit={openMarket} edit={editOpening} saved={refresh} />}
 
     </>}
 
@@ -362,8 +366,26 @@ export function ParticipationHub({ marketId, initialSection = 'entries', listing
 
 }
 
-function OpeningCard({ opening, marketContext, showTitle, apply, visit, edit, saved }: {
-  opening: Opening; marketContext: boolean; showTitle: boolean;
+function OpeningCards({ openings, revision, marketContext, showTitle, apply, visit, edit, saved }: {
+  openings: Opening[]; revision: number; marketContext: boolean; showTitle: boolean;
+  apply: (opening: Opening) => void; visit: (marketId: string) => void; edit: (opening: Opening) => void; saved: () => void;
+}) {
+  const [coverIds, setCoverIds] = useState('');
+  const { setListTop, setFrame } = useCoverWindow(setCoverIds);
+  const { covers, error, retry } = useMarketCovers(marketContext ? '' : coverIds, revision, api.marketBannerPhotos);
+  return <>
+    <NetworkState loading={false} error={error} retry={retry} />
+    <CardList onLayout={marketContext ? undefined : event => setListTop(event.nativeEvent.layout.y)}>
+      {openings.map(opening => <OpeningCard key={opening.id} opening={opening} marketContext={marketContext}
+        banner={covers.get(opening.market_id)} showTitle={showTitle}
+        onLayout={marketContext ? undefined : event => setFrame(opening.id, event.nativeEvent.layout, opening.market_id)}
+        apply={() => apply(opening)} visit={() => visit(opening.market_id)} edit={() => edit(opening)} saved={saved} />)}
+    </CardList>
+  </>;
+}
+
+function OpeningCard({ opening, banner, marketContext, showTitle, onLayout, apply, visit, edit, saved }: {
+  opening: Opening; banner?: string | null; marketContext: boolean; showTitle: boolean; onLayout?: ViewProps['onLayout'];
   apply: () => void; visit: () => void; edit: () => void; saved: () => void;
 }) {
   const acceptingApplications = opening.state === 'open' && !opening.canceled && !opening.removed && !opening.ended;
@@ -374,12 +396,11 @@ function OpeningCard({ opening, marketContext, showTitle, apply, visit, edit, sa
   const status = opening.removed ? 'Removida' : opening.canceled ? 'Cancelada' : opening.state === 'filled' ? 'Preenchida' :
     opening.ended ? 'Encerrada' : opening.state === 'open' ? 'Aberta' : 'Fechada';
   const badge = <StatusTag warning={opening.canceled || opening.removed}>{t(status)}</StatusTag>;
-  const cover = opening.market_profile.cover;
 
-  return <Panel>
+  return <Panel onLayout={onLayout}>
     {marketContext ? badge : <View style={participationStyles.openingCover}>
-      {cover ? <Image source={{ uri: photoUri(cover) }} resizeMode="cover" style={participationStyles.openingImage} /> :
-        <View style={participationStyles.openingPlaceholder}><View style={participationStyles.openingIcon}>
+      {banner ? <Image source={{ uri: photoUri(banner) }} resizeMode="cover" style={participationStyles.openingImage} /> :
+        <View style={[participationStyles.openingImage, participationStyles.openingPlaceholder]}><View style={participationStyles.openingIcon}>
           <Icon name={opening.category === 'any' ? 'shape-outline' : categoryIcons[opening.category]} size={34} tint={color.green} />
         </View></View>}
       <View pointerEvents="none" style={participationStyles.openingBadge}>{badge}</View>
@@ -1000,7 +1021,7 @@ const participationStyles = StyleSheet.create({
   openingCover: { position: 'relative', overflow: 'hidden', borderRadius: 18 },
   openingBadge: { position: 'absolute', top: 10, left: 10 },
   openingImage: { width: '100%', height: 176, borderRadius: 18, backgroundColor: color.light },
-  openingPlaceholder: { width: '100%', height: 132, borderRadius: 18, alignItems: 'center', justifyContent: 'center', backgroundColor: '#DCE9FF' },
+  openingPlaceholder: { alignItems: 'center', justifyContent: 'center', backgroundColor: '#DCE9FF' },
   openingIcon: { width: 68, height: 68, borderRadius: 24, backgroundColor: 'rgba(255,255,255,0.82)', alignItems: 'center', justifyContent: 'center' },
   openingActions: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   openingAction: { flexGrow: 1, flexBasis: 150, minWidth: 0, paddingHorizontal: 12 },

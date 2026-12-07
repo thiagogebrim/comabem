@@ -1,8 +1,8 @@
 import { defaultMarketRadius, getLanguage, loadLanguagePreference, saveLanguagePreference, setLanguage, t, useLanguage, type Language } from './src/circuito-language';
 import { DefaultCityContext } from './src/circuito-preferences';
 import { PageScrollContext } from './src/discovery-covers';
-import { NotificationBell, NotificationInbox, RatingPushPreference, useNotificationCount } from './src/circuito-notifications';
-import { disableRatingPush, observeRatingPush, ratingPushAvailable } from './src/rating-push';
+import { NotificationBell, NotificationInbox, PushAlertSettings, useNotificationCount } from './src/circuito-notifications';
+import { disconnectPushAlerts, observeNotificationPush, notificationPushAvailable } from './src/rating-push';
 import HeaderBackdrop from './src/header-backdrop';
 import { MapScrollView } from './src/map-gestures';
 import { BlurTargetView, BlurView, type BlurViewProps } from 'expo-blur';
@@ -19,7 +19,7 @@ import { scheduleOnRN } from 'react-native-worklets';
 
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 
-import { api, bostonQaEnabled, configured, errorMessage, googleLoginEnabled, guestPreview, type AccountRole, type CircuitoAccount, type Kind, type Market, type MarketDate, type Opening, type OpeningCategory, type Profile, type VisitFilters } from './src/circuito-api';
+import { api, bostonQaEnabled, configured, errorMessage, googleLoginEnabled, guestPreview, type AccountRole, type CircuitoAccount, type Kind, type Market, type MarketDate, type NotificationTarget, type Opening, type OpeningCategory, type Profile, type VisitFilters } from './src/circuito-api';
 import { AppleSignInButton } from './src/apple-sign-in';
 import { bostonQaCredentials, type BostonQaRole } from './src/boston-qa';
 import { AccountSafety } from './src/circuito-moderation';
@@ -56,7 +56,7 @@ type Page =
   | { type: 'opening'; date: Pick<MarketDate, 'id' | 'day'>; marketId: string; marketName: string; opening?: Opening; specificDateOnly?: boolean; initialCategory?: OpeningCategory }
 
   | { type: 'participations'; marketId: string; section: 'openings' | 'entries'; listingId?: string; listingDay?: string }
-  | { type: 'businesses' | 'language' | 'notifications' };
+  | { type: 'businesses' | 'language' | 'notifications' | 'pushAlerts' };
 
 const tabs: { id: Tab; label: string; icon: IconName; role?: AccountRole }[] = [
   { id: 'dashboard', label: 'Painel', icon: 'view-dashboard-outline' },
@@ -108,6 +108,7 @@ function currentPageTitle(tab: Tab, page: Page | undefined, role: AccountRole | 
     case 'businesses': return t('Meus negócios');
     case 'language': return t('Idioma');
     case 'notifications': return t('Notificações');
+    case 'pushAlerts': return t('Configurar alertas');
   }
 }
 
@@ -390,22 +391,31 @@ function ComaBem() {
 
   const push = useCallback((next: Page) => { setNotice(''); setStack(value => [...value, next]); }, [setStack]);
 
-  const ratingPushRecipient = ratingPushAvailable && ready && role === 'vendor' ? account?.id : undefined;
+  const pushAlertRole = role === 'vendor' || role === 'admin' ? role : undefined;
+  const pushAlertRecipient = notificationPushAvailable && ready && pushAlertRole ? account?.id : undefined;
   const refreshNotifications = notifications.refresh;
+  const openNotificationTarget = useCallback((item: NotificationTarget) => {
+    refreshNotifications();
+    if (item.kind === 'application_received') {
+      push({ type: 'participations', marketId: item.market_id, section: 'openings', listingId: item.listing_id });
+    } else if (item.kind === 'vendor_rating') {
+      push({ type: 'detail', kind: 'vendor', id: item.vendor_id, initialTab: 'reviews' });
+    } else {
+      push({ type: 'detail', kind: 'market', id: item.market_id });
+    }
+  }, [push, refreshNotifications]);
   useEffect(() => {
-    if (!ratingPushRecipient) return;
+    if (!pushAlertRecipient || !pushAlertRole) return;
     let active = true;
-    const stop = observeRatingPush(ratingPushRecipient, language, id => {
-      void api.openRatingPush(id).then(vendorId => {
-        if (!active || accountId.current !== ratingPushRecipient || !vendorId) return;
-        refreshNotifications();
-        push({ type: 'detail', kind: 'vendor', id: vendorId, initialTab: 'reviews' });
+    const stop = observeNotificationPush(pushAlertRecipient, pushAlertRole, language, id => {
+      void api.openNotificationPush(id).then(target => {
+        if (active && accountId.current === pushAlertRecipient && target) openNotificationTarget(target);
       }).catch(() => {
-        if (active) setNotice(t('Abra Notificações para ver sua avaliação.'));
+        if (active) setNotice(t('Abra Notificações para ver este alerta.'));
       });
     }, refreshNotifications);
     return () => { active = false; stop(); };
-  }, [ratingPushRecipient, language, push, refreshNotifications]);
+  }, [pushAlertRecipient, pushAlertRole, language, openNotificationTarget, refreshNotifications]);
 
   const open = useCallback((kind: Kind, id: string) => push({ type: 'detail', kind, id }), [push]);
 
@@ -567,16 +577,9 @@ function ComaBem() {
       marketName={page.marketName} existing={page.opening} specificDateOnly={page.specificDateOnly} initialCategory={page.initialCategory}
       cancel={back} done={() => saved(t('Vaga salva.'))} />);
     if (page?.type === 'notifications' && notificationScope) return renderPage(
-      <NotificationInbox key={notificationScope} onOpen={item => {
-        notifications.refresh();
-        if (item.kind === 'application_received') {
-          push({ type: 'participations', marketId: item.market_id, section: 'openings', listingId: item.listing_id });
-        } else if (item.kind === 'vendor_rating') {
-          push({ type: 'detail', kind: 'vendor', id: item.vendor_id, initialTab: 'reviews' });
-        } else {
-          open('market', item.market_id);
-        }
-      }} />);
+      <NotificationInbox key={notificationScope} onOpen={openNotificationTarget} />);
+    if (page?.type === 'pushAlerts' && pushAlertRecipient && pushAlertRole) return renderPage(
+      <PushAlertSettings key={`${pushAlertRecipient}/${pushAlertRole}`} recipient={pushAlertRecipient} role={pushAlertRole} language={language} />);
     if (page?.type === 'participations') return participations(page.marketId, page.section, page.listingId, page.listingDay);
     if (page?.type === 'businesses' && role === 'vendor') return renderPage(<MyBusinesses revision={revision}
       open={id => open('vendor', id)} add={() => push({ type: 'profile', kind: 'vendor' })} />);
@@ -619,10 +622,10 @@ function ComaBem() {
         <Button variant="secondary" icon="account-switch-outline" onPress={switchRole}>{t('Trocar de perfil')}</Button>
         {role === 'vendor' && <Button variant="secondary" icon="storefront-outline"
           onPress={() => push({ type: 'businesses' })}>{t('Meus negócios')}</Button>}
-        {ratingPushAvailable && role === 'vendor' &&
-          <RatingPushPreference key={account.id} recipient={account.id} language={language} />}
+        {pushAlertRecipient && <Button variant="secondary" icon="bell-outline"
+          onPress={() => push({ type: 'pushAlerts' })}>{t('Ativar alertas')}</Button>}
         <AccountSafety key={account.id} changed={changed} />
-        <Button variant="secondary" icon="logout" onPress={() => void disableRatingPush(account.id).then(() => api.signOut())
+        <Button variant="secondary" icon="logout" onPress={() => void disconnectPushAlerts(account.id).then(() => api.signOut())
           .then(() => setNotice(t('Você saiu da conta.'))).catch(failure => setNotice(errorMessage(failure)))}>{t('Sair da conta')}</Button>
         <Button variant="danger" icon="delete-outline" onPress={() => setModal('delete')}>{t('Excluir minha conta')}</Button>
       </Panel> : guestPreview ? <Text style={ui.body}>{t('Nesta prévia pública, você pode explorar feiras e expositores.')}</Text> :

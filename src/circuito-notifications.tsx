@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState, Linking, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
-import { api, errorMessage, type AppNotification } from './circuito-api';
+import { api, errorMessage, type AppNotification, type PushAlertKind, type PushAlertRole } from './circuito-api';
 import { locale, t, type Language } from './circuito-language';
-import { disableRatingPush, enableRatingPush, isRatingPushEnabled } from './rating-push';
+import { readPushAlerts, savePushAlerts } from './rating-push';
 import { CardList, NetworkState, useResource } from './circuito-ui';
 import { Button, color, Empty, ErrorText, Icon, styles as ui } from './ui';
 
@@ -54,57 +54,81 @@ export function NotificationBell({ count, onPress }: { count: number; onPress: (
   </Pressable>;
 }
 
-export function RatingPushPreference({ recipient, language }: { recipient: string; language: Language }) {
-  const [enabled, setEnabled] = useState<boolean>();
+const alertKinds: Record<PushAlertRole, PushAlertKind[]> = {
+  vendor: ['vendor_rating', 'application_approved'],
+  admin: ['application_received'],
+};
+const alertLabels: Record<PushAlertKind, string> = {
+  vendor_rating: 'Novas avaliações',
+  application_approved: 'Inscrições aprovadas',
+  application_received: 'Inscrições pendentes',
+};
+
+export function PushAlertSettings({ recipient, role, language }: { recipient: string; role: PushAlertRole; language: Language }) {
+  const load = useCallback((signal: AbortSignal) => readPushAlerts(recipient, role, signal), [recipient, role]);
+  const result = useResource(load);
+  const { reload } = result;
+  const [draft, setDraft] = useState<PushAlertKind[]>();
+  const [saved, setSaved] = useState(false);
   const [busy, setBusy] = useState(false);
   const [needsSettings, setNeedsSettings] = useState(false);
   const [error, setError] = useState('');
+  const current = result.value;
+  const selected = draft ?? current?.kinds ?? [];
+  const enabling = selected.some(kind => !current?.kinds.includes(kind));
+  const dirty = !!current && (enabling || selected.length !== current.kinds.length);
 
   useEffect(() => {
-    let active = true;
-    const check = () => {
-      void isRatingPushEnabled(recipient).then(value => {
-        if (active) {
-          setEnabled(value);
-          if (value) setNeedsSettings(false);
-        }
-      }).catch(() => { if (active) setEnabled(false); });
-    };
-    check();
-    const listener = AppState.addEventListener('change', state => { if (state === 'active') check(); });
-    return () => { active = false; listener.remove(); };
-  }, [recipient]);
+    const listener = AppState.addEventListener('change', state => { if (state === 'active') reload(); });
+    return () => listener.remove();
+  }, [reload]);
 
-  async function toggle() {
-    if (busy || enabled === undefined) return;
+  async function save() {
+    if (busy || !dirty) return;
     setBusy(true);
     setError('');
     setNeedsSettings(false);
     try {
-      if (enabled) {
-        await disableRatingPush(recipient);
-        setEnabled(false);
-      } else {
-        const granted = await enableRatingPush(recipient, language);
-        setEnabled(granted);
-        setNeedsSettings(!granted);
+      const didSave = await savePushAlerts(recipient, role, language, selected, enabling);
+      if (didSave) {
+        setDraft(undefined);
+        setSaved(true);
       }
+      setNeedsSettings(!didSave);
+      reload();
     } catch {
-      setError(t('Não foi possível atualizar as notificações do iPhone. Tente novamente.'));
+      setError(t('Não foi possível salvar os alertas. Tente novamente.'));
     } finally { setBusy(false); }
   }
 
-  return <View style={styles.copy}>
-    <Button variant="secondary" icon={enabled ? 'bell-off-outline' : 'bell-outline'}
-      busy={busy} disabled={enabled === undefined} onPress={() => void toggle()}>
-      {t(enabled ? 'Desativar alertas de avaliação no iPhone' : 'Ativar alertas de avaliação no iPhone')}
-    </Button>
-    {needsSettings && <>
-      <Text style={ui.body}>{t('Permita notificações para o ComaBem nos Ajustes do iPhone.')}</Text>
-      <Button variant="secondary" onPress={() => void Linking.openSettings()}>{t('Abrir Ajustes')}</Button>
+  return <>
+    <Text style={ui.body}>{t(Platform.OS === 'web' ? 'Nesta prévia, as escolhas são salvas neste navegador.' :
+      'Escolha quais alertas deseja receber neste aparelho.')}</Text>
+    <NetworkState {...result} retry={reload} />
+    {current && <>
+      <CardList>{alertKinds[role].map(kind => {
+        const checked = selected.includes(kind);
+        const label = t(alertLabels[kind]);
+        return <Pressable key={kind} testID={`push-alert-${kind}`} accessibilityRole="switch" accessibilityLabel={label}
+          accessibilityState={{ checked, disabled: busy }} disabled={busy}
+          onPress={() => {
+            setDraft(checked ? selected.filter(value => value !== kind) : [...selected, kind]);
+            setSaved(false);
+            setError('');
+          }} style={({ pressed }) => [ui.inlineField, pressed && ui.pressed]}>
+          <Text style={ui.pickerValue}>{label}</Text>
+          <Icon name={checked ? 'toggle-switch' : 'toggle-switch-off-outline'} size={30} tint={checked ? color.green : color.muted} />
+        </Pressable>;
+      })}</CardList>
+      <Button busy={busy} disabled={!dirty} onPress={() => void save()}>{t('Salvar alertas')}</Button>
     </>}
+    {current && !current.allowed && (needsSettings || current.kinds.length > 0) && <>
+      <Text style={ui.body}>{t('Permita notificações para o ComaBem nas configurações do aparelho.')}</Text>
+      <Button variant="secondary" onPress={() => void Linking.openSettings().catch(failure => setError(errorMessage(failure)))}>{t('Abrir Ajustes')}</Button>
+    </>}
+    {saved && <Text accessibilityLiveRegion="polite" style={ui.body}>{t('Alertas salvos.')}</Text>}
     <ErrorText>{error}</ErrorText>
-  </View>;
+  </>;
 }
 
 export function NotificationInbox({ onOpen }: { onOpen: (item: AppNotification) => void }) {
