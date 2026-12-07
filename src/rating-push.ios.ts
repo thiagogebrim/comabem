@@ -23,13 +23,8 @@ function serial<T>(run: () => Promise<T>): Promise<T> {
   return next;
 }
 
-function allowed(permission: Notifications.NotificationPermissionsStatus) {
-  return permission.granted || permission.ios?.status === Notifications.IosAuthorizationStatus.PROVISIONAL ||
-    permission.ios?.status === Notifications.IosAuthorizationStatus.EPHEMERAL;
-}
-
 export async function isRatingPushEnabled(recipient: string) {
-  return await AsyncStorage.getItem(recipientKey) === recipient && allowed(await Notifications.getPermissionsAsync());
+  return await AsyncStorage.getItem(recipientKey) === recipient && (await Notifications.getPermissionsAsync()).granted;
 }
 
 async function register(recipient: string, language: Language, devicePushToken?: Notifications.DevicePushToken) {
@@ -43,7 +38,7 @@ async function register(recipient: string, language: Language, devicePushToken?:
 export function enableRatingPush(recipient: string, language: Language) {
   return serial(async () => {
     const current = await Notifications.getPermissionsAsync();
-    if (!allowed(current) && (!current.canAskAgain || !allowed(await Notifications.requestPermissionsAsync()))) return false;
+    if (!current.granted && (!current.canAskAgain || !(await Notifications.requestPermissionsAsync()).granted)) return false;
     await register(recipient, language);
     return true;
   });
@@ -71,7 +66,7 @@ export function observeRatingPush(recipient: string, language: Language, onOpen:
   function sync(deviceToken?: Notifications.DevicePushToken) {
     void serial(async () => {
       if (!active || await AsyncStorage.getItem(recipientKey) !== recipient) return;
-      if (allowed(await Notifications.getPermissionsAsync())) await register(recipient, language, deviceToken);
+      if ((await Notifications.getPermissionsAsync()).granted) await register(recipient, language, deviceToken);
       else await unregister(recipient);
     }).catch(() => {});
   }
