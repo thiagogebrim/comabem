@@ -62,7 +62,7 @@ export function disableRatingPush(recipient: string) {
 
 function ratingId(notification: Notifications.Notification) {
   const data = notification.request.content.data;
-  return data.type === 'vendor_rating' && typeof data.id === 'string' && /^[1-9]\d{0,17}$/.test(data.id)
+  return data?.type === 'vendor_rating' && typeof data.id === 'string' && /^[1-9]\d{0,17}$/.test(data.id)
     ? data.id : undefined;
 }
 
