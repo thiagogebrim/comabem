@@ -102,9 +102,9 @@ export function Field({ label, multiline, style, inputRef, hint, error, social, 
   const leadingIcon = brand?.icon ?? icon;
   return <View style={styles.field}>
     <View style={[styles.inputFrame, focused && styles.inlineFocused, error && styles.inputError]}>
-      <TextInput {...props} onPressIn={() => console.log("[Keyboard QA] press input", label)} ref={inputRef} accessibilityLabel={label} accessibilityHint={error || props.accessibilityHint || placeholder}
+      <TextInput {...props} ref={inputRef} accessibilityLabel={label} accessibilityHint={error || props.accessibilityHint || placeholder}
         placeholder={label} placeholderTextColor={brand?.ink ?? color.muted} multiline={multiline}
-        onFocus={event => { console.log("[Keyboard QA] focus", label); setFocused(true); onFocus?.(event); }} onBlur={event => { console.log("[Keyboard QA] blur", label); setFocused(false); onBlur?.(event); }}
+        onFocus={event => { setFocused(true); onFocus?.(event); }} onBlur={event => { setFocused(false); onBlur?.(event); }}
         style={[styles.inlineInput, leadingIcon && styles.inputWithIcon, multiline && styles.inlineMultiline, styles.fieldWithoutOutline, style]} />
       {leadingIcon && <View pointerEvents="none" style={[styles.inputIcon, multiline && styles.multilineInputIcon]}>
         <Icon name={leadingIcon} size={21} tint={brand?.ink ?? color.green} />
@@ -218,6 +218,7 @@ export const styles = StyleSheet.create({
   inputFrame: { borderRadius: 16, borderWidth: 1, borderColor: color.border, backgroundColor: color.white },
   inputIcon: { position: 'absolute', top: 0, bottom: 0, left: 14, justifyContent: 'center' },
   multilineInputIcon: { top: 10, bottom: undefined },
+  // A focus-only shadow changes native stacking under Fabric and can make iOS drop focus.
   inlineFocused: { borderColor: color.focus },
   pickerValue: { flex: 1, color: color.ink, fontSize: 16 },
   fieldWithoutOutline: { ...Platform.select({ web: { outlineWidth: 0, outlineColor: 'transparent' } }) },

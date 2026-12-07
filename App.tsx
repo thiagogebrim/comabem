@@ -130,7 +130,7 @@ function initialProfilePages(): Page[] {
 
 export default function App() {
 
-  return <SafeAreaProvider><KeyboardVerificationFixture /></SafeAreaProvider>;
+  return <SafeAreaProvider><ComaBem /></SafeAreaProvider>;
 
 }
 
@@ -1202,23 +1202,3 @@ const styles = StyleSheet.create({
   loginLogo: { width: 120, height: 96 },
 
 });
-
-
-function KeyboardVerificationFixture() {
-  const [login, setLogin] = useState(false);
-  const progress = useSharedValue(0);
-  const register = useCallback(() => () => {}, []);
-  return <SafeAreaView style={styles.safe}>
-    <Activity mode="hidden"><View /></Activity>
-    <Activity mode="visible">
-      <PageViewport title="Create vendor opening" showHeader compact profileDetail={false} notice=""
-        bottomClearance={0} headerProgress={progress} registerScrollReset={register}>
-        <OpeningEditor date={{ id: '00000000-0000-0000-0000-000000000001', day: '2026-12-12' }}
-          marketId="00000000-0000-0000-0000-000000000002" marketName="Keyboard QA"
-          done={() => {}} cancel={() => {}} />
-        <Button onPress={() => setLogin(true)}>Check sign-in</Button>
-      </PageViewport>
-    </Activity>
-    {login && <Login close={() => setLogin(false)} callbackError="" />}
-  </SafeAreaView>;
-}
