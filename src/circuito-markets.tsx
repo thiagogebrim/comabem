@@ -6,7 +6,7 @@ import { lineupTiles, rankLineupVendors } from './circuito-lineup';
 import { MarketCardPhotos } from './market-card-photos';
 import { useCoverWindow, useMarketCovers } from './discovery-covers';
 import { useDefaultCity } from './circuito-preferences';
-import { ProfileCategoryMenu, VendorSubcategoryTags } from './vendor-subcategories';
+import { ProfileCategoryMenuSheet, VendorSubcategoryTags } from './vendor-subcategories';
 import { dfRegion, federalDistrictCityId } from './df-regions';
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 
@@ -1315,6 +1315,7 @@ export function ProfileEditor({ kind, initial, done, deleted, cancel, scrollToTo
 
   const [profileCategories, setProfileCategories] = useState<Category[]>(initial?.categories ?? (initial ? [initial.category] : []));
   const [subcategories, setSubcategories] = useState<VendorSubcategories>(initial?.subcategories ?? {});
+  const [categoriesOpen, setCategoriesOpen] = useState(false);
 
   const defaultCity = useDefaultCity();
   const [city, setCity] = useState<City | undefined>(initial?.city ?? defaultCity);
@@ -1596,14 +1597,28 @@ export function ProfileEditor({ kind, initial, done, deleted, cancel, scrollToTo
     </>;
   }
 
-  function toggleCategory(key: Category) {
-    setProfileCategories(current => current.includes(key)
-      ? current.filter(value => value !== key) : [...current, key]);
+  function selectCategory(category: Category, included: boolean, labels?: string[]) {
+    setProfileCategories(current => {
+      if (!included) return current.filter(value => value !== category);
+      return current.includes(category) ? current : [...current, category];
+    });
+    if (labels) setSubcategories(current => ({ ...current, [category]: labels }));
   }
 
-  function changeSubcategories(category: Category, labels: string[]) {
-    setSubcategories(current => ({ ...current, [category]: labels }));
+  function renderCategoryPicker() {
+    return <>
+      <SectionHeading>{t('Categorias')}</SectionHeading>
+      <PickerField icon="shape-outline" value={t(profileCategories.length ? 'Editar categorias' : 'Selecionar categorias')}
+        expanded={categoriesOpen} disabled={formBusy} onPress={() => {
+          Keyboard.dismiss();
+          setCategoriesOpen(true);
+        }} />
+      {!!profileCategories.length && <CategoryTags values={profileCategories} />}
+    </>;
   }
+
+  const categoryMenu = categoriesOpen && <ProfileCategoryMenuSheet selected={profileCategories} onSelect={selectCategory}
+    subcategories={market ? undefined : subcategories} onClose={() => setCategoriesOpen(false)} />;
 
   function renderDetails() {
     return <>
@@ -1640,9 +1655,7 @@ export function ProfileEditor({ kind, initial, done, deleted, cancel, scrollToTo
           setLookupPoint(value);
         }} />}
       </>}
-      <SectionHeading>{t('Categorias')}</SectionHeading>
-      <ProfileCategoryMenu selected={profileCategories} onToggle={toggleCategory}
-        subcategories={market ? undefined : subcategories} onSubcategoriesChange={market ? undefined : changeSubcategories} />
+      {!initial && renderCategoryPicker()}
       <Field icon="text-box-outline" label={market ? t('Sobre a feira (opcional)') : t('Sobre o negócio (opcional)')}
         multiline value={description} onChangeText={setDescription} maxLength={1500} />
     </>;
@@ -1797,11 +1810,12 @@ export function ProfileEditor({ kind, initial, done, deleted, cancel, scrollToTo
         <Button icon={review ? 'check' : 'arrow-right'} busy={busy} disabled={photoBusy || avatarBusy}
           onPress={review ? () => void save() : nextStep}>{nextLabel}</Button>
       </Panel>
+      {categoryMenu}
     </>, { back: { onPress: goBack, disabled: formBusy } });
   }
 
   const identityComplete = name.trim().length >= 2 && (market || ownerName.trim().length >= 2 && (!instagram.trim() || !!handle));
-  const detailsComplete = !!normalizedPhone && !validationFor('details');
+  const detailsComplete = !!normalizedPhone && !!city && (!market || address.trim().length >= 2);
   const sectionTitles = {
     hero: t('Imagens da capa'), identity: market ? t('Perfil da feira') : t('Perfil do expositor'),
     details: market ? t('Informações e localização') : t('Informações do expositor'), products: market ? t('Galeria da feira') : t('Produtos'),
@@ -1837,15 +1851,16 @@ export function ProfileEditor({ kind, initial, done, deleted, cancel, scrollToTo
         onPress={() => setProfileSection('details')}>{market ? t('Editar informações e localização') : t('Editar informações')}</Button>
       <Text style={ui.body}>{city ? cityLabel(city) : t('Cidade não informada')}</Text>
       <Text style={ui.body}>{market ? (address || t('Endereço não informado')) : (displayCircuitoPhone(phone, cityCountry(city)) || t('WhatsApp não informado'))}</Text>
-      <CategoryTags values={profileCategories} />
       {!!description && <Text style={ui.body}>{description}</Text>}
       {market && !!point && <MapPicker key={point.lat + '/' + point.lng} city={city} point={point} />}
+      {renderCategoryPicker()}
       <Button variant="secondary" incomplete={!photos.length} icon={photos.length ? 'check-circle-outline' : 'pencil-outline'}
         onPress={() => setProfileSection('products')}>{market ? t('Editar galeria da feira') : t('Editar produtos e fotos')}</Button>
       <ProfilePhotoGrid photos={photos} descriptions={market ? undefined : productDescriptions} />
       <FormActions label={t('Publicar')} busy={formBusy} error={error} onSave={() => void save()} onCancel={cancel} />
       {market && <Button variant="danger" disabled={formBusy} onPress={() => { setDeleteError(''); setConfirmDelete(true); }}>{t('Excluir esta feira')}</Button>}
     </View>
+    {categoryMenu}
     {profileSection && <Sheet contentKey={profileSection} title={sectionTitles[profileSection]}
       onClose={() => { if (!formBusy) setProfileSection(undefined); }}>
       {profileSection === 'hero' && renderHeroPhotos()}

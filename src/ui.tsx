@@ -153,16 +153,18 @@ export function Avatar({ photo, name, size = 44, onPress }: {
     style={({ pressed }) => pressed && styles.pressed}>{portrait}</Pressable> : portrait;
 }
 
-export function Sheet({ title, children, onClose, controls, footer, contentKey }: {
+export function Sheet({ title, children, onClose, onBack, controls, footer, contentKey }: {
   title: string; children: ReactNode; onClose: () => void;
   controls?: ReactNode; footer?: ReactNode; contentKey?: string;
+  onBack?: () => void;
 }) {
   const horizontalPadding = useCompactLayout() && styles.compactSurface;
   return (
-    <Modal visible animationType="slide" onRequestClose={onClose} presentationStyle="pageSheet">
+    <Modal visible animationType="slide" onRequestClose={onBack ?? onClose} presentationStyle="pageSheet">
       <SafeAreaView style={styles.sheet}>
         <View style={styles.sheetHandle} />
         <View style={[styles.sheetHeader, horizontalPadding]}>
+          {onBack && <IconButton name="arrow-left" label={t('Voltar')} onPress={onBack} />}
           <Text accessibilityRole="header" style={[styles.sectionTitle, { flex: 1 }]}>{title}</Text>
           <IconButton name="close" label={t('Fechar')} onPress={onClose} />
         </View>
