@@ -6,7 +6,7 @@ import { lineupTiles, rankLineupVendors } from './circuito-lineup';
 import { MarketCardPhotos } from './market-card-photos';
 import { useCoverWindow, useMarketCovers } from './discovery-covers';
 import { useDefaultCity } from './circuito-preferences';
-import { FoodSubcategoryFields, VendorSubcategoryFields, VendorSubcategoryTags } from './vendor-subcategories';
+import { ProfileCategoryMenu, VendorSubcategoryTags } from './vendor-subcategories';
 import { dfRegion, federalDistrictCityId } from './df-regions';
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 
@@ -1315,7 +1315,6 @@ export function ProfileEditor({ kind, initial, done, deleted, cancel, scrollToTo
 
   const [profileCategories, setProfileCategories] = useState<Category[]>(initial?.categories ?? (initial ? [initial.category] : []));
   const [subcategories, setSubcategories] = useState<VendorSubcategories>(initial?.subcategories ?? {});
-  const [foodSubcategoriesOpen, setFoodSubcategoriesOpen] = useState(false);
 
   const defaultCity = useDefaultCity();
   const [city, setCity] = useState<City | undefined>(initial?.city ?? defaultCity);
@@ -1598,27 +1597,13 @@ export function ProfileEditor({ kind, initial, done, deleted, cancel, scrollToTo
   }
 
   function toggleCategory(key: Category) {
-    const selected = profileCategories.includes(key);
-    setProfileCategories(current => selected ? current.filter(value => value !== key) : [...current, key]);
-    if (!market && key === 'food' && !selected) openFoodSubcategories();
+    setProfileCategories(current => current.includes(key)
+      ? current.filter(value => value !== key) : [...current, key]);
   }
 
-  function openFoodSubcategories() {
-    Keyboard.dismiss();
-    setFoodSubcategoriesOpen(true);
+  function changeSubcategories(category: Category, labels: string[]) {
+    setSubcategories(current => ({ ...current, [category]: labels }));
   }
-
-  function closeFoodSubcategories() {
-    Keyboard.dismiss();
-    setFoodSubcategoriesOpen(false);
-  }
-
-  function renderFoodSubcategories() {
-    return <FoodSubcategoryFields labels={subcategories.food ?? []}
-      onChange={labels => setSubcategories(current => ({ ...current, food: labels }))} />;
-  }
-
-  const foodSubcategoryDone = <Button icon="check" onPress={closeFoodSubcategories}>{t('Concluir')}</Button>;
 
   function renderDetails() {
     return <>
@@ -1656,17 +1641,8 @@ export function ProfileEditor({ kind, initial, done, deleted, cancel, scrollToTo
         }} />}
       </>}
       <SectionHeading>{t('Categorias')}</SectionHeading>
-      <View style={circuit.row}>{categoryKeys.map(key => <Chip key={key} icon={categoryIcons[key]} label={t(categories[key])}
-        selected={profileCategories.includes(key)} onPress={() => toggleCategory(key)} />)}</View>
-      {!market && <>
-        {profileCategories.includes('food') && <>
-          <VendorSubcategoryTags value={{ food: subcategories.food ?? [] }} />
-          <Button variant="secondary" icon="pencil-outline" onPress={openFoodSubcategories}>
-            {t('Configurar subcategorias de comidas e bebidas')}
-          </Button>
-        </>}
-        <VendorSubcategoryFields selected={profileCategories.filter(key => key !== 'food')} value={subcategories} onChange={setSubcategories} />
-      </>}
+      <ProfileCategoryMenu selected={profileCategories} onToggle={toggleCategory}
+        subcategories={market ? undefined : subcategories} onSubcategoriesChange={market ? undefined : changeSubcategories} />
       <Field icon="text-box-outline" label={market ? t('Sobre a feira (opcional)') : t('Sobre o negócio (opcional)')}
         multiline value={description} onChangeText={setDescription} maxLength={1500} />
     </>;
@@ -1821,10 +1797,6 @@ export function ProfileEditor({ kind, initial, done, deleted, cancel, scrollToTo
         <Button icon={review ? 'check' : 'arrow-right'} busy={busy} disabled={photoBusy || avatarBusy}
           onPress={review ? () => void save() : nextStep}>{nextLabel}</Button>
       </Panel>
-      {foodSubcategoriesOpen && <Sheet title={t('Subcategorias de comidas e bebidas')} onClose={closeFoodSubcategories}>
-        {renderFoodSubcategories()}
-        {foodSubcategoryDone}
-      </Sheet>}
     </>, { back: { onPress: goBack, disabled: formBusy } });
   }
 
@@ -1874,19 +1846,13 @@ export function ProfileEditor({ kind, initial, done, deleted, cancel, scrollToTo
       <FormActions label={t('Publicar')} busy={formBusy} error={error} onSave={() => void save()} onCancel={cancel} />
       {market && <Button variant="danger" disabled={formBusy} onPress={() => { setDeleteError(''); setConfirmDelete(true); }}>{t('Excluir esta feira')}</Button>}
     </View>
-    {profileSection && <Sheet contentKey={foodSubcategoriesOpen ? 'food' : profileSection}
-      title={foodSubcategoriesOpen ? t('Subcategorias de comidas e bebidas') : sectionTitles[profileSection]}
-      onClose={() => { if (foodSubcategoriesOpen) closeFoodSubcategories(); else if (!formBusy) setProfileSection(undefined); }}>
-      {foodSubcategoriesOpen ? <>
-        {renderFoodSubcategories()}
-        {foodSubcategoryDone}
-      </> : <>
-        {profileSection === 'hero' && renderHeroPhotos()}
-        {profileSection === 'identity' && renderIdentity()}
-        {profileSection === 'details' && renderDetails()}
-        {profileSection === 'products' && renderGallery()}
-        <Button disabled={formBusy} onPress={() => setProfileSection(undefined)}>{t('Concluir')}</Button>
-      </>}
+    {profileSection && <Sheet contentKey={profileSection} title={sectionTitles[profileSection]}
+      onClose={() => { if (!formBusy) setProfileSection(undefined); }}>
+      {profileSection === 'hero' && renderHeroPhotos()}
+      {profileSection === 'identity' && renderIdentity()}
+      {profileSection === 'details' && renderDetails()}
+      {profileSection === 'products' && renderGallery()}
+      <Button disabled={formBusy} onPress={() => setProfileSection(undefined)}>{t('Concluir')}</Button>
     </Sheet>}
     {confirmDelete && <Sheet title={t('Excluir esta feira?')} onClose={() => { if (!busy) setConfirmDelete(false); }}>
       <Text style={ui.body}>{initial.name}{' ' + t('e seus dados serão excluídos permanentemente.')}</Text>
