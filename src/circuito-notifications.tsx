@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState, Linking, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
-import { api, errorMessage, type AppNotification, type PushAlertKind, type PushAlertRole } from './circuito-api';
-import { locale, t, type Language } from './circuito-language';
+import { api, errorMessage, type AppNotification, type OrganizerBookingRemoval, type PushAlertKind, type PushAlertRole } from './circuito-api';
+import { displayDate, locale, t, type Language } from './circuito-language';
 import { readPushAlerts, savePushAlerts } from './rating-push';
-import { CardList, NetworkState, useResource } from './circuito-ui';
-import { Button, color, Empty, ErrorText, Icon, styles as ui } from './ui';
+import { CardList, NetworkState, Panel, useResource } from './circuito-ui';
+import { Button, color, Empty, ErrorText, Icon, styles as ui, type IconName } from './ui';
 
 const pageSize = 25;
 const refreshInterval = 30_000;
@@ -55,13 +55,16 @@ export function NotificationBell({ count, onPress }: { count: number; onPress: (
 }
 
 const alertKinds: Record<PushAlertRole, PushAlertKind[]> = {
-  vendor: ['vendor_rating', 'application_approved'],
-  admin: ['application_received'],
+  vendor: ['vendor_rating', 'application_approved', 'market_date_canceled', 'organizer_booking_canceled'],
+  admin: ['application_received', 'vendor_booking_canceled'],
 };
 const alertLabels: Record<PushAlertKind, string> = {
   vendor_rating: 'Novas avaliações',
   application_approved: 'Inscrições aprovadas',
   application_received: 'Inscrições pendentes',
+  market_date_canceled: 'Datas de feiras canceladas',
+  vendor_booking_canceled: 'Cancelamentos de expositores',
+  organizer_booking_canceled: 'Remoções feitas por organizadores',
 };
 
 export function PushAlertSettings({ recipient, role, language }: { recipient: string; role: PushAlertRole; language: Language }) {
@@ -131,6 +134,40 @@ export function PushAlertSettings({ recipient, role, language }: { recipient: st
   </>;
 }
 
+function removalCopy(item: OrganizerBookingRemoval) {
+  return item.all_bookings
+    ? t('{0} removeu {1} de todas as próximas participações.', item.market_name, item.vendor_name)
+    : t('{0} removeu {1} da data de {2}.', item.market_name, item.vendor_name, displayDate(item.event_days[0]));
+}
+
+export function BookingRemovalDetails({ notice }: { notice: OrganizerBookingRemoval }) {
+  return <Panel>
+    <Text style={ui.body}>{removalCopy(notice)}</Text>
+    <Text accessibilityRole="header" style={ui.label}>{t('Datas afetadas')}</Text>
+    {notice.event_days.map(day => <Text key={day} style={ui.body}>{displayDate(day)}</Text>)}
+  </Panel>;
+}
+
+function notificationCopy(item: AppNotification): { title: string; message: string; icon: IconName } {
+  switch (item.kind) {
+    case 'vendor_rating':
+      return { title: t('Nova avaliação'), message: t('{0} recebeu uma avaliação de {1} de 5.', item.vendor_name, item.rating_stars), icon: 'star-outline' };
+    case 'application_received':
+      return { title: t('Nova inscrição'), message: t('{0} se inscreveu para uma vaga em {1}.', item.vendor_name, item.market_name), icon: 'storefront-outline' };
+    case 'application_approved':
+      return { title: t('Inscrição aprovada'), message: t('{0} aprovou a inscrição de {1}.', item.market_name, item.vendor_name), icon: 'check-circle-outline' };
+    case 'market_date_canceled':
+      return { title: t('Data da feira cancelada'), message: t('{0} cancelou a data de {1}.', item.market_name, displayDate(item.event_day)), icon: 'calendar-remove-outline' };
+    case 'vendor_booking_canceled':
+      return { title: t('Participação cancelada pelo expositor'),
+        message: t('{0} cancelou sua participação em {1} na data de {2}.', item.vendor_name, item.market_name, displayDate(item.event_day)),
+        icon: 'close-circle-outline' };
+    case 'organizer_booking_canceled':
+      return { title: t(item.all_bookings ? 'Todas as próximas participações removidas' : 'Participação removida pelo organizador'),
+        message: removalCopy(item), icon: 'close-circle-outline' };
+  }
+}
+
 export function NotificationInbox({ onOpen }: { onOpen: (item: AppNotification) => void }) {
   const [cursors, setCursors] = useState<string[]>([]);
   const before = cursors.at(-1) ?? null;
@@ -169,24 +206,23 @@ export function NotificationInbox({ onOpen }: { onOpen: (item: AppNotification) 
   return <>
     <NetworkState {...result} retry={result.reload} />
     {result.value?.length === 0 && <Empty icon="bell-outline" title={t('Nenhuma notificação')}
-      body={t('As novidades sobre inscrições, vagas e avaliações aparecerão aqui.')} />}
+      body={t('As novidades sobre inscrições, cancelamentos e avaliações aparecerão aqui.')} />}
     <ErrorText>{error}</ErrorText>
     <CardList>{items.map(item => {
-      const application = item.kind === 'application_received';
-      const rating = item.kind === 'vendor_rating';
-      const title = t(rating ? 'Nova avaliação' : application ? 'Nova inscrição' : 'Inscrição aprovada');
-      const message = rating ? t('{0} recebeu uma avaliação de {1} de 5.', item.vendor_name, item.rating_stars) : application
-        ? t('{0} se inscreveu para uma vaga em {1}.', item.vendor_name, item.market_name)
-        : t('{0} aprovou a inscrição de {1}.', item.market_name, item.vendor_name);
+      const { title, message, icon } = notificationCopy(item);
       return <Pressable key={item.id} accessibilityRole="button"
         accessibilityLabel={`${title}. ${message}${item.read ? '' : ' ' + t('Não lida') + '.'}`}
         disabled={busy} onPress={() => void open(item)}
         style={({ pressed }) => [styles.item, !item.read && styles.unread, pressed && ui.pressed]}>
-        <Icon name={rating ? 'star-outline' : application ? 'storefront-outline' : 'check-circle-outline'} size={22} />
+        <Icon name={icon} size={22} />
         <View style={styles.copy}>
           <Text style={ui.label}>{title}</Text>
           <Text style={ui.body}>{message}</Text>
-          {!rating && !!item.listing_title && <Text style={ui.small}>{item.listing_title}</Text>}
+          {item.kind === 'organizer_booking_canceled' && item.all_bookings && <Text style={ui.small}>
+            {item.event_days.slice(0, 3).map(displayDate).join(' · ')}
+            {item.event_days.length > 3 && ' · ' + t('Mais {0} datas', item.event_days.length - 3)}
+          </Text>}
+          {'listing_title' in item && !!item.listing_title && <Text style={ui.small}>{item.listing_title}</Text>}
           <Text style={ui.small}>{clock.format(new Date(item.created_at))}</Text>
         </View>
         {!item.read && <View style={styles.dot} />}

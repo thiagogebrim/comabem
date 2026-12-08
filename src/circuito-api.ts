@@ -20,20 +20,30 @@ export type VendorSubcategories = Partial<Record<Category, string[]>>;
 export type OpeningCategory = Category | 'any';
 export type Kind = 'market' | 'vendor';
 export type AccountRole = 'vendor' | 'admin' | 'consumer';
-export type PushAlertKind = 'application_received' | 'application_approved' | 'vendor_rating';
+type CancellationKind = 'market_date_canceled' | 'vendor_booking_canceled';
+export type PushAlertKind = 'application_received' | 'application_approved' | 'vendor_rating' | CancellationKind | 'organizer_booking_canceled';
 export type PushAlertRole = Extract<AccountRole, 'admin' | 'vendor'>;
+export type OrganizerBookingRemoval = {
+  kind: 'organizer_booking_canceled'; market_id: string; market_name: string; vendor_name: string;
+  event_days: string[]; all_bookings: boolean;
+};
 export type NotificationTarget = { kind: 'vendor_rating'; vendor_id: string } |
-  { kind: 'application_received' | 'application_approved'; market_id: string; listing_id: string };
+  { kind: 'application_received' | 'application_approved'; market_id: string; listing_id: string } |
+  { kind: CancellationKind; market_id: string; occurrence_id: string } | OrganizerBookingRemoval;
 export type AppNotification = {
-  id: string; vendor_name: string; created_at: string; read: boolean;
+  id: string; created_at: string; read: boolean;
 } & ({
-  kind: 'application_received' | 'application_approved'; market_id: string; market_name: string;
+  kind: 'application_received' | 'application_approved'; market_id: string; market_name: string; vendor_name: string;
   listing_id: string; listing_title: string | null;
-} | { kind: 'vendor_rating'; vendor_id: string; rating_stars: number });
+} | { kind: 'vendor_rating'; vendor_id: string; vendor_name: string; rating_stars: number }
+  | ({ market_id: string; market_name: string; occurrence_id: string; event_day: string } & (
+    { kind: 'market_date_canceled' } | { kind: 'vendor_booking_canceled'; vendor_name: string }
+  )) | OrganizerBookingRemoval);
 export type CircuitoAccount = Account & { language: Language };
 export type AccountProfile = { role: AccountRole | null; name: string | null; phone: string | null; city?: City | null; vendor_city?: City | null };
 export type Rating = { average: number | null; count: number; mine: number | null };
-type ReviewComment = { stars: number; comment: string; created_at: string };
+type ReviewComment = { id?: string; stars: number; comment: string | null; photo?: string | null; created_at: string; reported?: boolean };
+type ReviewPage = { items: ReviewComment[]; more: boolean; mineHasComment: boolean; mineHasPhoto?: boolean; mineContentRemoved?: boolean };
 export type Profile = {
   id: string; name: string; city: City; category: Category; description: string;
   categories?: Category[];
@@ -101,9 +111,10 @@ export type Participation = {
   note: string; decision_note: string; organizer: boolean; applicant: boolean; ended: boolean; canceled: boolean;
   contact_phone: string | null; fee_cents: number | null;
 };
-export type VisitFilters = { city?: City; point?: Point; regionId?: number; radius: number; day?: string; categories?: Category[] };
+export type VisitFilters = { city?: City; point?: Point; radius: number; day?: string; categories?: Category[] };
 export type ProfileDraft = {
   name: string; description: string; category: Category; city_id: number; phone: string; photos: string[];
+  df_region_id?: number | null;
   published: boolean; address?: string; lat?: number; lng?: number; owner_name?: string; product_descriptions?: string[]; hero_photos?: string[];
   avatar?: string | null; instagram?: string | null;
   categories?: Category[];
@@ -121,7 +132,7 @@ type DashboardQuery = {
   section: 'openings' | 'entries' | 'both';
   offset?: number; marketId?: string; status?: ParticipationFilter; openingId?: string;
   openingStatus?: 'open' | 'closed'; openingDay?: string; openingEnd?: string; cityId?: number;
-  category?: OpeningCategory; signal?: AbortSignal;
+  category?: OpeningCategory; dfRegionId?: number | null; signal?: AbortSignal;
 };
 type DashboardResponse = Omit<Dashboard, 'openings' | 'entries'> & {
   openings: Omit<Opening, 'market_profile'>[];
@@ -137,6 +148,7 @@ export type ModerationProfile = ModerationProfileRef & {
 };
 export type ModerationReport = { id: number; reason: string; profile: ModerationProfileRef };
 export type ReportAction = 'dismiss' | 'remove' | 'suspend';
+export type VendorReviewReport = { id: number; reason: string; vendor_name: string };
 
 const backendUrl = process.env.EXPO_PUBLIC_CIRCUITO_SUPABASE_URL;
 const backendKey = process.env.EXPO_PUBLIC_CIRCUITO_SUPABASE_PUBLISHABLE_KEY;
@@ -171,7 +183,7 @@ function vendorPreviewPhoto(vendor: Profile) {
 async function findGuestMarkets(filters: VisitFilters, offset: number) {
   const { markets } = await snapshot();
   const inDf = filters.city?.id === federalDistrictCityId && !filters.point;
-  const region = inDf ? dfRegion(filters.regionId) : undefined;
+  const region = inDf ? dfRegion(filters.city?.dfRegionId) : undefined;
   const center = filters.point ?? (inDf ? region?.point : filters.city ? cityCenter(filters.city) : undefined);
   const today = new Intl.DateTimeFormat('sv-SE', { timeZone: 'America/Sao_Paulo' }).format(new Date());
   const selected = filters.categories ?? [];
@@ -222,13 +234,22 @@ export const googleLoginEnabled = Platform.OS === 'web' || Platform.OS === 'andr
 export const bostonQaEnabled = Platform.OS === 'web' && process.env.EXPO_PUBLIC_CIRCUITO_BOSTON_QA === '1' &&
   /^http:\/\/(localhost|127\.0\.0\.1):56321\/?$/.test(backendUrl ?? '');
 
+async function notificationRpc<T>(operation: string, args: Record<string, unknown>, signal: AbortSignal) {
+  const legacy = { ...args, p_include_ratings: true };
+  try { return await rpc<T>(operation, { ...legacy, p_include_cancellations: true }, signal); }
+  catch (failure) {
+    if (!isMissingRpc(failure)) throw failure;
+    return rpc<T>(operation, legacy, signal);
+  }
+}
+
 export const api = {
-  notificationCount(signal: AbortSignal) { return rpc<number>('notification_count', { p_include_ratings: true }, signal); },
+  notificationCount(signal: AbortSignal) { return notificationRpc<number>('notification_count', {}, signal); },
   notifications(before: string | null, signal: AbortSignal) {
-    return rpc<AppNotification[]>('notifications', { p_before: before, p_include_ratings: true }, signal);
+    return notificationRpc<AppNotification[]>('notifications', { p_before: before }, signal);
   },
   readNotification(id: string, signal: AbortSignal) {
-    return rpc<void>('read_notification', { p_id: id, p_include_ratings: true }, signal);
+    return notificationRpc<void>('read_notification', { p_id: id }, signal);
   },
   pushAlertPreferences(device: string, recipient: string, role: PushAlertRole, signal?: AbortSignal) {
     return rpc<PushAlertKind[]>('push_alert_preferences', { p_device: device, p_recipient: recipient, p_role: role }, signal);
@@ -255,11 +276,21 @@ export const api = {
     await api.signInWithEmail(bostonQaCredentials.emails[role], bostonQaCredentials.password);
   },
   cancelSeries(series: string, vendor: string) { return rpc<void>('cancel_series', {p_series:series,p_vendor:vendor}); },
-  saveDefaultCity(city?: City) { return rpc<AccountProfile>('save_default_city', { p_city: city?.id ?? null }); },
+  saveDefaultCity(city?: City) {
+    const args = { p_city: city?.id ?? null };
+    return rpc<AccountProfile>('save_default_city', { ...args, p_df_region: city?.dfRegionId ?? null }).catch(failure => {
+      if (!isMissingRpc(failure) || city?.dfRegionId != null) throw failure;
+      return rpc<AccountProfile>('save_default_city', args);
+    });
+  },
   accountProfile(signal?: AbortSignal) { return rpc<AccountProfile>('account_profile', {}, signal); },
   async clearSession() { await client().auth.signOut({ scope: 'local' }); },
   saveAccountProfile(role: AccountRole, name: string, phone: string, city?: City) {
-    return rpc<AccountProfile>('save_account_profile', { p_role: role, p_name: name, p_phone: phone, p_city: city?.id ?? null });
+    const args = { p_role: role, p_name: name, p_phone: phone, p_city: city?.id ?? null };
+    return rpc<AccountProfile>('save_account_profile', { ...args, p_df_region: city?.dfRegionId ?? null }).catch(failure => {
+      if (!isMissingRpc(failure) || city?.dfRegionId != null) throw failure;
+      return rpc<AccountProfile>('save_account_profile', args);
+    });
   },
   async saveAccountLanguage(language: Language) {
     const { error } = await client().auth.updateUser({ data: { language } });
@@ -289,7 +320,7 @@ export const api = {
   async markets(filters: VisitFilters, offset = 0, signal?: AbortSignal) {
     if (guestPreview) return findGuestMarkets(filters, offset);
     const inDf = filters.city?.id === federalDistrictCityId && !filters.point;
-    const point = inDf ? dfRegion(filters.regionId)?.point : filters.point;
+    const point = inDf ? dfRegion(filters.city?.dfRegionId)?.point : filters.point;
     const args = { p_city: filters.city?.id ?? null, p_lat: point?.lat ?? null,
       p_lng: point?.lng ?? null, p_radius: filters.radius, p_day: filters.day || null,
       p_offset: offset };
@@ -471,29 +502,31 @@ export const api = {
     return rpc<void>('remove_market_vendor', { p_date: date, p_vendor: vendor, p_all: all });
   },
   async dashboard({ section, offset = 0, marketId, status, openingId, openingStatus = 'open',
-    openingDay, openingEnd, cityId, category, signal }: DashboardQuery): Promise<Dashboard> {
+    openingDay, openingEnd, cityId, category, dfRegionId, signal }: DashboardQuery): Promise<Dashboard> {
     const filters = { p_offset: offset, p_market: marketId ?? null,
       p_entry_status: status ?? null, p_opening: openingId ?? null, p_opening_status: openingStatus,
       p_opening_day: openingDay || null, p_opening_end: openingEnd || null, p_city: cityId ?? null };
     try {
       const { openings, entries, market_profiles, vendor_profiles, ...permissions } =
-        await rpc<DashboardResponse>('participation_dashboard', { ...filters, p_category: category ?? null, p_section: section }, signal);
+        await rpc<DashboardResponse>('participation_dashboard', { ...filters, p_category: category ?? null, p_section: section,
+          ...(dfRegionId != null ? { p_df_region: dfRegionId } : {}) }, signal);
       return {
         ...permissions,
         openings: openings.map(item => ({ ...item, market_profile: market_profiles[item.market_id] })),
         entries: entries.map(item => ({ ...item, vendor_profile: vendor_profiles[item.vendor_id] })),
       };
     } catch (failure) {
-      if (!isMissingRpc(failure)) throw failure;
+      if (!isMissingRpc(failure) || dfRegionId != null) throw failure;
       // Support an app rollout while an older backend still serves the previous RPCs.
       return rpc<Dashboard>(category ? 'category_dashboard' : 'dashboard',
         { ...filters, ...(category ? { p_category: category } : {}) }, signal);
     }
   },
-  async listingMarkets(signal?: AbortSignal, cityId?: number): Promise<ListingMarket[]> {
-    try { return await rpc<ListingMarket[]>('listing_market_options', { p_city: cityId ?? null }, signal); }
+  async listingMarkets(signal?: AbortSignal, cityId?: number, dfRegionId?: number | null): Promise<ListingMarket[]> {
+    try { return await rpc<ListingMarket[]>('listing_market_options', { p_city: cityId ?? null,
+      ...(dfRegionId != null ? { p_df_region: dfRegionId } : {}) }, signal); }
     catch (failure) {
-      if (!isMissingRpc(failure)) throw failure;
+      if (!isMissingRpc(failure) || dfRegionId != null) throw failure;
       const options = await rpc<ListingMarket[]>('listing_markets', {}, signal);
       return cityId == null ? options : options.filter(item => item.city_id === cityId);
     }
@@ -507,13 +540,34 @@ export const api = {
   decide(id: string, action: 'confirm' | 'decline' | 'withdraw', note: string) {
     return rpc<void>('participation_decide', { p_id: id, p_action: action, p_note: note });
   },
-  rate(kind: Kind, id: string, stars: number, comment: string) {
-    return rpc<void>('rate', { p_kind: kind, p_target: id, p_stars: stars, p_comment: comment });
+  rate(kind: Kind, id: string, stars: number, comment: string, photo: string | null) {
+    return rpc<void>('rate', { p_kind: kind, p_target: id, p_stars: stars, p_comment: comment,
+      ...(photo !== null ? { p_photo: photo } : {}) });
   },
-  reviewComments(kind: Kind, id: string, offset: number, signal?: AbortSignal) {
-    if (guestPreview) return Promise.resolve({ items: [] as ReviewComment[], more: false, mineHasComment: false });
-    return rpc<{ items: ReviewComment[]; more: boolean; mineHasComment: boolean }>('review_comments',
-      { p_kind: kind, p_target: id, p_offset: offset }, signal);
+  async reviewComments(kind: Kind, id: string, offset: number, signal?: AbortSignal): Promise<ReviewPage> {
+    if (guestPreview) return { items: [], more: false, mineHasComment: false };
+    const args = { p_kind: kind, p_target: id, p_offset: offset };
+    try { return await rpc<ReviewPage>('review_comments', { ...args, p_include_photos: true }, signal); }
+    catch (failure) {
+      if (!isMissingRpc(failure)) throw failure;
+      return rpc<ReviewPage>('review_comments', args, signal);
+    }
+  },
+  reportVendorReview(id: string, reason: string) {
+    return rpc<void>('report_vendor_review', { p_review: id, p_reason: reason });
+  },
+  async vendorReviewReports(signal: AbortSignal) {
+    try { return await rpc<VendorReviewReport[]>('vendor_review_reports', {}, signal); }
+    catch (failure) {
+      if (!isMissingRpc(failure)) throw failure;
+      return [];
+    }
+  },
+  vendorReviewReport(id: number, signal: AbortSignal) {
+    return rpc<Pick<ReviewComment, 'comment' | 'photo' | 'stars'>>('vendor_review_report', { p_id: id }, signal);
+  },
+  resolveVendorReviewReport(id: number, action: 'dismiss' | 'remove') {
+    return rpc<void>('resolve_vendor_review_report', { p_id: id, p_action: action });
   },
   report(kind: Kind, id: string, reason: string) {
     return rpc<void>('report', { p_kind: kind, p_target: id, p_reason: reason });
@@ -578,6 +632,9 @@ export function errorMessage(error: unknown) {
     own_rating: 'Você não pode avaliar o próprio cadastro.',
     rating_exists: 'Você já avaliou este perfil.',
     invalid_review_comment: 'O comentário pode ter até 600 caracteres.',
+    invalid_review_photo: 'Não foi possível preparar a foto da avaliação. Escolha outra imagem.',
+    invalid_review_report_reason: 'Informe um motivo de 5 a 600 caracteres.',
+    review_unavailable: 'Esta avaliação não está mais disponível para denúncia.',
     invalid_vendor_subcategories: 'Use até 12 subcategorias de até 40 caracteres por categoria.',
     invalid_photos: 'Escolha até três fotos válidas.',
     invalid_instagram: 'Informe um nome de usuário válido do Instagram.',

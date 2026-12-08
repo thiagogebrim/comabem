@@ -12,7 +12,8 @@ function geocoder(fetch) {
   const exports = {};
   runInNewContext(compiled, { exports, URL, fetch, process: { env: {} }, require: name => {
     if (name === './locations') return { localCities: (state, country) => country === 'US' ? (state === 'MA' ? [boston] : []) : state === 'GO' ? [city] : [] };
-    if (name === './model') return { cityCountry: value => value?.country ?? 'BR', normalizeSearch: text => text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim() };
+    if (name === './model') return { cityCountry: value => value?.country ?? 'BR', cityDisplayName: value => value.name,
+      normalizeSearch: text => text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim() };
     throw new Error(name);
   } });
   return exports;

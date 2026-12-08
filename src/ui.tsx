@@ -52,16 +52,18 @@ export function Icon({ name, size = 22, tint = color.green }: { name: IconName; 
 }
 
 export function Button({ children, onPress, icon, social, variant = 'primary', disabled = false, busy = false, incomplete = false, style }:
-  { children: ReactNode; onPress: () => void; icon?: IconName; social?: Social; variant?: 'primary' | 'secondary' | 'danger';
+  { children: ReactNode; onPress: () => void; icon?: IconName; social?: Social; variant?: 'primary' | 'secondary' | 'soft' | 'danger';
     disabled?: boolean; busy?: boolean; incomplete?: boolean; style?: StyleProp<ViewStyle> }) {
   const primary = variant === 'primary';
   const brand = social ? socialStyles[social] : undefined;
-  const tint = incomplete || primary ? color.white : brand?.ink ?? (variant === 'danger' ? color.danger : color.green);
+  const variantTint = { primary: color.white, secondary: color.green, soft: '#A93813', danger: color.danger }[variant];
+  const tint = incomplete || primary ? color.white : brand?.ink ?? variantTint;
   const buttonIcon = brand?.icon ?? icon;
   return (
     <Pressable accessibilityRole="button" accessibilityState={{ disabled: disabled || busy, busy }}
       disabled={disabled || busy} onPress={onPress}
       style={({ pressed }) => [styles.button, variant === 'secondary' && styles.secondaryButton,
+        variant === 'soft' && { backgroundColor: color.light, borderColor: color.light },
         variant === 'danger' && styles.dangerButton, primary && styles.primary, brand && {
         backgroundColor: primary ? brand.ink : brand.surface,
         borderColor: primary ? brand.ink : brand.surface,

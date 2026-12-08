@@ -652,19 +652,24 @@ test('Circuito enforces dates, participation privacy, capacity and ratings', asy
   const planaltina = [-15.61819, -47.65557];
   const sobradinho = [-15.65005, -47.78484];
   const locations = [
-    ['Feira Planaltina DF', df, ...planaltina],
-    ['Feira Sobradinho DF', df, ...sobradinho],
-    ['Feira DF sem ponto', df, null, null],
-    ['Feira Planaltina GO', 5217609, -15.4528, -47.6147],
+    ['Feira Planaltina DF', df, ...planaltina, 6],
+    ['Feira Sobradinho DF', df, ...sobradinho, 5],
+    ['Feira DF sem ponto', df, null, null, null],
+    ['Feira Planaltina GO', 5217609, -15.4528, -47.6147, null],
   ];
   const dfMarkets = [];
-  for (const [name, city_id, lat, lng] of locations) {
-    const id = await profile('market', { ...marketFields, name, city_id, lat, lng, avatar: cover, hero_photos: [] });
-    await dateEdit(id, null, days.start);
+  for (const [name, city_id, lat, lng, df_region_id] of locations) {
+    const id = await profile('market', { ...marketFields, name, city_id, lat, lng, df_region_id, avatar: cover, hero_photos: [] });
+    const occurrence = await dateEdit(id, null, days.start);
+    if (df_region_id) await vacancy(occurrence);
     dfMarkets.push(id);
   }
+  assert.equal((await marketManagement(dfMarkets[0], true)).city.dfRegionId, 6);
+  const regionalOptions = region => value('select public.circuito_listing_market_options($1,$2) value', [df, region]);
+  assert.deepEqual((await regionalOptions(5)).map(item => item.id), [dfMarkets[1]]);
   await as();
   const districtResults = await value('select public.circuito_markets_for_city(null,$1) value', [df]);
+  assert.equal((await marketPage(dfMarkets[1])).city.dfRegionId, 5);
   assert.deepEqual(new Set(districtResults.map(item => item.id)), new Set(dfMarkets.slice(0, 3)));
   assert.ok(districtResults.every(item => item.cover === marketPhoto));
   assert.equal(districtResults.find(item => item.id === dfMarkets[2]).pin_lat, null);
@@ -684,6 +689,9 @@ test('Circuito enforces dates, participation privacy, capacity and ratings', asy
   const avatarOnlyMarket = await profile('market', { ...marketFields, name: 'Feira sem banner',
     avatar: cover, hero_photos: [], photos: [] });
   await as(firstVendor);
+  assert.deepEqual((await regionalOptions(6)).map(item => item.id), [dfMarkets[0]]);
+  const regionOpenings = await value("select public.circuito_participation_dashboard(0,null,null,null,'open',null,null,$1,null,'openings',$2) value", [df, 6]);
+  assert.deepEqual(regionOpenings.openings.map(item => item.market_id), [dfMarkets[0]]);
   assert.deepEqual(await marketBanners([bostonMarket, dfMarkets[0], bostonMarket, avatarOnlyMarket]), {
     [bostonMarket]: marketPhoto, [dfMarkets[0]]: marketPhoto, [avatarOnlyMarket]: null,
   });
@@ -865,8 +873,10 @@ test('Circuito enforces dates, participation privacy, capacity and ratings', asy
   await as(owner);
   assert.deepEqual(await alertPreferences(organizerDevice, owner, 'admin'), ['application_received']);
   const alertDays = await value('select array[($1::date+21)::text,($1::date+22)::text] value', [days.start]);
-  const alertsOpening = await vacancy(await dateEdit(market, null, alertDays[0]));
-  const mutedOpening = await vacancy(await dateEdit(market, null, alertDays[1]));
+  const bookingDate = await dateEdit(market, null, alertDays[0]);
+  const canceledMarketDate = await dateEdit(market, null, alertDays[1]);
+  const alertsOpening = await vacancy(bookingDate);
+  const mutedOpening = await vacancy(canceledMarketDate);
 
   await as(secondVendor);
   await assert.rejects(alertPreferences(organizerDevice, owner, 'vendor'), /invalid_selection/);
@@ -904,6 +914,122 @@ test('Circuito enforces dates, participation privacy, capacity and ratings', asy
   assert.deepEqual(new Set(applicationPushes.map(JSON.stringify)), new Set([
     [pendingAlert.id, 'application-received', organizerToken], [acceptedAlert.id, 'application-approved', token],
   ].map(JSON.stringify)));
+
+  const cancellationNotices = () => value('select public.circuito_notifications(true,true,null) value');
+  const cancellationUnread = () => value('select public.circuito_notification_count(true,true) value');
+  const cancelBooking = () => value('select public.circuito_cancel_vendor_date($1,$2) value', [bookingDate, vendorB]);
+  await as(owner);
+  await configureAlerts(organizerDevice, owner, 'admin', ['vendor_booking_canceled'], organizerToken);
+  const secondCanceledOpening = await vacancy(canceledMarketDate, 'any');
+  await as(firstVendor);
+  await send([secondCanceledOpening], vendorA, false);
+  await as(owner);
+  const confirmedAtCanceledMarket = (await dashboard(market)).entries.find(item => item.opening_id === secondCanceledOpening);
+  await decide(confirmedAtCanceledMarket.id, 'confirm');
+  await as(secondVendor);
+  await configureAlerts(pushDevice, secondVendor, 'vendor', ['market_date_canceled'], token);
+  await cancelBooking();
+  await assert.rejects(cancelBooking(), /participation_unavailable/);
+  assert.ok(!(await cancellationNotices()).some(item => item.occurrence_id === bookingDate));
+
+  await as(owner);
+  const bookingNotices = (await cancellationNotices()).filter(item => item.occurrence_id === bookingDate);
+  assert.equal(bookingNotices.length, 1);
+  const bookingNotice = bookingNotices[0];
+  assert.equal(bookingNotice.kind, 'vendor_booking_canceled');
+  assert.equal(bookingNotice.vendor_id, vendorB);
+  assert.equal(bookingNotice.event_day, alertDays[0]);
+  assert.equal(bookingNotice.market_id, market);
+  assert.ok(!(await allNotices()).some(item => item.id === bookingNotice.id));
+  const beforeReading = await cancellationUnread();
+  await value('select public.circuito_read_notification($1,true,true)', [bookingNotice.id]);
+  assert.equal(await cancellationUnread(), beforeReading - 1);
+
+  await dateEdit(market, canceledMarketDate, alertDays[1], true);
+  await dateEdit(market, canceledMarketDate, alertDays[1], true);
+  assert.ok(!(await cancellationNotices()).some(item => item.occurrence_id === canceledMarketDate));
+  await as(secondVendor);
+  assert.equal(await openAlert(bookingNotice.id), null);
+  const dateNotices = (await cancellationNotices()).filter(item => item.occurrence_id === canceledMarketDate);
+  assert.equal(dateNotices.length, 1);
+  const dateNotice = dateNotices[0];
+  assert.equal(dateNotice.kind, 'market_date_canceled');
+  assert.equal(dateNotice.event_day, alertDays[1]);
+  assert.equal(dateNotice.market_id, market);
+  assert.deepEqual(await openAlert(dateNotice.id), {
+    kind: 'market_date_canceled', market_id: market, occurrence_id: canceledMarketDate, vendor_id: null, listing_id: null,
+  });
+  await as(firstVendor);
+  assert.equal(await openAlert(dateNotice.id), null);
+  const confirmedVendorNotices = (await cancellationNotices()).filter(item => item.occurrence_id === canceledMarketDate);
+  assert.equal(confirmedVendorNotices.length, 1);
+  assert.equal(confirmedVendorNotices[0].kind, 'market_date_canceled');
+  await db.exec('reset role; select circuito.dispatch_vendor_rating_push()');
+  const cancellationPushes = (await db.query("select body from net.requests where body->'data'->>'type' in ('market_date_canceled','vendor_booking_canceled')"))
+    .rows.map(({ body }) => [body.data.id, body.channelId, body.to, body.title]);
+  assert.deepEqual(new Set(cancellationPushes.map(JSON.stringify)), new Set([
+    [bookingNotice.id, 'vendor-booking-canceled', organizerToken, 'Vendor booking canceled'],
+    [dateNotice.id, 'market-date-canceled', token, 'Market date canceled'],
+  ].map(JSON.stringify)));
+
+  const removalDates = await value('select array[($1::date+40)::text,($1::date+41)::text,($1::date+42)::text] value', [days.start]);
+  const removeVendor = (date, all) => value('select public.circuito_remove_market_vendor($1,$2,$3) value', [date, vendorB, all]);
+  const removalNotices = async () => (await cancellationNotices()).filter(item => item.kind === 'organizer_booking_canceled'
+    && item.event_days.some(day => removalDates.includes(day)));
+
+  const removalOccurrences = [];
+  for (const day of removalDates) {
+    await as(owner);
+    const occurrence = await dateEdit(market, null, day);
+    const opening = await vacancy(occurrence);
+    removalOccurrences.push(occurrence);
+    await as(secondVendor);
+    await send([opening], vendorB, false);
+    await as(owner);
+    const application = (await dashboard(market)).entries.find(item => item.opening_id === opening);
+    await decide(application.id, 'confirm');
+  }
+  await as(secondVendor);
+  await configureAlerts(pushDevice, secondVendor, 'vendor', ['market_date_canceled', 'organizer_booking_canceled'], token);
+  await assert.rejects(removeVendor(removalOccurrences[0], false), /role_required/);
+  await as(owner);
+  await removeVendor(removalOccurrences[0], false);
+  await assert.rejects(removeVendor(removalOccurrences[0], false), /participation_unavailable/);
+  await removeVendor(removalOccurrences[1], true);
+  await assert.rejects(removeVendor(removalOccurrences[1], true), /participation_unavailable/);
+  assert.deepEqual(await removalNotices(), []);
+
+  await as(secondVendor);
+  const removedBookings = await removalNotices();
+  assert.equal(removedBookings.length, 2);
+  const allRemoved = removedBookings.find(item => item.all_bookings);
+  const oneRemoved = removedBookings.find(item => !item.all_bookings);
+  assert.deepEqual(oneRemoved.event_days, removalDates.slice(0, 1));
+  assert.deepEqual(allRemoved.event_days, removalDates.slice(1));
+  assert.equal(allRemoved.vendor_id, vendorB);
+  assert.ok(!(await allNotices()).some(item => item.id === allRemoved.id));
+  const openedRemoval = await openAlert(allRemoved.id);
+  assert.equal(openedRemoval.market_id, market);
+  assert.equal(openedRemoval.all_bookings, true);
+  assert.deepEqual(openedRemoval.event_days, removalDates.slice(1));
+  await as(firstVendor);
+  assert.equal(await openAlert(allRemoved.id), null);
+  await db.exec('reset role; select circuito.dispatch_vendor_rating_push()');
+  const removalPushes = (await db.query("select body from net.requests where body->'data'->>'type'='organizer_booking_canceled'"))
+    .rows.map(({ body }) => body);
+  assert.equal(removalPushes.length, 2);
+  const formatPushDate = iso => {
+    const [year, month, day] = iso.split('-');
+    return [month, day, year].join('/');
+  };
+  const singlePush = removalPushes.find(body => body.data.id === oneRemoved.id);
+  assert.equal(singlePush.title, 'Booking removed by organizer');
+  assert.equal(singlePush.body, formatPushDate(removalDates[0]));
+  const bulkPush = removalPushes.find(body => body.data.id === allRemoved.id);
+  assert.equal(bulkPush.to, token);
+  assert.equal(bulkPush.channelId, 'organizer-booking-canceled');
+  assert.equal(bulkPush.title, 'All upcoming bookings removed');
+  assert.equal(bulkPush.body, removalDates.slice(1).map(formatPushDate).join(', '));
   await as(secondVendor);
 
   const vendorDraft = { name: 'Café da Praça', categories: ['food','retail'],
@@ -938,6 +1064,65 @@ test('Circuito enforces dates, participation privacy, capacity and ratings', asy
   assert.ok(mutedRating);
   await db.exec('reset role');
   assert.equal(await value('select count(*)::integer value from circuito.push_deliveries where notification_id=$1', [mutedRating.id]), 0);
+
+  const rateWithPhoto = (kind, id, stars, comment, photo) =>
+    value('select public.circuito_rate($1,$2,$3,$4,$5) value', [kind, id, stars, comment, photo]);
+  const photoReviews = (kind, id) => value('select public.circuito_review_comments($1,$2,0,true) value', [kind, id]);
+  const reportReview = (id, reason = 'Conteúdo inadequado') => value('select public.circuito_report_vendor_review($1,$2)', [id, reason]);
+  const reviewReports = () => value('select public.circuito_vendor_review_reports() value');
+  const reviewReportDetails = id => value('select public.circuito_vendor_review_report($1) value', [id]);
+  const resolveReviewReport = (id, action) => value('select public.circuito_resolve_vendor_review_report($1,$2)', [id, action]);
+
+  await as(owner);
+  await assert.rejects(rateWithPhoto('vendor', vendorB, 4, '', 'not-a-jpeg'), /invalid_review_photo/);
+  await assert.rejects(rateWithPhoto('vendor', vendorB, 4, '', 'A'.repeat(98308)), /invalid_review_photo/);
+  await rateWithPhoto('vendor', vendorB, 4, '', marketPhoto);
+  const withComment = (await photoReviews('vendor', vendorB)).items.find(item => item.comment === 'Ótimo café.');
+  assert.equal(withComment.photo, marketPhoto);
+  assert.equal((await photoReviews('vendor', vendorB)).mineHasPhoto, true);
+  assert.ok(!Object.hasOwn(withComment, 'reviewer'));
+  await assert.rejects(rateWithPhoto('vendor', vendorB, 4, '', marketPhoto), /rating_exists/);
+
+  await as(firstVendor);
+  await rateWithPhoto('vendor', vendorB, 5, '', marketPhoto);
+  const photoOnly = (await photoReviews('vendor', vendorB)).items.find(item => item.stars === 5);
+  assert.equal(photoOnly.photo, marketPhoto);
+  assert.equal(photoOnly.comment, null);
+  await assert.rejects(reportReview(withComment.id), /review_unavailable/);
+  await assert.rejects(reviewReports(), /moderator_required/);
+
+  await as(outsider);
+  await rateWithPhoto('market', market, 4, '', marketPhoto);
+  const marketReview = (await photoReviews('market', market)).items.find(item => item.comment === 'Ótima feira.');
+  assert.equal(marketReview.photo, marketPhoto);
+
+  await as(secondVendor);
+  const ratingBeforeModeration = (await vendorDetails(vendorB)).rating;
+  await assert.rejects(reportReview(withComment.id, 'x'), /invalid_review_report_reason/);
+  await reportReview(withComment.id);
+  await reportReview(withComment.id, 'Denúncia duplicada');
+  await reportReview(photoOnly.id, 'Verificar a foto');
+  assert.ok((await photoReviews('vendor', vendorB)).items.find(item => item.id === withComment.id).reported);
+  await assert.rejects(reportReview(marketReview.id), /review_unavailable/);
+
+  await as(moderator);
+  const queuedReviewReports = await reviewReports();
+  assert.equal(queuedReviewReports.length, 2);
+  const removeReview = queuedReviewReports.find(item => item.reason === 'Conteúdo inadequado');
+  const dismissReview = queuedReviewReports.find(item => item.reason === 'Verificar a foto');
+  assert.deepEqual(await reviewReportDetails(removeReview.id), { comment: 'Ótimo café.', photo: marketPhoto, stars: 4 });
+  await resolveReviewReport(removeReview.id, 'remove');
+  await resolveReviewReport(dismissReview.id, 'dismiss');
+  assert.deepEqual(await reviewReports(), []);
+
+  await as(secondVendor);
+  assert.deepEqual((await vendorDetails(vendorB)).rating, ratingBeforeModeration);
+  assert.ok(!(await photoReviews('vendor', vendorB)).items.some(item => item.id === withComment.id));
+  assert.ok(!(await reviewComments('vendor', vendorB)).items.some(item => item.comment === 'Ótimo café.'));
+  assert.equal((await photoReviews('vendor', vendorB)).items.find(item => item.id === photoOnly.id).photo, marketPhoto);
+  await as(owner);
+  assert.equal((await photoReviews('vendor', vendorB)).mineContentRemoved, true);
+  await assert.rejects(rateWithComment('vendor', vendorB, 4, 'Comentário reenviado'), /rating_exists/);
 
   await as(outsider);
   await value("select public.circuito_report('market',$1,'Denúncia para revisão') value", [market]);
@@ -976,6 +1161,18 @@ test('Circuito enforces dates, participation privacy, capacity and ratings', asy
   await value("select public.circuito_review_profile('market',$1,$2,true) value", [market, correction.review_ticket]);
   await as(outsider);
   assert.equal((await marketDetails(market)).published, true);
+  await as(owner);
+  const savedDfDefault = await value('select public.circuito_save_default_city($1,$2) value', [df, 36]);
+  assert.equal(savedDfDefault.city.dfRegionId, 36);
+  await value('select public.circuito_save_default_city($1) value', [boston]);
+  assert.equal((await value('select public.circuito_account_profile() value')).city.dfRegionId, undefined);
+  await as(firstVendor);
+  const dfAccount = await value("select public.circuito_save_account_profile('vendor','Expositor DF','5561991234567',$1,$2) value", [df, 37]);
+  assert.equal(dfAccount.city.dfRegionId, 37);
+  const regionalVendor = await profile('vendor', { name: 'Expositor de Ponte Alta', city_id: df, df_region_id: 37 });
+  assert.equal((await vendorDetails(regionalVendor)).city.dfRegionId, 37);
+  assert.equal((await vendorPage(regionalVendor)).city.dfRegionId, 37);
+  await as(outsider);
   await value("select public.circuito_report('market',$1,'Denúncia para suspensão') value", [market]);
   await as(moderator);
   const suspension = (await value('select public.circuito_moderation_queue() value')).reports

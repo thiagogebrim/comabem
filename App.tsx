@@ -1,7 +1,7 @@
 import { defaultMarketRadius, getLanguage, loadLanguagePreference, saveLanguagePreference, setLanguage, t, useLanguage, type Language } from './src/circuito-language';
 import { DefaultCityContext } from './src/circuito-preferences';
 import { PageScrollContext } from './src/discovery-covers';
-import { NotificationBell, NotificationInbox, PushAlertSettings, useNotificationCount } from './src/circuito-notifications';
+import { BookingRemovalDetails, NotificationBell, NotificationInbox, PushAlertSettings, useNotificationCount } from './src/circuito-notifications';
 import { disconnectPushAlerts, observeNotificationPush, notificationPushAvailable } from './src/rating-push';
 import HeaderBackdrop from './src/header-backdrop';
 import { MapScrollView } from './src/map-gestures';
@@ -12,21 +12,21 @@ import { Activity, useCallback, useEffect, useLayoutEffect, useMemo, useRef, use
 
 import { ActivityIndicator, BackHandler, Image, Keyboard, Platform, Pressable, ScrollView, StyleSheet, Text, type TextInput, View } from 'react-native';
 import Animated, {
-  Easing, Extrapolation, interpolate, ReduceMotion, useAnimatedReaction, useAnimatedScrollHandler, useAnimatedStyle,
+  cubicBezier, Easing, Extrapolation, interpolate, ReduceMotion, useAnimatedReaction, useAnimatedScrollHandler, useAnimatedStyle,
   useDerivedValue, useReducedMotion, useSharedValue, withTiming, type SharedValue,
 } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
 
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 
-import { api, bostonQaEnabled, configured, errorMessage, googleLoginEnabled, guestPreview, type AccountRole, type CircuitoAccount, type Kind, type Market, type MarketDate, type NotificationTarget, type Opening, type OpeningCategory, type Profile, type VisitFilters } from './src/circuito-api';
+import { api, bostonQaEnabled, configured, errorMessage, googleLoginEnabled, guestPreview, type AccountRole, type CircuitoAccount, type Kind, type Market, type MarketDate, type NotificationTarget, type Opening, type OpeningCategory, type OrganizerBookingRemoval, type Profile, type VisitFilters } from './src/circuito-api';
 import { AppleSignInButton } from './src/apple-sign-in';
 import { bostonQaCredentials, type BostonQaRole } from './src/boston-qa';
 import { AccountSafety } from './src/circuito-moderation';
 
 import { OrganizerUpcoming, RoleDashboard, VendorUpcoming, type DashboardSection } from './src/circuito-dashboard';
 
-import { Explore, EntityDetail, ExistingProfileEditor, MyBusinesses, MyMarkets, ProfileEditor, ScheduleEditor, VendorAgenda, type AgendaSelection, type ManageMarket, type RosterFilter, type RosterSection } from './src/circuito-markets';
+import { Explore, EntityDetail, ExistingProfileEditor, MyBusinesses, MyMarkets, ProfileEditor, ScheduleEditor, VendorAgenda, VendorConfiguration, type AgendaSelection, type ManageMarket, type RosterFilter, type RosterSection } from './src/circuito-markets';
 
 import { readDevicePoint } from './src/circuito-location';
 import { cityAtDevicePoint } from './src/locations';
@@ -41,15 +41,18 @@ import { Button, color, Empty, ErrorText, Field, Icon, layout, SectionHeading, S
 
 type Tab = 'dashboard' | 'explore' | 'markets' | 'account' | 'calendar' | 'ads';
 type RosterPage = { type: 'roster'; kind: 'market'; id: string; section: RosterSection; filter?: RosterFilter };
+type PublishedProfilePage = { type: 'profilePublished'; kind: Kind; id: string };
 type Navigation = { tab: Tab; stacks: Partial<Record<Tab, Page[]>> };
 
 type Page =
 
-  | { type: 'detail'; kind: Kind; id: string; dateId?: string; initialTab?: 'reviews' }
+  | { type: 'detail'; kind: Kind; id: string; dateId?: string; initialTab?: 'dates' | 'reviews' }
 
   | RosterPage
 
   | { type: 'profile'; kind: Kind; profile?: Profile; profileId?: string }
+  | PublishedProfilePage
+  | { type: 'vendorConfiguration'; id: string }
 
   | { type: 'schedule' | 'date'; market: Market; date?: MarketDate }
 
@@ -57,6 +60,7 @@ type Page =
 
   | { type: 'participations'; marketId: string; section: 'openings' | 'entries'; listingId?: string; listingDay?: string }
   | { type: 'listingApplication'; opening: Opening }
+  | { type: 'bookingRemoval'; notice: OrganizerBookingRemoval }
   | { type: 'businesses' | 'language' | 'notifications' | 'pushAlerts' };
 
 const tabs: { id: Tab; label: string; icon: IconName; role?: AccountRole }[] = [
@@ -98,10 +102,12 @@ function currentPageTitle(tab: Tab, page: Page | undefined, role: AccountRole | 
   switch (page.type) {
     case 'detail': return page.kind === 'market' ? t('Feira') : t('Perfil do expositor');
     case 'roster':
-      return { overview: t('Gerenciar feira'), summary: t('Resumo'), dates: t('Datas da feira'), exhibitors: t('Expositores') }[page.section];
+      return { overview: t('Gerenciar feira'), summary: t('Resumo'), dates: t('Gerenciar datas'), exhibitors: t('Expositores') }[page.section];
     case 'profile':
-      if (page.kind === 'market') return page.profile || page.profileId ? t('Editar feira') : t('Cadastrar feira');
-      return page.profile || page.profileId ? t('Editar expositor') : t('Cadastrar expositor');
+      if (page.profile || page.profileId) return t('Editar perfil');
+      return t(page.kind === 'market' ? 'Cadastrar feira' : 'Cadastrar expositor');
+    case 'profilePublished': return t(page.kind === 'market' ? 'Feira publicada!' : 'Perfil do expositor');
+    case 'vendorConfiguration': return t('Configurar expositor');
     case 'schedule': return t('Agenda semanal');
     case 'date': return page.date ? t('Editar data da feira') : t('Nova data da feira');
     case 'opening': return page.opening ? t('Editar vaga') : t('Criar vaga para expositor');
@@ -110,6 +116,7 @@ function currentPageTitle(tab: Tab, page: Page | undefined, role: AccountRole | 
     case 'businesses': return t('Meus negócios');
     case 'language': return t('Idioma');
     case 'notifications': return t('Notificações');
+    case 'bookingRemoval': return t(page.notice.all_bookings ? 'Todas as próximas participações removidas' : 'Participação removida pelo organizador');
     case 'pushAlerts': return t('Configurar alertas');
   }
 }
@@ -190,12 +197,13 @@ function ComaBem() {
   const { tab, stacks } = navigation;
   const stack = stacks[tab] ?? [];
   const page = stack.at(-1);
-  const registeringProfile = page?.type === 'profile' && !page.profile && !page.profileId;
+  const editingProfile = page?.type === 'profile';
   const applyingToListing = page?.type === 'listingApplication';
+  const celebratingPublication = page?.type === 'profilePublished';
 
   const needsRole = !!account && !role;
   const showHeader = configured && ready && !needsRole;
-  const showNavigation = showHeader && !isEditingPage(page);
+  const showNavigation = showHeader && !isEditingPage(page) && !celebratingPublication;
   const [androidKeyboardVisible, setAndroidKeyboardVisible] = useState(false);
   useEffect(() => {
     if (Platform.OS !== 'android') return;
@@ -223,7 +231,7 @@ function ComaBem() {
 
       const point = await readDevicePoint();
 
-      if (request === locationRequest.current) setFilters(current => ({ ...current, city: cityAtDevicePoint(point), regionId: undefined, point }));
+      if (request === locationRequest.current) setFilters(current => ({ ...current, city: cityAtDevicePoint(point), point }));
 
     } catch (failure) {
 
@@ -243,7 +251,7 @@ function ComaBem() {
 
   }, [exploreVisible, role, locate, filters.city]);
 
-  function chooseCity(city?: City, regionId?: number) {
+  function chooseCity(city?: City) {
 
     ++locationRequest.current;
 
@@ -251,7 +259,7 @@ function ComaBem() {
 
     setLocationError('');
 
-    setFilters(current => ({ ...current, city, regionId, point: undefined }));
+    setFilters(current => ({ ...current, city, point: undefined }));
 
   }
 
@@ -389,32 +397,53 @@ function ComaBem() {
   }, []);
   const back = useCallback(() => setStack(values => values.slice(0, -1)), [setStack]);
   const scrollToTop = useCallback(() => activeScrollReset.current?.(), []);
+  const finishProfilePublication = useCallback((publication: PublishedProfilePage) => {
+    const { id, kind } = publication;
+    const destination: Page = kind === 'market'
+      ? { type: 'roster', kind, id, section: 'overview' }
+      : { type: 'detail', kind, id };
+    setStack(pages => pages.at(-1) === publication ? [...pages.slice(0, -1), destination] : pages);
+  }, [setStack]);
 
   useEffect(() => {
 
-    if (!stack.length || registeringProfile || applyingToListing) return;
+    if (!stack.length || editingProfile || applyingToListing) return;
 
-    const listener = BackHandler.addEventListener('hardwareBackPress', () => { back(); return true; });
+    const listener = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (!celebratingPublication) back();
+      return true;
+    });
 
     return () => listener.remove();
 
-  }, [back, stack.length, registeringProfile, applyingToListing]);
+  }, [back, stack.length, editingProfile, applyingToListing, celebratingPublication]);
 
   const push = useCallback((next: Page) => { setNotice(''); setStack(value => [...value, next]); }, [setStack]);
 
   const pushAlertRole = role === 'vendor' || role === 'admin' ? role : undefined;
   const pushAlertRecipient = notificationPushAvailable && ready && pushAlertRole ? account?.id : undefined;
   const refreshNotifications = notifications.refresh;
+  const showRoster = useCallback((id: string, dateId?: string, filter?: RosterFilter) => {
+    if (dateId) setMarketDates(current => ({ ...current, [id]: { id: dateId } }));
+    push({ type: 'roster', kind: 'market', id, section: 'exhibitors', filter });
+  }, [push]);
+
   const openNotificationTarget = useCallback((item: NotificationTarget) => {
     refreshNotifications();
     if (item.kind === 'application_received') {
       push({ type: 'participations', marketId: item.market_id, section: 'openings', listingId: item.listing_id });
     } else if (item.kind === 'vendor_rating') {
       push({ type: 'detail', kind: 'vendor', id: item.vendor_id, initialTab: 'reviews' });
+    } else if (item.kind === 'market_date_canceled') {
+      push({ type: 'detail', kind: 'market', id: item.market_id, dateId: item.occurrence_id, initialTab: 'dates' });
+    } else if (item.kind === 'vendor_booking_canceled') {
+      showRoster(item.market_id, item.occurrence_id, { status: 'canceled' });
+    } else if (item.kind === 'organizer_booking_canceled') {
+      push({ type: 'bookingRemoval', notice: item });
     } else {
       push({ type: 'detail', kind: 'market', id: item.market_id });
     }
-  }, [push, refreshNotifications]);
+  }, [push, refreshNotifications, showRoster]);
   useEffect(() => {
     if (!pushAlertRecipient || !pushAlertRole) return;
     let active = true;
@@ -430,16 +459,18 @@ function ComaBem() {
 
   const open = useCallback((kind: Kind, id: string) => push({ type: 'detail', kind, id }), [push]);
 
-  function showRoster(id: string, dateId?: string, filter?: RosterFilter) {
-    if (dateId) setMarketDates(current => ({ ...current, [id]: { id: dateId } }));
-    push({ type: 'roster', kind: 'market', id, section: 'exhibitors', filter });
+  function openMarketManager(id: string) {
+    push({ type: 'roster', kind: 'market', id, section: 'overview' });
   }
 
-  function openMarketManager(id: string, pendingDay?: string) {
-    if (pendingDay) setMarketDates(current => ({ ...current, [id]: { day: pendingDay } }));
-    push({ type: 'roster', kind: 'market', id, section: pendingDay ? 'exhibitors' : 'overview',
-      filter: pendingDay ? { status: 'applied' } : undefined });
-  }
+  const marketCardActions = {
+    manage: openMarketManager,
+    add: () => push({ type: 'profile', kind: 'market' }),
+  };
+  const vendorCardActions = {
+    configure: (id: string) => push({ type: 'vendorConfiguration', id }),
+    add: () => push({ type: 'profile', kind: 'vendor' }),
+  };
 
   function updateRoster(filter: RosterFilter) {
     setStack(pages => {
@@ -544,14 +575,21 @@ function ComaBem() {
       roster={page.type === 'roster' ? {
         section: page.section, dateId: marketDates[page.id]?.id, day: marketDates[page.id]?.day,
         chooseDate: dateId => setMarketDates(current => ({ ...current, [page.id]: { id: dateId } })),
-        openSection: section => push({ ...page, section, filter: undefined }),
-        editMarket: () => push({ type: 'profile', kind: 'market', profileId: page.id }),
+        openSection: (section, pendingDay) => {
+          if (pendingDay) setMarketDates(current => ({ ...current, [page.id]: { day: pendingDay } }));
+          push({ ...page, section, filter: pendingDay ? { status: 'applied' } : undefined });
+        },
         details: page.filter ? { filter: page.filter, changeFilter: updateRoster } : undefined,
       } : undefined}
       revision={revision} login={guestPreview ? undefined : login} open={open}
-      edit={profile => push(profile.photos_deferred ? { type: 'profile', kind: page.kind, profileId: profile.id } :
+      edit={profile => push(page.type === 'roster' || profile.photos_deferred ? { type: 'profile', kind: page.kind, profileId: profile.id } :
         { type: 'profile', kind: page.kind, profile })}
       showRoster={showRoster}
+      marketDeleted={() => {
+        changed();
+        setNavigation({ tab: 'markets', stacks: {} });
+        setNotice(t('Feira excluída.'));
+      }}
       showListing={(marketId, listingId, listingDay) => push({ type: 'participations', marketId, section: 'openings', listingId, listingDay })}
       showParticipations={(marketId, section) => push({ type: 'participations', marketId, section })}
       manage={manageMarket} changed={changed} />;
@@ -559,13 +597,6 @@ function ComaBem() {
     if (page?.type === 'profile') {
       const editorProps = {
         cancel: back, scrollToTop, renderPage,
-        deleted: () => {
-          changed();
-          const wasMarket = page.kind === 'market';
-          setNavigation({ tab: wasMarket ? 'markets' : 'account',
-            stacks: wasMarket ? {} : { account: [{ type: 'businesses' }] } });
-          setNotice(wasMarket ? t('Feira excluída.') : t('Negócio excluído.'));
-        },
         done: (id: string, city: City) => {
           changed();
           if (page.kind === 'vendor' && !defaultCity) {
@@ -573,14 +604,24 @@ function ComaBem() {
             setFilters(current => current.city || current.point ? current : { ...current, city });
           }
           if (page.profile || page.profileId) { back(); setNotice(t('Cadastro atualizado.')); }
-          else setStack(values => [...values.slice(0, -1), page.kind === 'market'
-            ? { type: 'roster', kind: 'market', id, section: 'overview' }
-            : { type: 'detail', kind: 'vendor', id }]);
+          else {
+            setNotice('');
+            setStack(values => values.at(-1) === page
+              ? [...values.slice(0, -1), { type: 'profilePublished', kind: page.kind, id }]
+              : values);
+          }
         },
       };
       return page.profileId ? <ExistingProfileEditor {...editorProps} id={page.profileId} kind={page.kind} /> :
         <ProfileEditor {...editorProps} initial={page.profile} kind={page.kind} />;
     }
+
+    if (page?.type === 'profilePublished') return <ProfilePublishedScreen publication={page} onComplete={finishProfilePublication} />;
+    if (page?.type === 'vendorConfiguration' && role === 'vendor') return renderPage(
+      <VendorConfiguration key={page.id} id={page.id} revision={revision}
+        view={() => open('vendor', page.id)}
+        deleted={() => saved(t('Expositor excluído.'))}
+        edit={() => push({ type: 'profile', kind: 'vendor', profileId: page.id })} />);
 
     if (page?.type === 'schedule' || page?.type === 'date') return renderPage(
       <ScheduleEditor market={page.market} date={page.date} repeating={page.type === 'schedule'}
@@ -590,13 +631,14 @@ function ComaBem() {
       cancel={back} done={() => saved(t('Vaga salva.'))} />);
     if (page?.type === 'notifications' && notificationScope) return renderPage(
       <NotificationInbox key={notificationScope} onOpen={openNotificationTarget} />);
+    if (page?.type === 'bookingRemoval' && account && role === 'vendor') return renderPage(
+      <BookingRemovalDetails notice={page.notice} />);
     if (page?.type === 'pushAlerts' && pushAlertRecipient && pushAlertRole) return renderPage(
       <PushAlertSettings key={`${pushAlertRecipient}/${pushAlertRole}`} recipient={pushAlertRecipient} role={pushAlertRole} language={language} />);
     if (page?.type === 'participations') return participations(page.marketId, page.section, page.listingId, page.listingDay);
     if (page?.type === 'listingApplication') return <ListingApplicationForm opening={page.opening} renderPage={renderPage}
       cancel={back} done={() => { changed(); back(); }} />;
-    if (page?.type === 'businesses' && role === 'vendor') return renderPage(<MyBusinesses revision={revision}
-      open={id => open('vendor', id)} add={() => push({ type: 'profile', kind: 'vendor' })} />);
+    if (page?.type === 'businesses' && role === 'vendor') return renderPage(<MyBusinesses revision={revision} {...vendorCardActions} />);
     if (page?.type === 'language') return renderPage(
       <View accessibilityRole="radiogroup" accessibilityLabel={t('Idioma')} style={styles.languageOptions}>
         {languages.map(({ id, label }) => {
@@ -619,17 +661,15 @@ function ComaBem() {
         if (section !== dashboardSection) scrollToTop();
         setDashboardSection(section);
       }}
-        profiles={vendor ? <MyBusinesses revision={revision} open={id => open('vendor', id)}
-          add={() => push({ type: 'profile', kind: 'vendor' })} /> :
-          <MyMarkets revision={revision} manage={openMarketManager} fullWidthActions add={() => push({ type: 'profile', kind: 'market' })} />}
+        profiles={vendor ? <MyBusinesses revision={revision} {...vendorCardActions} /> :
+          <MyMarkets revision={revision} {...marketCardActions} prominentManage />}
         events={vendor ? <VendorUpcoming revision={revision} open={openBooking} agenda={() => {
           setAgendaSelection({ status: 'roster' });
           changeTab('calendar', true);
         }} /> : <OrganizerUpcoming revision={revision} open={(id, dateId) => push({ type: 'detail', kind: 'market', id, dateId })} />} />);
     }
 
-    if (tab === 'markets' && role === 'admin') return renderPage(<MyMarkets revision={revision} manage={openMarketManager}
-      add={() => push({ type: 'profile', kind: 'market' })} />);
+    if (tab === 'markets' && role === 'admin') return renderPage(<MyMarkets revision={revision} {...marketCardActions} />);
     if (tab === 'account') return renderPage(<>
       {account ? <Panel>
         <Text style={ui.body}>{account.email}</Text>
@@ -929,6 +969,44 @@ function WelcomeLanguage({ saving, choose }: { saving?: Language; choose: (langu
   </View>;
 }
 
+const publicationCelebrationDuration = 5000;
+const popperBurst = {
+  from: { transform: [{ translateY: 0 }, { scale: 1 }], opacity: 0.8 },
+  '24%': { transform: [{ translateY: -10 }, { scale: 1.18 }], opacity: 1 },
+  '55%': { transform: [{ translateY: 0 }, { scale: 1 }], opacity: 1 },
+  to: { transform: [{ translateY: 0 }, { scale: 1 }], opacity: 0.8 },
+};
+const popperEasing = cubicBezier(0.23, 1, 0.32, 1);
+
+function ProfilePublishedScreen({ publication, onComplete }: {
+  publication: PublishedProfilePage; onComplete: (publication: PublishedProfilePage) => void;
+}) {
+  const market = publication.kind === 'market';
+  const reducedMotion = useReducedMotion();
+  useEffect(() => {
+    const timeout = setTimeout(() => onComplete(publication), publicationCelebrationDuration);
+    return () => clearTimeout(timeout);
+  }, [publication, onComplete]);
+
+  return <ScrollView style={styles.flex} contentContainerStyle={styles.celebration}>
+    <View aria-hidden style={styles.celebrationArt}>
+      {[false, true].map(mirrored => <View key={String(mirrored)} style={mirrored && styles.mirroredPopper}>
+        <Animated.View style={!reducedMotion ? {
+          animationName: popperBurst, animationDuration: 1500, animationDelay: mirrored ? 180 : 0,
+          animationIterationCount: 3, animationTimingFunction: popperEasing,
+        } : undefined}>
+          <Icon name="party-popper" size={48} tint={mirrored ? color.green : color.orange} />
+        </Animated.View>
+      </View>)}
+    </View>
+    <Text accessibilityRole="header" accessibilityLiveRegion="polite" style={styles.celebrationTitle}>
+      {t(market ? 'Parabéns! Sua feira foi publicada.' : 'Parabéns! Seu perfil de expositor foi publicado.')}
+    </Text>
+    <Text style={styles.celebrationStatus}>{t(market ? 'Abrindo Gerenciar feira…' : 'Abrindo seu perfil de expositor…')}</Text>
+    {!reducedMotion && <ActivityIndicator aria-hidden color={color.green} />}
+  </ScrollView>;
+}
+
 function SplashScreen({ loadingPreference = false }: { loadingPreference?: boolean }) {
   return <View style={styles.splash}>
     <View style={styles.splashBlue} />
@@ -1186,6 +1264,14 @@ const styles = StyleSheet.create({
   navLabelActive: { color: color.green, fontWeight: '800' },
 
   notice: { backgroundColor: color.light, color: color.green, padding: 14, borderRadius: 16, fontWeight: '700', borderWidth: 1, borderColor: '#D6E8DC' },
+  celebration: { flexGrow: 1, justifyContent: 'center', alignItems: 'center', padding: 24, gap: 14, backgroundColor: color.paper },
+  celebrationArt: {
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8,
+    backgroundColor: color.light, borderRadius: 60, paddingHorizontal: 22, paddingVertical: 24, marginBottom: 8,
+  },
+  mirroredPopper: { transform: [{ scaleX: -1 }] },
+  celebrationTitle: { color: color.ink, fontWeight: '900', fontSize: 30, textAlign: 'center' },
+  celebrationStatus: { color: color.muted, fontSize: 16, textAlign: 'center' },
   splash: { minHeight: 560, alignItems: 'center', justifyContent: 'center', gap: 18, overflow: 'hidden', position: 'relative' },
   splashLogo: { width: 210, height: 180 },
   splashTitle: { color: color.ink, fontSize: 18, lineHeight: 25, fontWeight: '700', textAlign: 'center', maxWidth: 280 },

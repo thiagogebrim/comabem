@@ -1,7 +1,8 @@
 import { t } from './circuito-language';
+import { dfRegion, federalDistrictCityId } from './df-regions';
 
 export type Country = 'BR' | 'US';
-export type City = { id: number; name: string; state: string; country?: Country };
+export type City = { id: number; name: string; state: string; country?: Country; dfRegionId?: number | null };
 export const bostonCity: City = { id: 102507000, name: 'Boston', state: 'MA', country: 'US' };
 export const cityCountry = (city?: City | null): Country => city?.country ?? (city?.id === bostonCity.id ? 'US' : 'BR');
 export type Point = { lat: number; lng: number };
@@ -66,8 +67,12 @@ export function parsePrice(input: string): number | null {
   return cents <= 999999999 ? cents : null;
 }
 
+export function cityDisplayName(city: City) {
+  return (city.id === federalDistrictCityId ? dfRegion(city.dfRegionId)?.name : undefined) ?? city.name;
+}
+
 export function cityLabel(city: City) {
-  return city.name + ' · ' + city.state + (cityCountry(city) === 'US' ? ' · ' + t('EUA') : '');
+  return cityDisplayName(city) + ' · ' + city.state + (cityCountry(city) === 'US' ? ' · ' + t('EUA') : '');
 }
 
 export function normalizeSearch(input: string) {

@@ -26,7 +26,7 @@ import { MapPicker } from './map';
 
 import { cityCountry, cityLabel, displayCircuitoPhone, instagramUrl, normalizeInstagram, normalizeCircuitoPhone, photoUri, type City, type Point, mapsUrl } from './model';
 
-import { chooseAvatar, PhotoField } from './photos';
+import { chooseAvatar, chooseReviewPhoto, PhotoField, ReviewPhoto } from './photos';
 import { ProfileAlbum, ProfilePhotoGrid } from './profile-photos';
 import { PublicationStatus } from './circuito-moderation';
 
@@ -65,7 +65,7 @@ export function Explore({ open, filters, change, chooseCity, locate, locating, l
 
   open: OpenEntity; filters: VisitFilters; change: (update: (current: VisitFilters) => VisitFilters) => void;
 
-  chooseCity: (city?: City, regionId?: number) => void; locate: () => Promise<void>; locating: boolean; locationError: string; revision: number;
+  chooseCity: (city?: City) => void; locate: () => Promise<void>; locating: boolean; locationError: string; revision: number;
 
 }) {
 
@@ -92,7 +92,7 @@ export function Explore({ open, filters, change, chooseCity, locate, locating, l
 
   const centerCity = filters.city ?? markets[0]?.city;
   const inDf = filters.city?.id === federalDistrictCityId && !filters.point;
-  const region = inDf ? dfRegion(filters.regionId) : undefined;
+  const region = inDf ? dfRegion(filters.city?.dfRegionId) : undefined;
   const centerPoint = filters.point ?? region?.point ?? null;
 
   const markers = useMemo(() => (result.items ?? []).flatMap(market => market.pin_lat != null && market.pin_lng != null ? [{
@@ -100,8 +100,7 @@ export function Explore({ open, filters, change, chooseCity, locate, locating, l
   }] : []), [result.items]);
 
   const locationControls = <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-        <View style={{ flex: 1, minWidth: 0 }}><CityField city={filters.city} optional onChange={chooseCity}
-          regionId={region?.id} onChooseDf={chooseCity} /></View>
+        <View style={{ flex: 1, minWidth: 0 }}><CityField city={filters.city} optional onChange={chooseCity} /></View>
         {locating ? <ActivityIndicator accessibilityLabel={t('Obtendo localização')} color={color.green} /> :
           <IconButton name="crosshairs-gps" label={t('Usar minha localização')} onPress={() => void locate()} />}
       </View>;
@@ -279,28 +278,51 @@ function ExploreFilters({ filters, change, showDistance, expanded, toggle }: {
   </>;
 }
 
-export function MyBusinesses({ revision, open, add }: { revision: number; open: (id: string) => void; add: () => void }) {
+export function MyBusinesses({ revision, configure, add }: { revision: number; configure: (id: string) => void; add: () => void }) {
   const result = useResource(api.mine, revision);
   return <>
     <NetworkState {...result} retry={result.reload} />
     {result.value && <>
       {result.value.vendors.length === 0 && <Text style={ui.body}>{t('Cadastre um negócio para se inscrever nas feiras.')}</Text>}
       <CardList>
-        {result.value.vendors.map(vendor => <EntityCard key={vendor.id} item={vendor} subtitle={vendor.published ? t('Disponível') :
-          vendor.review_ticket ? t('Em análise') : vendor.review_rejected ? t('Ajustes necessários') : t('Rascunho')}
-          onPress={() => open(vendor.id)} />)}
+        {result.value.vendors.map(vendor => <Panel key={vendor.id}>
+          <ProfileSummary item={vendor} />
+          <Text style={ui.small}>{t(vendor.published ? 'Disponível' : vendor.review_ticket ? 'Em análise' :
+            vendor.review_rejected ? 'Ajustes necessários' : 'Rascunho')}</Text>
+          <Button variant="soft" icon="tune-variant" onPress={() => configure(vendor.id)}>{t('Configurar')}</Button>
+        </Panel>)}
       </CardList>
       <Button icon="plus" onPress={add}>{t('Cadastrar expositor')}</Button>
     </>}
   </>;
 }
 
-export function MyMarkets({ revision, manage, add, fullWidthActions = false }: {
-  revision: number; manage: (id: string, pendingDay?: string) => void; add: () => void; fullWidthActions?: boolean;
+export function VendorConfiguration({ id, revision, view, edit, deleted }: {
+  id: string; revision: number; view: () => void; edit: () => void; deleted: () => void;
+}) {
+  const load = useCallback((signal: AbortSignal) => api.vendorPage(id, signal), [id]);
+  const result = useResource(load, revision);
+  const vendor = result.value;
+
+  return <>
+    <NetworkState {...result} retry={result.reload} />
+    {vendor?.owned ? <>
+      <Panel><ProfileSummary item={vendor} nameAsHeading /></Panel>
+      <PublicationStatus profile={vendor} />
+      <Panel>
+        <Button variant="secondary" icon="storefront-outline" onPress={view}>{t('Ver perfil do expositor')}</Button>
+        <Button variant="secondary" icon="pencil-outline" onPress={edit}>{t('Editar perfil')}</Button>
+      </Panel>
+      <DeleteProfileAction kind="vendor" profile={vendor} deleted={deleted} />
+    </> : !result.loading && !result.error &&
+      <Empty title={t('Perfil indisponível')} body={t('Este cadastro não está disponível.')} />}
+  </>;
+}
+
+export function MyMarkets({ revision, manage, add, prominentManage = false }: {
+  revision: number; manage: (id: string) => void; add: () => void; prominentManage?: boolean;
 }) {
   const result = useResource(api.mine, revision);
-  const applications = useResource(loadOrganizerPending, revision);
-  const pendingByMarket = new Map(applications.value?.map(row => [row.market_id, row]));
 
   return <>
     <NetworkState {...result} retry={result.reload} />
@@ -308,29 +330,27 @@ export function MyMarkets({ revision, manage, add, fullWidthActions = false }: {
       {result.value.markets.length === 0 &&
         <Empty title={t('Nenhuma feira cadastrada')} body={t('Cadastre uma feira para publicar datas e receber expositores.')} />}
       <CardList>
-        {result.value.markets.map(market => {
-          const pending = pendingByMarket.get(market.id);
-          return <Panel key={market.id}>
-            <ProfileSummary item={market} />
-            {pending && <Text style={ui.small}>{t('Aprovações de') + ' '}{displayDate(pending.day)}</Text>}
-            <View style={fullWidthActions ? { gap: 8 } : circuit.row}>
-              <Button variant="secondary" onPress={() => manage(market.id)}>{t('Gerenciar')}</Button>
-              {pending && <Button onPress={() => manage(market.id, pending.day)}>
-                {pending.count === 1 ? t('1 pendente') : pending.count + t(' pendentes')}
-              </Button>}
-            </View>
-          </Panel>;
-        })}
+        {result.value.markets.map(market => <Panel key={market.id}>
+          <ProfileSummary item={market} />
+          <PublicationStatus profile={market} />
+          <Button variant={prominentManage ? 'soft' : 'secondary'} icon={prominentManage ? 'tune-variant' : undefined}
+            style={!prominentManage && marketManagementStyles.cardButton}
+            onPress={() => manage(market.id)}>{t('Gerenciar')}</Button>
+        </Panel>)}
       </CardList>
-      {result.value.markets.length > 0 && <NetworkState {...applications} retry={applications.reload} />}
       <Button icon="plus" onPress={add}>{t('Cadastrar feira')}</Button>
     </>}
   </>;
 }
 
+const marketManagementStyles = StyleSheet.create({
+  cardButton: { alignSelf: 'flex-start', minHeight: 44 },
+});
+
 export type ManageMarket = (action: 'schedule' | 'date' | 'opening', market: Market, date?: MarketDate, specificDateOnly?: boolean, category?: OpeningCategory) => void;
 export type RosterFilter = { status: DateRosterListing['status']; category?: OpeningCategory };
 export type RosterSection = 'overview' | 'summary' | 'dates' | 'exhibitors';
+type OpenRosterSection = (section: Exclude<RosterSection, 'overview'>, pendingDay?: string) => void;
 type RosterDetails = { filter: RosterFilter; changeFilter: (filter: RosterFilter) => void };
 
 function useMarketLineup(dateId: string | undefined, revision: number) {
@@ -339,9 +359,9 @@ function useMarketLineup(dateId: string | undefined, revision: number) {
   return usePagedResource(load, revision);
 }
 
-export function EntityDetail({ kind, id, signedIn, revision, login, open, edit, manage, showParticipations, showListing, showRoster, roster, initialDateId, initialTab, vendorMode = false, adminMode = false, changed, renderPage }: {
+export function EntityDetail({ kind, id, signedIn, revision, login, open, edit, manage, showParticipations, showListing, showRoster, marketDeleted, roster, initialDateId, initialTab, vendorMode = false, adminMode = false, changed, renderPage }: {
 
-  initialDateId?: string; initialTab?: 'reviews';
+  initialDateId?: string; initialTab?: 'dates' | 'reviews';
   kind: Kind; id: string; signedIn: boolean; revision: number; login?: () => void; vendorMode?: boolean;
 
   open: OpenEntity; edit: (item: Profile) => void; manage: ManageMarket;
@@ -349,8 +369,9 @@ export function EntityDetail({ kind, id, signedIn, revision, login, open, edit, 
   showParticipations: (id: string, section: 'openings' | 'entries') => void;
 
   showRoster: (id: string, dateId?: string, filter?: RosterFilter) => void;
+  marketDeleted: () => void;
   roster?: { section: RosterSection; dateId?: string; day?: string; chooseDate: (dateId: string) => void;
-    openSection: (section: RosterSection) => void; editMarket: () => void; details?: RosterDetails };
+    openSection: OpenRosterSection; details?: RosterDetails };
   changed: () => void;
   renderPage: RenderPage;
 
@@ -362,10 +383,14 @@ export function EntityDetail({ kind, id, signedIn, revision, login, open, edit, 
 
   const compact = useCompactLayout();
   const managing = !!roster;
+  const managementOverview = roster?.section === 'overview';
   const load = useCallback((signal: AbortSignal) => {
-    if (managing) return adminMode ? api.marketManagement(id, signal) : Promise.resolve(null);
+    if (managing) {
+      if (!adminMode) return Promise.resolve(null);
+      return managementOverview ? api.marketPage(id, signal, true) : api.marketManagement(id, signal);
+    }
     return kind === 'market' ? api.marketPage(id, signal) : api.vendorPage(id, signal);
-  }, [id, kind, managing, adminMode]);
+  }, [id, kind, managing, managementOverview, adminMode]);
 
   const result = useResource<Market | Vendor | null>(load, revision);
 
@@ -383,7 +408,6 @@ export function EntityDetail({ kind, id, signedIn, revision, login, open, edit, 
   const [replacement, setReplacement] = useState<{ date: MarketDate; category: OpeningCategory }>();
 
   const [canceledAppearance, setCanceledAppearance] = useState('');
-  const [uploadProducts, setUploadProducts] = useState(false);
   const [heroIndex, setHeroIndex] = useState<number>();
 
   async function removeVendor(all: boolean) {
@@ -480,37 +504,22 @@ export function EntityDetail({ kind, id, signedIn, revision, login, open, edit, 
   if (roster) {
     if (!market?.owned) return renderPage(
       <Empty title={t('Gestão indisponível')} body={t('O organizador pode editar a feira e administrar seus expositores.')} />);
-    if (roster.section === 'overview') return renderPage(<>
-      <SectionHeading>{market.name}</SectionHeading>
-      <Text style={ui.body}>{cityLabel(market.city)}</Text>
-      <PublicationStatus profile={market} />
-      <Button variant="secondary" icon="chart-box-outline" onPress={() => roster.openSection('summary')}>{t('Resumo')}</Button>
-      <Panel>
-        <SectionHeading>{t('Datas da feira')}</SectionHeading>
-        {date && <Text style={ui.body}>{dateAndTime(date.day, date.starts, date.ends)}{date.canceled ? t(' · Cancelada') : ''}</Text>}
-        <Button variant="secondary" icon="calendar-month-outline" onPress={() => roster.openSection('dates')}>{t('Ver datas')}</Button>
-      </Panel>
-      <Panel>
-        <SectionHeading>{t('Expositores')}</SectionHeading>
-        <Button icon="account-group-outline" onPress={() => roster.openSection('exhibitors')}>{t('Administrar expositores')}</Button>
-      </Panel>
-      <View style={circuit.row}>
-        <Button variant="secondary" icon="pencil-outline" onPress={roster.editMarket}>{t('Editar feira')}</Button>
-        <Button variant="secondary" icon="storefront-outline" onPress={() => open('market', market.id)}>{t('Ver perfil da feira')}</Button>
-      </View>
-    </>);
+    if (roster.section === 'overview') return renderPage(
+      <MarketManagementMenu market={market} revision={revision} openSection={roster.openSection}
+        view={() => open('market', market.id)} edit={() => edit(market)} deleted={marketDeleted} />);
     if (roster.section === 'summary') return renderPage(
       <MarketSummary market={market} initialDateId={roster.dateId} revision={revision} />);
     if (roster.section === 'dates') return renderPage(<>
-      <Text style={ui.label}>{market.name}</Text>
-      <View style={circuit.row}>
-        <Button variant="secondary" icon="calendar-sync" onPress={() => manage('schedule', market)}>{t('Configurar agenda semanal')}</Button>
-        <Button icon="calendar-plus" onPress={() => manage('date', market)}>{t('Adicionar data')}</Button>
-      </View>
+      <Text accessibilityRole="header" style={ui.sectionTitle}>{market.name}</Text>
+      <Button variant="secondary" style={rosterStyles.menuButton} icon="calendar-sync"
+        onPress={() => manage('schedule', market)}>{t('Configurar agenda semanal')}</Button>
+      <Button variant="secondary" style={rosterStyles.menuButton} icon="calendar-plus"
+        onPress={() => manage('date', market)}>{t('Adicionar data')}</Button>
       {date ? <Panel>
         <RosterDatePicker dates={dates} date={date} chooseDate={roster.chooseDate} />
         {date.canceled ? <StatusTag warning>{t('Data cancelada')}</StatusTag> :
-          <Button variant="secondary" onPress={() => manage('date', market, date)}>{t('Editar data')}</Button>}
+          <Button variant="secondary" style={rosterStyles.menuButton} icon="calendar-edit"
+            onPress={() => manage('date', market, date)}>{t('Editar data')}</Button>}
       </Panel> : <Text style={ui.body}>{t('Nenhuma data futura cadastrada.')}</Text>}
     </>);
     return renderPage(<>
@@ -568,16 +577,12 @@ export function EntityDetail({ kind, id, signedIn, revision, login, open, edit, 
   </View>;
 
   if (market) {
+    const showOpenings = !profile.owned && signedIn && vendorMode && market.can_view_openings;
     const primaryActions = <View style={marketProfileStyles.quickActions}>
-        {profile.owned ? <Button icon="pencil-outline" onPress={() => edit(profile)}>{t('Editar feira')}</Button> :
-          signedIn && vendorMode && market.can_view_openings ? <Button icon="bullhorn-outline"
-          onPress={() => showParticipations(market.id, 'openings')}>{t('Ver anúncios para expositores')}</Button>
-          : <Button icon="directions" onPress={() => openUrl(mapsUrl({ cityId: market.city.id, address: market.address,
-            point: marketPoint(market) }, [market.city]))}>{t('Como chegar')}</Button>}
-        {profile.owned && adminMode && <Button variant="secondary" icon="account-group-outline"
-          onPress={() => showRoster(market.id, date?.id)}>{t('Administrar expositores')}</Button>}
-        {(profile.owned || (signedIn && vendorMode && market.can_view_openings)) && <Button variant="secondary" icon="directions"
-          onPress={() => openUrl(mapsUrl({ cityId: market.city.id, address: market.address, point: marketPoint(market) }, [market.city]))}>{t('Como chegar')}</Button>}
+        {showOpenings && <Button icon="bullhorn-outline"
+          onPress={() => showParticipations(market.id, 'openings')}>{t('Ver Vagas')}</Button>}
+        <Button variant={profile.owned || showOpenings ? 'secondary' : 'primary'} icon="directions"
+          onPress={() => openUrl(mapsUrl({ cityId: market.city.id, address: market.address, point: marketPoint(market) }, [market.city]))}>{t('Como chegar')}</Button>
       </View>;
 
     const about = <View style={marketProfileStyles.flatSection}>
@@ -648,13 +653,6 @@ export function EntityDetail({ kind, id, signedIn, revision, login, open, edit, 
         </View>
         <View style={marketProfileStyles.locationLine}><Icon name="map-marker-outline" size={17} tint={color.muted} />
           <Text style={ui.body}>{cityLabel(market.city)}</Text></View>
-        {!!lineup.length && <View style={marketProfileStyles.lineupPreview}>
-          <Text style={[ui.small, marketProfileStyles.lineupPreviewLabel]}>{t('Expositores confirmados')}</Text>
-          <View style={marketProfileStyles.avatarStack}>{lineup.slice(0, 3).map((item, index) =>
-            <View key={item.id} style={[marketProfileStyles.stackedAvatar, index > 0 && { marginLeft: -12 }]}>
-              <Avatar name={item.name} photo={item.cover} size={42} />
-            </View>)}</View>
-        </View>}
         {primaryActions}
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={marketProfileStyles.tabs}>
           {tabs.map(item => <Pressable key={item.id} accessibilityRole="tab" accessibilityState={{ selected: marketTab === item.id }}
@@ -693,9 +691,6 @@ export function EntityDetail({ kind, id, signedIn, revision, login, open, edit, 
       <RatingSummary value={profile.rating} />
       <View style={marketProfileStyles.locationLine}><Icon name="map-marker-outline" size={17} tint={color.muted} /><Text style={ui.body}>{cityLabel(profile.city)}</Text></View>
       <CategoryTags values={profile.categories ?? [profile.category]} />
-      {profile.owned && <Button icon="pencil-outline" onPress={() => edit(profile)}>{t('Editar expositor')}</Button>}
-      {profile.owned && <Button variant="secondary" icon="image-plus" onPress={() => setUploadProducts(true)}>{t('Adicionar / editar fotos')}</Button>}
-      {uploadProducts && <ProductUploadLoader profile={profile} close={() => setUploadProducts(false)} saved={() => { setUploadProducts(false); changed(); }} />}
       {vendor.instagram && signedIn && <Button variant="secondary" social="instagram" onPress={() => openUrl(instagramUrl(vendor.instagram!))}>@{vendor.instagram}</Button>}
       <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={marketProfileStyles.tabs}>
         {([{ id: 'info', label: t('Informações') }, { id: 'dates', label: t('Agenda') }, { id: 'gallery', label: t('Galeria') }, { id: 'reviews', label: t('Avaliações') }] as const).map(item =>
@@ -724,7 +719,6 @@ export function EntityDetail({ kind, id, signedIn, revision, login, open, edit, 
 
 const marketProfileStyles = StyleSheet.create({
   hero: { height: 320, overflow: 'hidden', backgroundColor: color.light, position: 'relative' },
-  heroImage: { width: '100%', height: '100%' },
   heroPlaceholder: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 10, backgroundColor: color.light },
   heroPlaceholderText: { color: color.green, fontSize: 16, fontWeight: '800' },
   heroShare: { position: 'absolute', right: layout.pagePadding, top: 16 },
@@ -736,10 +730,6 @@ const marketProfileStyles = StyleSheet.create({
   marketName: { color: color.ink, fontSize: 30, lineHeight: 36, fontWeight: '900', letterSpacing: -0.7 },
   ratingPill: { flexDirection: 'row', alignItems: 'center', gap: 5 },
   ratingValue: { color: color.ink, fontSize: 18, lineHeight: 23, fontWeight: '900' },
-  lineupPreview: { flexDirection: 'row', alignItems: 'center', gap: 12 },
-  lineupPreviewLabel: { flexShrink: 1 },
-  avatarStack: { flexDirection: 'row', alignItems: 'center', paddingRight: 2 },
-  stackedAvatar: { borderWidth: 2, borderColor: color.paper, borderRadius: 23, backgroundColor: color.paper },
   locationLine: { flexDirection: 'row', alignItems: 'center', gap: 5 },
   quickActions: { gap: 8 },
   tabs: { paddingTop: 8, borderBottomWidth: 1, borderBottomColor: color.border, gap: 22 },
@@ -782,63 +772,6 @@ const marketProfileStyles = StyleSheet.create({
   vendorRatingText: { color: color.muted, fontSize: 13, lineHeight: 18, fontWeight: '600' },
   dateHeading: { flexDirection: 'row', alignItems: 'center', gap: 9 },
 });
-
-function ProductUploadLoader({ profile, close, saved }: { profile: Profile; close: () => void; saved: () => void }) {
-  const load = useCallback((signal: AbortSignal) => profile.photos_deferred ? api.vendor(profile.id, signal) : Promise.resolve(profile), [profile]);
-  const result = useResource(load);
-  if (!result.value?.owned) return <Sheet title={t('Adicionar / editar fotos')} onClose={close}>
-    <NetworkState {...result} retry={result.reload} />
-    {!result.loading && !result.error && <Text style={ui.body}>{t('Este cadastro não está disponível.')}</Text>}
-  </Sheet>;
-  return <ProductUpload profile={result.value} close={close} saved={saved} />;
-}
-
-function ProductUpload({ profile, close, saved }: { profile: Profile; close: () => void; saved: () => void }) {
-  const [photos, setPhotos] = useState(profile.photos ?? []);
-  const [descriptions, setDescriptions] = useState(profile.product_descriptions ?? []);
-  const [working, setWorking] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
-  const [step, setStep] = useState<'photos' | 'descriptions'>('photos');
-  const [newPhotos, setNewPhotos] = useState<string[]>([]);
-  return <Sheet title={step === 'photos' ? t('1. Selecionar fotos') : t('2. Descrever produtos')} onClose={close}>
-    {step === 'photos' ? <>
-    {!!photos.length && <>
-      <Text style={ui.body}>{t('Toque em uma foto para editar o produto.')}</Text>
-      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10 }}>
-        {photos.map((photo, index) => <Pressable key={photo} accessibilityRole="button" accessibilityLabel={t('Editar produto {0}', index + 1)}
-          onPress={() => { setNewPhotos([photo]); setStep('descriptions'); }} style={{ width: '30%', aspectRatio: 1 }}>
-          <Image source={{ uri: photoUri(photo) }} resizeMode="cover" style={{ width: '100%', height: '100%', borderRadius: 12 }} />
-        </Pressable>)}
-      </View>
-    </>}
-    <PhotoField title="Fotos do serviço" showPreviews={false} maxPhotos={100} photos={photos} onWorking={setWorking} disabled={busy}
-      hint={t('Selecione fotos e descreva cada produto abaixo. Até 100 fotos.')}
-      onChange={next => {
-        setNewPhotos(current => [...current.filter(photo => next.includes(photo)), ...next.filter(photo => !photos.includes(photo))]);
-        setDescriptions(next.map(photo => descriptions[photos.indexOf(photo)] ?? ''));
-        setPhotos(next); setStep('descriptions');
-      }} />
-    {!!newPhotos.length && <Button disabled={working} onPress={() => setStep('descriptions')}>{t('Continuar para descrições')}</Button>}
-    </> : <>
-    <Text style={ui.body}>{t('Descreva os produtos das fotos selecionadas.')}</Text>
-    {photos.map((photo, index) => newPhotos.includes(photo) ? <View key={photo} style={{ gap: 10, paddingVertical: 14, borderBottomWidth: 1, borderBottomColor: color.border }}>
-      <Image source={{ uri: photoUri(photo) }} resizeMode="cover" accessibilityLabel={t('Foto do produto {0}', index + 1)}
-        style={{ width: '100%', aspectRatio: 1.8, borderRadius: 14 }} />
-      <Field label={t('Descrição deste produto')} multiline value={descriptions[index] ?? ''} maxLength={2000}
-        onChangeText={value => setDescriptions(current => photos.map((_, at) => at === index ? value : current[at] ?? ''))} />
-      <Button variant="danger" icon="trash-can-outline" disabled={busy || working} onPress={() => {
-        setPhotos(current => current.filter((_, at) => at !== index));
-        setDescriptions(current => current.filter((_, at) => at !== index));
-      }}>{t('Remover produto')}</Button>
-    </View> : null)}
-    <ErrorText>{error}</ErrorText>
-    <Button busy={busy} disabled={working} onPress={() => { setBusy(true); void api.saveProducts(profile, photos, descriptions).then(saved)
-      .catch(failure => setError(errorMessage(failure))).finally(() => setBusy(false)); }}>{t('Salvar fotos')}</Button>
-    <Button variant="secondary" disabled={busy} onPress={() => setStep('photos')}>{t('Voltar às fotos')}</Button>
-    </>}
-  </Sheet>;
-}
 
 const vendorGridPhotos = StyleSheet.create({
   standard: { width: '100%', aspectRatio: 1.65, borderRadius: 10 },
@@ -927,6 +860,73 @@ function RosterDatePicker({ dates, date, chooseDate, showEnded = false }: {
     {choosing && <Sheet title={t('Escolher data da feira')} onClose={() => setChoosing(false)}>
       {dates.map(item => <Button key={item.id} variant={item.id === date.id ? 'primary' : item.canceled ? 'danger' : 'secondary'}
         onPress={() => { chooseDate(item.id); setChoosing(false); }}>{label(item)}</Button>)}
+    </Sheet>}
+  </>;
+}
+
+function MarketManagementMenu({ market, revision, openSection, view, edit, deleted }: {
+  market: Market; revision: number; openSection: OpenRosterSection; view: () => void; edit: () => void; deleted: () => void;
+}) {
+  const applications = useResource(loadOrganizerPending, revision);
+  const pending = applications.value?.find(row => row.market_id === market.id);
+
+  return <>
+    <Panel>
+      <ProfileSummary item={{ ...market, cover: market.cover ?? market.hero_photos?.[0] ?? null }} nameAsHeading />
+    </Panel>
+    <PublicationStatus profile={market} />
+    <Panel>
+      <Button variant="secondary" icon="calendar-month-outline"
+        onPress={() => openSection('dates')}>{t('Gerenciar datas')}</Button>
+      <Button variant="secondary" icon="account-group-outline"
+        onPress={() => openSection('exhibitors')}>{t('Administrar expositores')}</Button>
+      <Button variant="secondary" icon="storefront-outline" onPress={view}>{t('Ver perfil da feira')}</Button>
+      <Button variant="secondary" icon="chart-box-outline"
+        onPress={() => openSection('summary')}>{t('Resumo')}</Button>
+      <Button variant="secondary" icon="pencil-outline" onPress={edit}>{t('Editar perfil')}</Button>
+      {pending && <>
+        <Text style={ui.small}>{t('Aprovações de') + ' '}{displayDate(pending.day)}</Text>
+        <Button onPress={() => openSection('exhibitors', pending.day)}>
+          {pending.count === 1 ? t('1 pendente') : pending.count + t(' pendentes')}
+        </Button>
+      </>}
+    </Panel>
+    <NetworkState {...applications} retry={applications.reload} />
+    <DeleteProfileAction kind="market" profile={market} deleted={deleted} />
+  </>;
+}
+
+function DeleteProfileAction({ kind, profile, deleted }: {
+  kind: Kind; profile: Pick<Profile, 'id' | 'name'>; deleted: () => void;
+}) {
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState('');
+  const market = kind === 'market';
+
+  async function confirm() {
+    if (deleting) return;
+    setDeleting(true);
+    setDeleteError('');
+    try {
+      await (market ? api.deleteMarket(profile.id) : api.deleteVendor(profile.id));
+      setConfirmDelete(false);
+      deleted();
+    } catch (failure) { setDeleteError(errorMessage(failure)); }
+    finally { setDeleting(false); }
+  }
+
+  return <>
+    <Button variant="danger" icon="delete-outline" onPress={() => { setDeleteError(''); setConfirmDelete(true); }}>
+      {t(market ? 'Excluir esta feira' : 'Excluir expositor')}
+    </Button>
+    {confirmDelete && <Sheet title={t(market ? 'Excluir esta feira?' : 'Excluir este expositor?')}
+      onClose={() => { if (!deleting) setConfirmDelete(false); }}>
+      <Text style={ui.body}>{profile.name}{' ' + t('e seus dados serão excluídos permanentemente.')}</Text>
+      <ErrorText>{deleteError}</ErrorText>
+      <Button variant="danger" busy={deleting} onPress={() => void confirm()}>
+        {t(market ? 'Confirmar exclusão da feira' : 'Confirmar exclusão do expositor')}
+      </Button>
     </Sheet>}
   </>;
 }
@@ -1091,6 +1091,7 @@ function DateRoster({ date, city, revision, details, create, show, renderVendor,
 }
 
 const rosterStyles = StyleSheet.create({
+  menuButton: { justifyContent: 'flex-start' },
   summaryMetrics: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   summaryMetric: { flexBasis: '46%', flexGrow: 1, gap: 4, padding: 14, borderRadius: 16,
     backgroundColor: color.white, borderWidth: 1, borderColor: color.border },
@@ -1167,11 +1168,16 @@ function Feedback({ kind, profile, signedIn, login, reload }: {
 
   const [stars, setStars] = useState(0);
   const [comment, setComment] = useState('');
+  const [photo, setPhoto] = useState<string | null>(null);
+  const [preparingPhoto, setPreparingPhoto] = useState(false);
+  const [reportedReviews, setReportedReviews] = useState<string[]>([]);
+  const [reportReviewId, setReportReviewId] = useState<string>();
   const loadComments = useCallback((offset: number, signal: AbortSignal) =>
     api.reviewComments(kind, profile.id, offset, signal), [kind, profile.id]);
   const comments = usePagedResource(loadComments);
   const myRating = profile.rating.mine;
-  const canAddComment = !myRating || (comments.value && !comments.value.mineHasComment);
+  const canAddComment = !myRating || (comments.value && !comments.value.mineHasComment && !comments.value.mineContentRemoved);
+  const canAddPhoto = comments.value?.mineHasPhoto === false && !comments.value.mineContentRemoved;
   const commentDate = new Intl.DateTimeFormat(locale(), { dateStyle: 'medium' });
 
   const [reporting, setReporting] = useState(false);
@@ -1182,6 +1188,16 @@ function Feedback({ kind, profile, signedIn, login, reload }: {
   const [busy, setBusy] = useState(false);
 
   const [message, setMessage] = useState('');
+
+  async function pickPhoto() {
+    setPreparingPhoto(true);
+    setMessage('');
+    try {
+      const image = await chooseReviewPhoto();
+      if (image) setPhoto(image);
+    } catch (failure) { setMessage(errorMessage(failure)); }
+    finally { setPreparingPhoto(false); }
+  }
 
   async function submit(action: 'report' | 'rate' | 'block') {
     if (busy) return;
@@ -1201,8 +1217,9 @@ function Feedback({ kind, profile, signedIn, login, reload }: {
         await api.blockProfile(kind, profile.id);
         reload();
       } else {
-        await api.rate(kind, profile.id, myRating ?? stars, comment.trim());
+        await api.rate(kind, profile.id, myRating ?? stars, comment.trim(), photo);
         setComment('');
+        setPhoto(null);
         comments.reload();
         reload();
       }
@@ -1219,13 +1236,19 @@ function Feedback({ kind, profile, signedIn, login, reload }: {
       <RatingSummary value={profile.rating} />
       <NetworkState {...comments} retry={comments.reload} />
       {comments.items?.length === 0 && <Text style={ui.body}>{t('Ainda não há comentários.')}</Text>}
-      {comments.items?.map((item, index) => <View key={item.created_at + '/' + index} style={marketProfileStyles.reviewComment}>
+      {comments.items?.map((item, index) => <View key={item.id ?? item.created_at + '/' + index} style={marketProfileStyles.reviewComment}>
         <View style={circuit.row}>
           <Icon name="star" size={16} tint={color.goldInk} />
           <Text style={ui.label}>{item.stars} {t('de 5')}</Text>
           <Text style={ui.small}>{commentDate.format(new Date(item.created_at))}</Text>
         </View>
-        <Text style={ui.body}>{item.comment}</Text>
+        {!!item.comment && <Text style={ui.body}>{item.comment}</Text>}
+        {!!item.photo && <ReviewPhoto photo={item.photo} />}
+        {signedIn && kind === 'vendor' && profile.owned && !!item.id && (
+          item.reported || reportedReviews.includes(item.id) ? <Text style={ui.small}>{t('Denúncia enviada.')}</Text> :
+            <Button variant="secondary" icon="flag-outline" style={{ alignSelf: 'flex-start' }}
+              onPress={() => setReportReviewId(item.id)}>{t('Denunciar comentário')}</Button>
+        )}
       </View>)}
       {comments.more && <Button variant="secondary" busy={comments.moreBusy} onPress={comments.loadMore}>{t('Ver mais comentários')}</Button>}
       <ErrorText>{comments.moreError}</ErrorText>
@@ -1238,13 +1261,18 @@ function Feedback({ kind, profile, signedIn, login, reload }: {
           label={value + (value === 1 ? t(' estrela') : t(' estrelas'))} icon={value <= stars ? 'star' : 'star-outline'}
           selected={value === stars} onPress={() => setStars(value)} />)}</View>
       </>}
-      {canAddComment && <>
+      {canAddComment &&
         <Field label={myRating ? t('Adicionar comentário') : t('Comentário (opcional)')} multiline maxLength={600}
-          value={comment} onChangeText={setComment} editable={!busy} />
-        <Button busy={busy} disabled={myRating ? !comment.trim() : !stars} onPress={() => void submit('rate')}>
-          {myRating ? t('Enviar comentário') : t('Enviar avaliação')}
-        </Button>
-      </>}
+          value={comment} onChangeText={setComment} editable={!busy} />}
+      {canAddPhoto && (photo ? <View style={circuit.row}>
+        <ReviewPhoto photo={photo} />
+        <IconButton name="close" label={t('Remover foto da avaliação')} disabled={busy} onPress={() => setPhoto(null)} />
+      </View> : <Button variant="secondary" icon="image-plus" disabled={busy} busy={preparingPhoto}
+        onPress={() => void pickPhoto()}>{t('Adicionar foto à avaliação')}</Button>)}
+      {(canAddComment || canAddPhoto) && <Button busy={busy}
+        disabled={preparingPhoto || (myRating ? !comment.trim() && !photo : !stars)} onPress={() => void submit('rate')}>
+        {myRating ? (comment.trim() ? t('Enviar comentário') : t('Enviar foto')) : t('Enviar avaliação')}
+      </Button>}
       <Button variant="secondary" icon="flag-outline" disabled={busy} onPress={() => {
         setBlocking(false);
         setReporting(value => !value);
@@ -1263,11 +1291,39 @@ function Feedback({ kind, profile, signedIn, login, reload }: {
       }}>{t('Bloquear perfil')}</Button>}
       <Text accessibilityLiveRegion="polite" style={ui.small}>{message}</Text>
     </Panel>}
+    {!!reportReviewId && <ReviewReportSheet reviewId={reportReviewId} close={() => setReportReviewId(undefined)}
+      sent={() => {
+        setReportedReviews(current => [...current, reportReviewId]);
+        setReportReviewId(undefined);
+      }} />}
   </>;
 
 }
 
+function ReviewReportSheet({ reviewId, close, sent }: { reviewId: string; close: () => void; sent: () => void }) {
+  const [reason, setReason] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+
+  async function submit() {
+    if (busy || reason.trim().length < 5) return;
+    setBusy(true);
+    setError('');
+    try { await api.reportVendorReview(reviewId, reason.trim()); sent(); }
+    catch (failure) { setError(errorMessage(failure)); }
+    finally { setBusy(false); }
+  }
+
+  return <Sheet title={t('Denunciar comentário')} onClose={() => { if (!busy) close(); }}>
+    <Field label={t('Motivo da denúncia')} multiline maxLength={600} value={reason} onChangeText={setReason} editable={!busy} />
+    <ErrorText>{error}</ErrorText>
+    <Button busy={busy} disabled={reason.trim().length < 5} onPress={() => void submit()}>{t('Enviar denúncia')}</Button>
+  </Sheet>;
+}
+
 type RegistrationStep = 'identity' | 'details' | 'schedule' | 'photos' | 'review';
+type ProfileSection = 'identity' | 'details' | 'photos';
+const profileSections: readonly ProfileSection[] = ['identity', 'details', 'photos'];
 const vendorRegistrationSteps: readonly RegistrationStep[] = ['identity', 'details', 'photos', 'review'];
 const marketRegistrationSteps: readonly RegistrationStep[] = ['identity', 'details', 'schedule', 'photos', 'review'];
 const registrationTitles = {
@@ -1285,13 +1341,21 @@ const weekDays = () => getLanguage() === 'en' ? ['Sun', 'Mon', 'Tue', 'Wed', 'Th
   : ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
 
 type ProfileEditorProps = {
-  kind: Kind; initial?: Profile; done: (id: string, city: City) => void; deleted: () => void; cancel: () => void; scrollToTop: () => void;
+  kind: Kind; initial?: Profile; done: (id: string, city: City) => void; cancel: () => void; scrollToTop: () => void;
   renderPage: RenderPage;
 };
 
 export function ExistingProfileEditor({ id, kind, ...props }: Omit<ProfileEditorProps, 'initial'> & { id: string }) {
   const load = useCallback((signal: AbortSignal) => kind === 'market' ? api.marketManagement(id, signal, true) : api.vendor(id, signal), [id, kind]);
   const result = useResource<Profile | null>(load);
+  const owned = !!result.value?.owned;
+  const { cancel } = props;
+
+  useEffect(() => {
+    if (owned || Platform.OS === 'web') return;
+    const listener = BackHandler.addEventListener('hardwareBackPress', () => { cancel(); return true; });
+    return () => listener.remove();
+  }, [owned, cancel]);
 
   if (!result.value?.owned) return props.renderPage(<>
     <NetworkState {...result} retry={result.reload} />
@@ -1301,9 +1365,8 @@ export function ExistingProfileEditor({ id, kind, ...props }: Omit<ProfileEditor
   return <ProfileEditor {...props} kind={kind} initial={result.value} />;
 }
 
-export function ProfileEditor({ kind, initial, done, deleted, cancel, scrollToTop, renderPage }: ProfileEditorProps) {
+export function ProfileEditor({ kind, initial, done, cancel, scrollToTop, renderPage }: ProfileEditorProps) {
 
-  const compact = useCompactLayout();
   const market = kind === 'market';
   const base = initial as Market | undefined;
 
@@ -1403,7 +1466,7 @@ export function ProfileEditor({ kind, initial, done, deleted, cancel, scrollToTo
 
   const [photos, setPhotos] = useState(initial?.photos ?? []);
   const [heroPhotos, setHeroPhotos] = useState(initial?.hero_photos ?? (market ? initial?.photos ?? [] : []));
-  const [profileSection, setProfileSection] = useState<'identity' | 'details' | 'products' | 'hero'>();
+  const [profileSection, setProfileSection] = useState<ProfileSection>();
   const [registrationStep, setRegistrationStep] = useState<RegistrationStep>('identity');
   const [returnToReview, setReturnToReview] = useState(false);
   const [showValidation, setShowValidation] = useState(false);
@@ -1429,10 +1492,6 @@ export function ProfileEditor({ kind, initial, done, deleted, cancel, scrollToTo
   const [starts, setStarts] = useState('09:00');
   const [ends, setEnds] = useState('17:00');
 
-  const [confirmDelete, setConfirmDelete] = useState(false);
-
-  const [deleteError, setDeleteError] = useState('');
-
   const formBusy = busy || photoBusy || avatarBusy;
   const registrationSteps = market ? marketRegistrationSteps : vendorRegistrationSteps;
   const stepIndex = registrationSteps.indexOf(registrationStep);
@@ -1451,6 +1510,13 @@ export function ProfileEditor({ kind, initial, done, deleted, cancel, scrollToTo
     scrollToTop();
   }, [scrollToTop]);
 
+  const openProfileSection = useCallback((section?: ProfileSection) => {
+    setProfileSection(section);
+    setError('');
+    Keyboard.dismiss();
+    scrollToTop();
+  }, [scrollToTop]);
+
   useEffect(() => {
     if (!initial && market && registrationStep === 'details' && !locationStarted.current) {
       locationStarted.current = true;
@@ -1460,16 +1526,19 @@ export function ProfileEditor({ kind, initial, done, deleted, cancel, scrollToTo
 
   const goBack = useCallback(() => {
     if (formBusy) return;
-    if (returnToReview) goToStep('review');
+    if (initial) {
+      if (profileSection) openProfileSection();
+      else cancel();
+    } else if (returnToReview) goToStep('review');
     else if (stepIndex > 0) goToStep(registrationSteps[stepIndex - 1]);
     else cancel();
-  }, [cancel, formBusy, goToStep, registrationSteps, returnToReview, stepIndex]);
+  }, [cancel, formBusy, goToStep, initial, openProfileSection, profileSection, registrationSteps, returnToReview, stepIndex]);
 
   useEffect(() => {
-    if (initial || Platform.OS === 'web') return;
+    if (Platform.OS === 'web') return;
     const listener = BackHandler.addEventListener('hardwareBackPress', () => { goBack(); return true; });
     return () => listener.remove();
-  }, [goBack, initial]);
+  }, [goBack]);
 
   function validationFor(step: RegistrationStep): string {
     if (step === 'identity') {
@@ -1528,28 +1597,15 @@ export function ProfileEditor({ kind, initial, done, deleted, cancel, scrollToTo
 
   }
 
-  async function deleteStore() {
-
-    if (!initial || busy) return;
-
-    setBusy(true);
-
-    setDeleteError('');
-
-    try { await (kind === 'vendor' ? api.deleteVendor(initial.id) : api.deleteMarket(initial.id)); deleted(); }
-
-    catch (failure) { setDeleteError(errorMessage(failure)); }
-
-    finally { setBusy(false); }
-
-  }
-
   async function save() {
     if (formBusy) return;
     for (const step of registrationSteps) {
       const issue = validationFor(step);
       if (!issue) continue;
-      if (initial) setError(issue);
+      if (initial && (step === 'identity' || step === 'details')) {
+        openProfileSection(step);
+        setError(issue);
+      }
       else { goToStep(step, true); setShowValidation(true); }
       return;
     }
@@ -1559,7 +1615,7 @@ export function ProfileEditor({ kind, initial, done, deleted, cancel, scrollToTo
     setError('');
     const primary = initial && profileCategories.includes(initial.category) ? initial.category : profileCategories[0];
     const values: ProfileDraft = {
-      name, description, category: primary, city_id: city.id, phone: normalizedPhone, photos,
+      name, description, category: primary, city_id: city.id, df_region_id: city.dfRegionId ?? null, phone: normalizedPhone, photos,
       product_descriptions: market ? undefined : photos.map((_, index) => productDescriptions[index] ?? ''),
       hero_photos: heroPhotos, published: true, address, lat: point?.lat, lng: point?.lng,
       avatar, categories: profileCategories,
@@ -1587,7 +1643,7 @@ export function ProfileEditor({ kind, initial, done, deleted, cancel, scrollToTo
         </View>
       </View>
       {!market && <Field icon="account-outline" label={t('Nome do responsável')} value={ownerName} onChangeText={setOwnerName} maxLength={100} />}
-      {!initial && <PhoneField business city={city} value={phone} onChange={setPhone} />}
+      <PhoneField business city={city} value={phone} onChange={setPhone} />
       {!market && <Field label={t('Instagram (opcional)')} social="instagram" value={instagram}
         onChangeText={setInstagram} autoCapitalize="none" autoCorrect={false} />}
       <Button variant="secondary" icon="camera-plus-outline" disabled={busy || photoBusy} busy={avatarBusy} onPress={() => void pickAvatar()}>
@@ -1622,14 +1678,14 @@ export function ProfileEditor({ kind, initial, done, deleted, cancel, scrollToTo
 
   function renderDetails() {
     return <>
-      {initial && <PhoneField business city={city} value={phone} onChange={setPhone} />}
       <CityField city={city} onChange={value => {
-        if (value?.id === city?.id) return;
+        if (value?.id === city?.id && (value?.dfRegionId ?? null) === (city?.dfRegionId ?? null)) return;
         ++locationRevision.current;
         setLocationBusy(false);
         setLocationError('');
         setCity(value);
-        setPoint(null);
+        if (value?.id !== city?.id) setPoint(null);
+        setMapVersion(version => version + 1);
         setLookupPoint(undefined);
       }} />
       {market && <>
@@ -1655,7 +1711,7 @@ export function ProfileEditor({ kind, initial, done, deleted, cancel, scrollToTo
           setLookupPoint(value);
         }} />}
       </>}
-      {!initial && renderCategoryPicker()}
+      {renderCategoryPicker()}
       <Field icon="text-box-outline" label={market ? t('Sobre a feira (opcional)') : t('Sobre o negócio (opcional)')}
         multiline value={description} onChangeText={setDescription} maxLength={1500} />
     </>;
@@ -1725,20 +1781,20 @@ export function ProfileEditor({ kind, initial, done, deleted, cancel, scrollToTo
     </>;
   }
 
-  function renderReview() {
+  function renderReview<Step extends RegistrationStep>(sections: readonly Step[], editSection: (step: Step) => void) {
     const review: Partial<Record<RegistrationStep, ReactNode>> = {
       identity: <View style={registrationStyles.identity}>
         <Avatar name={name} photo={avatar} size={62} />
         <View style={[registrationStyles.fill, ui.field]}>
-          <Text style={ui.label}>{name.trim()}</Text>
-          {!market && <Text style={ui.body}>{ownerName.trim()}</Text>}
-          <Text style={ui.body}>{displayCircuitoPhone(phone, cityCountry(city))}</Text>
+          <Text style={ui.label}>{name.trim() || profileNameLabel}</Text>
+          {!market && !!ownerName.trim() && <Text style={ui.body}>{ownerName.trim()}</Text>}
+          <Text style={ui.body}>{displayCircuitoPhone(phone, cityCountry(city)) || t('WhatsApp não informado')}</Text>
           {!!handle && <Text style={ui.body}>@{handle}</Text>}
         </View>
       </View>,
       details: <>
-        {city && <Text style={ui.body}>{cityLabel(city)}</Text>}
-        {market && <Text style={ui.body}>{address.trim()}</Text>}
+        <Text style={ui.body}>{city ? cityLabel(city) : t('Cidade não informada')}</Text>
+        {market && <Text style={ui.body}>{address.trim() || t('Endereço não informado')}</Text>}
         <CategoryTags values={profileCategories} />
         {!market && <VendorSubcategoryTags value={selectedSubcategories} />}
         {!!description.trim() && <Text style={ui.body}>{description.trim()}</Text>}
@@ -1760,12 +1816,12 @@ export function ProfileEditor({ kind, initial, done, deleted, cancel, scrollToTo
         </> : <Text style={ui.body}>{t('Sem fotos de capa ou galeria.')}</Text>}
       </>,
     };
-    return registrationSteps.slice(0, -1).map(step => (
+    return sections.map(step => (
       <View key={step} style={registrationStyles.reviewSection}>
         <View style={registrationStyles.reviewHeader}>
           <Text accessibilityRole="header" style={[ui.label, registrationStyles.fill]}>{t(registrationTitles[step])}</Text>
           <Pressable accessibilityRole="button" accessibilityLabel={t('Editar {0}', t(registrationTitles[step]).toLocaleLowerCase(locale()))}
-            disabled={formBusy} onPress={() => goToStep(step, true)}
+            disabled={formBusy} onPress={() => editSection(step)}
             style={({ pressed }) => [registrationStyles.edit, (pressed || formBusy) && ui.pressed]}>
             <Icon name="pencil-outline" size={16} /><Text style={registrationStyles.editLabel}>{t('Editar')}</Text>
           </Pressable>
@@ -1774,6 +1830,8 @@ export function ProfileEditor({ kind, initial, done, deleted, cancel, scrollToTo
       </View>
     ));
   }
+
+  const renderPhotos = () => <>{renderHeroPhotos()}{renderGallery()}</>;
 
   if (!initial) {
     const review = registrationStep === 'review';
@@ -1784,7 +1842,7 @@ export function ProfileEditor({ kind, initial, done, deleted, cancel, scrollToTo
       : t('Continuar');
     const fields = {
       identity: renderIdentity, details: renderDetails, schedule: renderSchedule,
-      photos: () => <>{renderHeroPhotos()}{renderGallery()}</>, review: renderReview,
+      photos: renderPhotos, review: () => renderReview(registrationSteps.slice(0, -1), step => goToStep(step, true)),
     };
 
     return renderPage(<>
@@ -1814,67 +1872,26 @@ export function ProfileEditor({ kind, initial, done, deleted, cancel, scrollToTo
     </>, { back: { onPress: goBack, disabled: formBusy } });
   }
 
-  const identityComplete = name.trim().length >= 2 && (market || ownerName.trim().length >= 2 && (!instagram.trim() || !!handle));
-  const detailsComplete = !!normalizedPhone && !!city && (!market || address.trim().length >= 2);
-  const sectionTitles = {
-    hero: t('Imagens da capa'), identity: market ? t('Perfil da feira') : t('Perfil do expositor'),
-    details: market ? t('Informações e localização') : t('Informações do expositor'), products: market ? t('Galeria da feira') : t('Produtos'),
-  };
+  const profileFields = { identity: renderIdentity, details: renderDetails, photos: renderPhotos };
 
   return renderPage(<>
-    <Pressable accessibilityRole="button" accessibilityLabel={t('Adicionar ou editar imagens da capa')}
-      onPress={() => setProfileSection('hero')} style={marketProfileStyles.hero}>
-      {heroPhotos.length ? <Image source={{ uri: photoUri(heroPhotos[0]) }} resizeMode="cover" style={marketProfileStyles.heroImage} />
-        : <View style={marketProfileStyles.heroPlaceholder}>
-          <Icon name="image-multiple-outline" size={56} /><Text style={ui.body}>{t('Toque para adicionar sua capa')}</Text>
-        </View>}
-      <View style={[registrationStyles.heroAction, { backgroundColor: heroPhotos.length ? color.white : color.danger }]}>
-        <Icon name={heroPhotos.length ? 'check-circle-outline' : 'camera-plus-outline'} tint={heroPhotos.length ? color.green : color.white} />
-        <Text style={[ui.label, { color: heroPhotos.length ? color.ink : color.white }]}>
-          {heroPhotos.length ? t('Toque para editar fotos da capa') : t('Adicionar fotos da capa')}
-        </Text>
-      </View>
-    </Pressable>
-    <View style={[marketProfileStyles.sheet, compact && ui.compactSurface]}>
-      <Text style={ui.body}>{t('Use o botão de cada seção para editar.')}</Text>
-      <Button variant="secondary" incomplete={!identityComplete} icon={identityComplete ? 'check-circle-outline' : 'pencil-outline'}
-        onPress={() => setProfileSection('identity')}>{market ? t('Editar nome e foto da feira') : t('Editar nome, foto e Instagram')}</Button>
-      <View style={registrationStyles.identity}>
-        <Avatar name={name} photo={avatar} size={64} />
-        <View style={registrationStyles.fill}>
-          <Text style={ui.heading}>{name || profileNameLabel}</Text>
-          {!!handle && <Text style={ui.body}>@{handle}</Text>}
-        </View>
-      </View>
-      <SectionHeading>{market ? t('Informações da feira') : t('Informações do expositor')}</SectionHeading>
-      <Button variant="secondary" incomplete={!detailsComplete} icon={detailsComplete ? 'check-circle-outline' : 'pencil-outline'}
-        onPress={() => setProfileSection('details')}>{market ? t('Editar informações e localização') : t('Editar informações')}</Button>
-      <Text style={ui.body}>{city ? cityLabel(city) : t('Cidade não informada')}</Text>
-      <Text style={ui.body}>{market ? (address || t('Endereço não informado')) : (displayCircuitoPhone(phone, cityCountry(city)) || t('WhatsApp não informado'))}</Text>
-      {!!description && <Text style={ui.body}>{description}</Text>}
-      {market && !!point && <MapPicker key={point.lat + '/' + point.lng} city={city} point={point} />}
-      {renderCategoryPicker()}
-      <Button variant="secondary" incomplete={!photos.length} icon={photos.length ? 'check-circle-outline' : 'pencil-outline'}
-        onPress={() => setProfileSection('products')}>{market ? t('Editar galeria da feira') : t('Editar produtos e fotos')}</Button>
-      <ProfilePhotoGrid photos={photos} descriptions={market ? undefined : productDescriptions} />
-      <FormActions label={t('Publicar')} busy={formBusy} error={error} onSave={() => void save()} onCancel={cancel} />
-      {market && <Button variant="danger" disabled={formBusy} onPress={() => { setDeleteError(''); setConfirmDelete(true); }}>{t('Excluir esta feira')}</Button>}
-    </View>
+    <Panel>
+      {profileSection ? <>
+        <Text accessibilityRole="header" style={ui.sectionTitle}>{t(registrationTitles[profileSection])}</Text>
+        {profileFields[profileSection]()}
+        <ErrorText>{error}</ErrorText>
+        <Button icon="check" disabled={formBusy} onPress={goBack}>{t('Concluir edição')}</Button>
+      </> : <>
+        <Text accessibilityRole="header" style={ui.sectionTitle}>{t('Revisar cadastro')}</Text>
+        <Text style={ui.body}>{t('Confira os dados e use Editar para alterar uma seção.')}</Text>
+        {renderReview(profileSections, openProfileSection)}
+        <ErrorText>{error}</ErrorText>
+        <Button icon="check" busy={busy} disabled={photoBusy || avatarBusy}
+          onPress={() => void save()}>{t('Salvar alterações')}</Button>
+      </>}
+    </Panel>
     {categoryMenu}
-    {profileSection && <Sheet contentKey={profileSection} title={sectionTitles[profileSection]}
-      onClose={() => { if (!formBusy) setProfileSection(undefined); }}>
-      {profileSection === 'hero' && renderHeroPhotos()}
-      {profileSection === 'identity' && renderIdentity()}
-      {profileSection === 'details' && renderDetails()}
-      {profileSection === 'products' && renderGallery()}
-      <Button disabled={formBusy} onPress={() => setProfileSection(undefined)}>{t('Concluir')}</Button>
-    </Sheet>}
-    {confirmDelete && <Sheet title={t('Excluir esta feira?')} onClose={() => { if (!busy) setConfirmDelete(false); }}>
-      <Text style={ui.body}>{initial.name}{' ' + t('e seus dados serão excluídos permanentemente.')}</Text>
-      <ErrorText>{deleteError}</ErrorText>
-      <Button variant="danger" busy={busy} onPress={() => void deleteStore()}>{t('Confirmar exclusão da feira')}</Button>
-    </Sheet>}
-  </>, { back: { onPress: cancel, disabled: formBusy } });
+  </>, { back: { onPress: goBack, disabled: formBusy } });
 }
 
 const registrationStyles = StyleSheet.create({
@@ -1893,8 +1910,6 @@ const registrationStyles = StyleSheet.create({
   reviewHeader: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   edit: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 4, minHeight: 44, paddingHorizontal: 8 },
   editLabel: { color: color.green, fontWeight: '700' },
-  heroAction: { position: 'absolute', bottom: 44, alignSelf: 'center', borderRadius: 24, paddingHorizontal: 16,
-    paddingVertical: 12, flexDirection: 'row', gap: 8 },
 });
 
 export function ScheduleEditor({ market, date, repeating, done, cancel }: {

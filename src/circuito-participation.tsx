@@ -16,7 +16,7 @@ import { CardList, categoryIcons, CategoryField, CategoryTags, CityField, dateAn
 import { addDays, DateField } from './calendar';
 import { CategoryTiles } from './circuito-categories';
 
-import { cityCountry, cityLabel, parsePrice, photoUri, type City } from './model';
+import { cityCountry, cityDisplayName, cityLabel, parsePrice, photoUri, type City } from './model';
 
 import { Button, Chip, Empty, ErrorText, Field, Icon, PickerField, SectionHeading, Sheet, color, styles as ui } from './ui';
 
@@ -118,21 +118,24 @@ export function ParticipationHub({ marketId, initialSection = 'entries', listing
   const [statusFilter, setStatusFilter] = useState<ParticipationFilter | undefined>('open');
 
 
-  const [cityOverride, setCityOverride] = useState<{ city?: City; defaultId?: number }>();
-  const filterCity = cityOverride && cityOverride.defaultId === defaultCity?.id ? cityOverride.city : defaultCity;
-  function setFilterCity(city?: City) { setCityOverride({ city, defaultId: defaultCity?.id }); }
+  const [cityOverride, setCityOverride] = useState<{ city?: City; defaultCity?: City }>();
+  const filterCity = cityOverride && cityOverride.defaultCity?.id === defaultCity?.id
+    && cityOverride.defaultCity?.dfRegionId === defaultCity?.dfRegionId ? cityOverride.city : defaultCity;
+  function setFilterCity(city?: City) { setCityOverride({ city, defaultCity }); }
   const [filterMarket, setFilterMarket] = useState<string | null>();
   const [choosingMarket, setChoosingMarket] = useState(false);
   const [marketPickerUsed, setMarketPickerUsed] = useState(false);
   const needsMarketOptions = !listingId && !marketId && (!vendorMode || marketPickerUsed);
   const marketOptionsCity = vendorMode ? filterCity?.id : undefined;
-  const loadMarkets = useCallback((signal: AbortSignal) => needsMarketOptions ? api.listingMarkets(signal, marketOptionsCity) : Promise.resolve([]),
-    [needsMarketOptions, marketOptionsCity]);
+  const marketOptionsRegion = vendorMode ? filterCity?.dfRegionId : undefined;
+  const loadMarkets = useCallback((signal: AbortSignal) => needsMarketOptions
+    ? api.listingMarkets(signal, marketOptionsCity, marketOptionsRegion) : Promise.resolve([]),
+    [needsMarketOptions, marketOptionsCity, marketOptionsRegion]);
   const marketOptions = useResource(loadMarkets, revision);
   const defaultAdminMarket = !vendorMode && requestedSection === 'openings' ? marketOptions.value?.[0]?.id : undefined;
   const effectiveMarket = marketId ?? (filterMarket === undefined ? defaultAdminMarket : filterMarket ?? undefined);
   const [openingStatus, setOpeningStatus] = useState<'open' | 'closed'>('open');
-  const allMarketsLabel = vendorMode && requestedSection === 'openings' && filterCity ? t('Todas as feiras em {0}', filterCity.name) : t('Todas as feiras');
+  const allMarketsLabel = vendorMode && requestedSection === 'openings' && filterCity ? t('Todas as feiras em {0}', cityDisplayName(filterCity)) : t('Todas as feiras');
   const visibleMarkets = marketOptions.value ?? [];
 
   const entryStatus = !listingId && requestedSection === 'entries' ? statusFilter : undefined;
@@ -150,11 +153,12 @@ export function ParticipationHub({ marketId, initialSection = 'entries', listing
   const loadMarketHeader = useCallback((signal: AbortSignal) => marketAdsId ? api.marketPage(marketAdsId, signal, true) : Promise.resolve(null), [marketAdsId]);
   const marketHeader = useResource(loadMarketHeader, revision);
   const cityId = !listingId && !marketId && vendorMode && requestedSection === 'openings' ? filterCity?.id : undefined;
+  const dfRegionId = cityId != null ? filterCity?.dfRegionId : undefined;
   const load = useCallback((signal: AbortSignal) => api.dashboard({
     section: listingId ? 'both' : requestedSection, offset: page * 60, marketId: effectiveMarket,
     status: entryStatus, openingId: listingId, openingStatus, openingDay, openingEnd, cityId,
-    category: activeCategory, signal,
-  }), [activeCategory, cityId, effectiveMarket, entryStatus, listingId, openingDay, openingEnd, openingStatus, page, requestedSection]);
+    category: activeCategory, dfRegionId, signal,
+  }), [activeCategory, cityId, dfRegionId, effectiveMarket, entryStatus, listingId, openingDay, openingEnd, openingStatus, page, requestedSection]);
 
   const result = useResource(load, revision);
 

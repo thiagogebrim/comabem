@@ -13,6 +13,9 @@ const androidChannels: Record<PushAlertKind, { id: string; labels: Record<Langua
   vendor_rating: { id: 'vendor-ratings', labels: { en: 'Vendor ratings', 'pt-BR': 'Avaliações de expositores' } },
   application_approved: { id: 'application-approved', labels: { en: 'Accepted applications', 'pt-BR': 'Inscrições aprovadas' } },
   application_received: { id: 'application-received', labels: { en: 'Pending applications', 'pt-BR': 'Inscrições pendentes' } },
+  market_date_canceled: { id: 'market-date-canceled', labels: { en: 'Canceled market dates', 'pt-BR': 'Datas de feiras canceladas' } },
+  vendor_booking_canceled: { id: 'vendor-booking-canceled', labels: { en: 'Canceled vendor bookings', 'pt-BR': 'Cancelamentos de expositores' } },
+  organizer_booking_canceled: { id: 'organizer-booking-canceled', labels: { en: 'Bookings removed by organizers', 'pt-BR': 'Remoções feitas por organizadores' } },
 };
 export const notificationPushAvailable = Platform.OS === 'ios'
   || (Platform.OS === 'android' && Constants.expoConfig?.extra?.androidRatingPush === true);

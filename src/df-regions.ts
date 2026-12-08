@@ -43,6 +43,6 @@ export const dfRegions = ([
   [30, 'Vicente Pires', -15.80306, -48.02699],
 ] as const).map(([id, name, lat, lng]) => ({ id, name, point: { lat, lng } }));
 
-export function dfRegion(id?: number) {
+export function dfRegion(id?: number | null) {
   return dfRegions.find(region => region.id === id);
 }

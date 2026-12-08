@@ -163,9 +163,8 @@ export function PhoneField({ value, onChange, business = false, city }: {
 
 const cityPageSize = 25;
 
-export function CityField({ city, onChange, label = t('Cidade'), optional = false, regionId, onChooseDf }: {
+export function CityField({ city, onChange, label = t('Cidade'), optional = false }: {
   city?: City; onChange: (city?: City) => void; label?: string; optional?: boolean;
-  regionId?: number; onChooseDf?: (city: City, regionId?: number) => void;
 }) {
   const [open, setOpen] = useState(false);
   const [country, setCountry] = useState<Country>();
@@ -180,10 +179,10 @@ export function CityField({ city, onChange, label = t('Cidade'), optional = fals
     ? code.toLowerCase() === query
     : normalizeSearch(name).includes(query) || code.toLowerCase().startsWith(query)) : [];
   const availableCities = open && stateName ? localCities(state, country) : [];
-  const dfCity = onChooseDf && country === 'BR' && state === 'DF'
+  const dfCity = country === 'BR' && state === 'DF'
     ? availableCities.find(item => item.id === federalDistrictCityId) : undefined;
-  const selectedDf = !!onChooseDf && city?.id === federalDistrictCityId;
-  const selectedRegion = selectedDf ? dfRegion(regionId) : undefined;
+  const selectedDf = city?.id === federalDistrictCityId;
+  const selectedRegion = selectedDf ? dfRegion(city.dfRegionId) : undefined;
   const fieldLabel = selectedDf ? (selectedRegion ? selectedRegion.name + ' · DF' : t('Todo o DF'))
     : city ? cityLabel(city) : label === t('Cidade') ? t('Escolher cidade') : label;
   const regionResults = dfCity ? dfRegions.filter(item => normalizeSearch(item.name).includes(query)) : [];
@@ -213,12 +212,6 @@ export function CityField({ city, onChange, label = t('Cidade'), optional = fals
     Keyboard.dismiss();
     setOpen(false);
     onChange(next);
-  }
-
-  function chooseRegion(next: City, id?: number) {
-    Keyboard.dismiss();
-    setOpen(false);
-    onChooseDf?.(next, id);
   }
 
   return <View style={ui.field}>
@@ -251,12 +244,12 @@ export function CityField({ city, onChange, label = t('Cidade'), optional = fals
         <CityPickerOption name={t('Brasil')} code="BR" onPress={() => changeCountry('BR')} />
         <CityPickerOption name={t('Estados Unidos')} code="US" onPress={() => changeCountry('US')} />
       </View> : dfCity ? <>
-        <CityPickerOption name={t('Todo o DF')} selected={selectedDf && !selectedRegion} onPress={() => chooseRegion(dfCity)} />
+        <CityPickerOption name={t('Todo o DF')} selected={selectedDf && !selectedRegion} onPress={() => choose(dfCity)} />
         {regionResults.length === 0 && <Text accessibilityLiveRegion="polite" aria-live="polite" style={ui.body}>
           {t('Nenhuma região encontrada.')}
         </Text>}
-        {regionResults.map(item => <CityPickerOption key={item.id} name={item.name} selected={selectedDf && item.id === regionId}
-          onPress={() => chooseRegion(dfCity, item.id)} />)}
+        {regionResults.map(item => <CityPickerOption key={item.id} name={item.name} selected={item.id === selectedRegion?.id}
+          onPress={() => choose({ ...dfCity, dfRegionId: item.id })} />)}
       </> : stateName ? <>
         {cityResults.length === 0 ? <Text accessibilityLiveRegion="polite" aria-live="polite" style={ui.body}>
           {t('Nenhuma cidade encontrada neste estado.')}
@@ -338,8 +331,8 @@ export function PhotoStrip({ photos }: { photos?: string[] }) {
   </> : null;
 }
 
-export function ProfileSummary({ item, showCategories = true, showInstagram = true, photoClickable = false }: {
-  item: Profile; showCategories?: boolean; showInstagram?: boolean; photoClickable?: boolean;
+export function ProfileSummary({ item, showCategories = true, showInstagram = true, photoClickable = false, nameAsHeading = false }: {
+  item: Profile; showCategories?: boolean; showInstagram?: boolean; photoClickable?: boolean; nameAsHeading?: boolean;
 }) {
   const [viewingPhoto, setViewingPhoto] = useState(false);
   const galleryPhotos = [...(item.cover ? [item.cover] : []), ...(item.photos ?? [])];
@@ -347,7 +340,7 @@ export function ProfileSummary({ item, showCategories = true, showInstagram = tr
     <View style={styles.profileRow}>
       <Avatar name={item.name} photo={item.cover} size={62} onPress={photoClickable && galleryPhotos.length ? () => setViewingPhoto(true) : undefined} />
       <View style={styles.profileInfo}>
-        <Text style={styles.profileName}>{item.name}</Text>
+        <Text accessibilityRole={nameAsHeading ? 'header' : undefined} style={styles.profileName}>{item.name}</Text>
         <RatingSummary value={item.rating} />
         <View style={styles.profileMeta}>
           <View style={styles.locationMeta}><Icon name="map-marker-outline" size={15} tint={color.muted} /><Text style={ui.small}>{cityLabel(item.city)}</Text></View>

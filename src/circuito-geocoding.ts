@@ -1,5 +1,5 @@
 import { localCities } from './locations';
-import { cityCountry, normalizeSearch, type City, type Country, type Point } from './model';
+import { cityCountry, cityDisplayName, normalizeSearch, type City, type Country, type Point } from './model';
 
 const states: Record<string, string> = {
 
@@ -39,7 +39,7 @@ export async function findAddress(address: string, city?: City, signal?: AbortSi
   const region = cityCountry(city);
   const regionLabel = region === 'US' ? 'United States' : 'Brasil';
   const queries: [string, Country][] = city ? [
-    [[address.trim(), city.name, city.state, regionLabel].join(', '), region],
+    [[address.trim(), cityDisplayName(city), city.state, regionLabel].join(', '), region],
     [[address.trim(), regionLabel].join(', '), region],
   ] : [[address.trim() + ', Brasil', 'BR'], [address.trim() + ', United States', 'US']];
   const key = normalizeSearch(queries[0][0]);

@@ -1,9 +1,10 @@
 import { useCallback, useState } from 'react';
 import { Text, View } from 'react-native';
-import { api, errorMessage, type ModerationProfileRef, type ModerationReport, type Profile, type ReportAction } from './circuito-api';
+import { api, errorMessage, type ModerationProfileRef, type ModerationReport, type Profile, type ReportAction, type VendorReviewReport } from './circuito-api';
 import { t } from './circuito-language';
 import { NetworkState, Panel, useResource } from './circuito-ui';
 import { PhotoGallery } from './gallery';
+import { ReviewPhoto } from './photos';
 import { Button, Chip, Empty, ErrorText, Sheet, styles as ui } from './ui';
 
 export function PublicationStatus({ profile }: { profile: Profile }) {
@@ -59,22 +60,40 @@ type ModerationSelection = { profile: ModerationProfileRef; report?: ModerationR
 
 function ModerationCenter({ close, changed }: { close: () => void; changed: () => void }) {
   const queue = useResource(api.moderationQueue);
-  const [tab, setTab] = useState<'profiles' | 'reports'>('reports');
+  const [tab, setTab] = useState<'profiles' | 'reports' | 'reviewReports'>('reports');
   const [selected, setSelected] = useState<ModerationSelection>();
+  const [selectedReview, setSelectedReview] = useState<VendorReviewReport>();
+  const reviewReports = useResource(api.vendorReviewReports, 0, tab === 'reviewReports');
   function decided() {
     setSelected(undefined);
     changed();
     queue.reload();
   }
   return <Sheet title={t('Moderação')} onClose={close}>
-    {selected ? <ModerationDetail key={selected.profile.id + (selected.report?.id ?? '')} selection={selected}
+    {selectedReview ? <ReviewReportDetail key={selectedReview.id} report={selectedReview} back={() => setSelectedReview(undefined)}
+      decided={() => {
+        setSelectedReview(undefined);
+        changed();
+        reviewReports.reload();
+      }} /> : selected ? <ModerationDetail key={selected.profile.id + (selected.report?.id ?? '')} selection={selected}
       back={() => setSelected(undefined)} decided={decided} /> : <>
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
         <Chip label={t('Denúncias')} selected={tab === 'reports'} onPress={() => setTab('reports')} />
+        <Chip label={t('Comentários denunciados')} selected={tab === 'reviewReports'} onPress={() => setTab('reviewReports')} />
         <Chip label={t('Publicações em análise')} selected={tab === 'profiles'} onPress={() => setTab('profiles')} />
       </View>
-      <NetworkState loading={queue.loading} error={queue.error} retry={queue.reload} />
-      {queue.value?.[tab].length === 0 && <Empty title={t('Nenhuma pendência')} body={t('Denúncias e correções de perfis moderados aparecerão aqui.')} />}
+      {tab === 'reviewReports' ? <>
+        <NetworkState {...reviewReports} retry={reviewReports.reload} />
+        {reviewReports.value?.length === 0 && <Text style={ui.body}>{t('Nenhum comentário denunciado.')}</Text>}
+        {reviewReports.value?.map(report => <Panel key={report.id}>
+          <Text style={ui.label}>{report.vendor_name}</Text>
+          <Text style={ui.body}>{report.reason}</Text>
+          <Button variant="secondary" onPress={() => setSelectedReview(report)}>{t('Revisar denúncia')}</Button>
+        </Panel>)}
+      </> : <>
+        <NetworkState {...queue} retry={queue.reload} />
+        {queue.value?.[tab].length === 0 && <Empty title={t('Nenhuma pendência')} body={t('Denúncias e correções de perfis moderados aparecerão aqui.')} />}
+      </>}
       {tab === 'profiles' && queue.value?.profiles.map(profile => <Panel key={profile.id}>
         <Text style={ui.label}>{profile.name}</Text>
         <Button variant="secondary" onPress={() => setSelected({ profile })}>{t('Revisar perfil')}</Button>
@@ -86,6 +105,45 @@ function ModerationCenter({ close, changed }: { close: () => void; changed: () =
       </Panel>)}
     </>}
   </Sheet>;
+}
+
+function ReviewReportDetail({ report, back, decided }: { report: VendorReviewReport; back: () => void; decided: () => void }) {
+  const load = useCallback((signal: AbortSignal) => api.vendorReviewReport(report.id, signal), [report.id]);
+  const review = useResource(load);
+  const [confirming, setConfirming] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+
+  async function resolve(action: 'remove' | 'dismiss') {
+    if (busy) return;
+    setBusy(true);
+    setError('');
+    try { await api.resolveVendorReviewReport(report.id, action); decided(); }
+    catch (failure) { setError(errorMessage(failure)); }
+    finally { setBusy(false); }
+  }
+
+  return <>
+    <Button variant="secondary" disabled={busy} onPress={back}>{t('Voltar')}</Button>
+    <NetworkState {...review} retry={review.reload} />
+    <ErrorText>{error}</ErrorText>
+    {review.value && <Panel>
+      <Text style={ui.sectionTitle}>{report.vendor_name}</Text>
+      <Text style={ui.label}>{review.value.stars} {t('de 5')}</Text>
+      {!!review.value.comment && <Text style={ui.body}>{review.value.comment}</Text>}
+      {!!review.value.photo && <ReviewPhoto photo={review.value.photo} />}
+      <Text style={ui.label}>{t('Motivo da denúncia')}</Text>
+      <Text style={ui.body}>{report.reason}</Text>
+      {confirming ? <>
+        <Text style={ui.body}>{t('O comentário e a foto serão removidos. A nota em estrelas será preservada.')}</Text>
+        <Button variant="danger" busy={busy} onPress={() => void resolve('remove')}>{t('Confirmar ação')}</Button>
+        <Button variant="secondary" disabled={busy} onPress={() => setConfirming(false)}>{t('Cancelar')}</Button>
+      </> : <>
+        <Button variant="secondary" busy={busy} onPress={() => void resolve('dismiss')}>{t('Arquivar denúncia')}</Button>
+        <Button variant="danger" disabled={busy} onPress={() => setConfirming(true)}>{t('Remover conteúdo da avaliação')}</Button>
+      </>}
+    </Panel>}
+  </>;
 }
 
 function ModerationDetail({ selection, back, decided }: {

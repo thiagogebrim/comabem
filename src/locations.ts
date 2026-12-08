@@ -1,4 +1,5 @@
 import { bostonCity, type City, type Country, type Point } from './model';
+import { dfRegion, federalDistrictCityId } from './df-regions';
 
 type Municipality = [number, string, string, number?, number?];
 const bostonCenter = { lat: 42.3601, lng: -71.0589 };
@@ -38,6 +39,8 @@ export function localCities(state: string, country: Country = 'BR') {
 }
 export function cityCenter(city: City) {
   if (city.id === bostonCity.id) return bostonCenter;
+  const region = city.id === federalDistrictCityId ? dfRegion(city.dfRegionId) : undefined;
+  if (region) return region.point;
   const { centers, stateCenters } = municipalityIndex();
   return centers.get(city.id) ?? stateCenters.get(city.state) ?? { lat: -14.2, lng: -51.9 };
 }

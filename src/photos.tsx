@@ -1,7 +1,9 @@
 import * as ImagePicker from 'expo-image-picker';
 import { ImageManipulator, SaveFormat } from 'expo-image-manipulator';
 import { useState } from 'react';
-import { Image, Platform, StyleSheet, Text, View } from 'react-native';
+import { Image, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import { t } from './circuito-language';
+import { PhotoGallery } from './gallery';
 import { photoUri } from './model';
 import { Button, color, ErrorText, IconButton, SectionHeading, styles as ui } from './ui';
 
@@ -33,6 +35,26 @@ async function makeAvatar(uri: string) {
 export async function chooseAvatar() {
   const result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'] });
   return result.canceled ? null : makeAvatar(result.assets[0].uri);
+}
+
+export async function chooseReviewPhoto() {
+  try {
+    const result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'] });
+    return result.canceled ? null : await compressJpeg(result.assets[0].uri, 640, 98304);
+  } catch {
+    throw new Error('invalid_review_photo');
+  }
+}
+
+export function ReviewPhoto({ photo }: { photo: string }) {
+  const [viewing, setViewing] = useState(false);
+  return <>
+    <Pressable accessibilityRole="button" accessibilityLabel={t('Abrir foto da avaliação')}
+      onPress={() => setViewing(true)} style={({ pressed }) => [styles.reviewPhoto, pressed && ui.pressed]}>
+      <Image accessible={false} resizeMode="cover" source={{ uri: photoUri(photo) }} style={styles.thumb} />
+    </Pressable>
+    {viewing && <PhotoGallery photos={[photo]} initialIndex={0} close={() => setViewing(false)} />}
+  </>;
 }
 
 export function PhotoField({ photos, onChange, onWorking, title, hint, addLabel = 'Adicionar fotos',
@@ -78,6 +100,7 @@ export function PhotoField({ photos, onChange, onWorking, title, hint, addLabel 
 }
 
 const styles = StyleSheet.create({
+  reviewPhoto: { alignSelf: 'flex-start' },
   previews: { flexDirection: 'row', gap: 8, flexWrap: 'wrap' },
   preview: { alignItems: 'center', gap: 6 },
   thumb: { height: 86, width: 86, borderRadius: 10, backgroundColor: color.light },
