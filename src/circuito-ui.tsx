@@ -1,6 +1,6 @@
 import { displayDate, locale, t } from './circuito-language';
 import { PhotoGallery } from './gallery';
-import { Children, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { Children, useCallback, useEffect, useRef, useState, type ReactElement, type ReactNode } from 'react';
 
 import { ActivityIndicator, Image, Keyboard, Linking, Pressable, ScrollView, StyleSheet, Text, View, type ViewProps } from 'react-native';
 
@@ -18,6 +18,8 @@ export type RenderPage = (body: ReactNode, header?: {
   back?: { onPress: () => void; disabled?: boolean };
   summary?: ReactNode;
   profileHero?: ReactNode;
+  refreshControl?: ReactElement;
+  floatingAction?: ReactNode;
 }) => ReactNode;
 
 export const categoryKeys = Object.keys(categories) as Category[];

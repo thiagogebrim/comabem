@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { AppState, Linking, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import { AppState, Linking, Platform, Pressable, RefreshControl, StyleSheet, Text, View } from 'react-native';
 import { api, errorMessage, type AppNotification, type OrganizerBookingRemoval, type PushAlertKind, type PushAlertRole } from './circuito-api';
 import { displayDate, locale, t, type Language } from './circuito-language';
 import { readPushAlerts, savePushAlerts } from './rating-push';
-import { CardList, NetworkState, Panel, useResource } from './circuito-ui';
+import { CardList, NetworkState, Panel, useResource, type RenderPage } from './circuito-ui';
 import { Button, color, Empty, ErrorText, Icon, styles as ui, type IconName } from './ui';
 
 const pageSize = 25;
@@ -42,7 +42,7 @@ export function useNotificationCount(scope: string | undefined, revision: number
     };
   }, [scope, revision, attempt]);
 
-  return { count: scope && result?.scope === scope ? result.count : 0, refresh };
+  return { count: scope && result?.scope === scope ? result.count : 0, refresh, refreshRevision: attempt };
 }
 
 export function NotificationBell({ count, onPress }: { count: number; onPress: () => void }) {
@@ -60,7 +60,7 @@ const alertKinds: Record<PushAlertRole, PushAlertKind[]> = {
 };
 const alertLabels: Record<PushAlertKind, string> = {
   vendor_rating: 'Novas avaliações',
-  application_approved: 'Inscrições aprovadas',
+  application_approved: 'Decisões sobre inscrições',
   application_received: 'Inscrições pendentes',
   market_date_canceled: 'Datas de feiras canceladas',
   vendor_booking_canceled: 'Cancelamentos de expositores',
@@ -156,6 +156,8 @@ function notificationCopy(item: AppNotification): { title: string; message: stri
       return { title: t('Nova inscrição'), message: t('{0} se inscreveu para uma vaga em {1}.', item.vendor_name, item.market_name), icon: 'storefront-outline' };
     case 'application_approved':
       return { title: t('Inscrição aprovada'), message: t('{0} aprovou a inscrição de {1}.', item.market_name, item.vendor_name), icon: 'check-circle-outline' };
+    case 'application_rejected':
+      return { title: t('Inscrição recusada'), message: t('{0} recusou a inscrição de {1}.', item.market_name, item.vendor_name), icon: 'close-circle-outline' };
     case 'market_date_canceled':
       return { title: t('Data da feira cancelada'), message: t('{0} cancelou a data de {1}.', item.market_name, displayDate(item.event_day)), icon: 'calendar-remove-outline' };
     case 'vendor_booking_canceled':
@@ -168,51 +170,134 @@ function notificationCopy(item: AppNotification): { title: string; message: stri
   }
 }
 
-export function NotificationInbox({ onOpen }: { onOpen: (item: AppNotification) => void }) {
+export function NotificationInbox({ onOpen, onClear, refreshRevision, renderPage, scrollToTop }: {
+  onOpen: (item: AppNotification) => void; onClear: () => void; refreshRevision: number;
+  renderPage: RenderPage; scrollToTop: () => void;
+}) {
   const [cursors, setCursors] = useState<string[]>([]);
   const before = cursors.at(-1) ?? null;
-  const load = useCallback((signal: AbortSignal) => api.notifications(before, signal), [before]);
-  const result = useResource(load);
-  const [busy, setBusy] = useState(false);
+  const [page, setPage] = useState<{ before: string | null; rows: AppNotification[] }>();
+  const [busy, setBusy] = useState<'read' | 'clear'>();
+  const [refreshing, setRefreshing] = useState(false);
+  const [newAlerts, setNewAlerts] = useState(false);
   const [error, setError] = useState('');
-  const reading = useRef<AbortController | null>(null);
-  const items = result.value?.slice(0, pageSize) ?? [];
-  const next = result.value && result.value.length > pageSize ? items.at(-1)?.id : undefined;
+  const [attempt, setAttempt] = useState(0);
+  const activeMutation = useRef<AbortController | null>(null);
+  const activeRefresh = useRef<AbortController | null>(null);
+  const newestSeen = useRef<string | undefined>(undefined);
+  const rows = page?.before === before ? page.rows : undefined;
+  const items = rows?.slice(0, pageSize) ?? [];
+  const next = rows && rows.length > pageSize ? items.at(-1)?.id : undefined;
   const clock = new Intl.DateTimeFormat(locale(), { dateStyle: 'medium', timeStyle: 'short' });
 
-  useEffect(() => () => { reading.current?.abort(); reading.current = null; }, []);
-
-  async function open(item: AppNotification) {
-    if (reading.current) return;
-    if (item.read) { onOpen(item); return; }
+  const refresh = useCallback(async (manual = false) => {
+    if (activeMutation.current || activeRefresh.current) return;
     const controller = new AbortController();
-    reading.current = controller;
-    setBusy(true);
-    setError('');
+    activeRefresh.current = controller;
+    setRefreshing(manual);
     try {
-      await api.readNotification(item.id, controller.signal);
-      if (!controller.signal.aborted) {
-        result.reload();
-        onOpen(item);
-      }
+      const current = await api.notifications(before, controller.signal);
+      if (controller.signal.aborted) return;
+      setPage({ before, rows: current });
+      setError('');
+      const latest = before === null ? current : await api.notifications(null, controller.signal);
+      if (controller.signal.aborted) return;
+      const id = latest[0]?.id;
+      if (before === null) {
+        newestSeen.current = id;
+        setNewAlerts(false);
+      } else if (id && id !== newestSeen.current) setNewAlerts(true);
     } catch (failure) {
       if (!controller.signal.aborted) setError(errorMessage(failure));
     } finally {
-      if (reading.current === controller) reading.current = null;
-      if (!controller.signal.aborted) setBusy(false);
+      if (activeRefresh.current === controller) {
+        activeRefresh.current = null;
+        setRefreshing(false);
+      }
+    }
+  }, [before]);
+
+  useEffect(() => {
+    function check() {
+      const foreground = Platform.OS === 'web' ? document.visibilityState === 'visible'
+        : AppState.currentState !== 'background' && AppState.currentState !== 'inactive';
+      if (foreground) void refresh();
+    }
+    check();
+    const timer = setInterval(check, refreshInterval);
+    const subscription = Platform.OS === 'web' ? undefined : AppState.addEventListener('change', check);
+    if (Platform.OS === 'web') document.addEventListener('visibilitychange', check);
+    return () => {
+      clearInterval(timer);
+      activeRefresh.current?.abort();
+      activeRefresh.current = null;
+      subscription?.remove();
+      if (Platform.OS === 'web') document.removeEventListener('visibilitychange', check);
+    };
+  }, [refresh, refreshRevision, attempt]);
+
+  useEffect(() => () => { activeMutation.current?.abort(); activeMutation.current = null; }, []);
+
+  async function updateInbox(action: 'read' | 'clear', request: (signal: AbortSignal) => Promise<void>, onSuccess: () => void) {
+    if (activeMutation.current) return;
+    activeRefresh.current?.abort();
+    activeRefresh.current = null;
+    setRefreshing(false);
+    const controller = new AbortController();
+    activeMutation.current = controller;
+    setBusy(action);
+    setError('');
+    try {
+      await request(controller.signal);
+      if (!controller.signal.aborted) onSuccess();
+    } catch (failure) {
+      if (!controller.signal.aborted) setError(errorMessage(failure));
+    } finally {
+      if (activeMutation.current === controller) activeMutation.current = null;
+      if (!controller.signal.aborted) setBusy(undefined);
     }
   }
 
-  return <>
-    <NetworkState {...result} retry={result.reload} />
-    {result.value?.length === 0 && <Empty icon="bell-outline" title={t('Nenhuma notificação')}
+  function open(item: AppNotification) {
+    if (activeMutation.current) return;
+    if (item.read) { onOpen(item); return; }
+    void updateInbox('read', signal => api.readNotification(item.id, signal), () => {
+      setPage(current => current && { ...current, rows: current.rows.map(row => row.id === item.id ? { ...row, read: true } : row) });
+      onOpen(item);
+    });
+  }
+
+  function clearAll() {
+    void updateInbox('clear', api.clearNotifications, () => {
+      newestSeen.current = undefined;
+      setPage({ before: null, rows: [] });
+      setNewAlerts(false);
+      setCursors([]);
+      setAttempt(value => value + 1);
+      onClear();
+    });
+  }
+
+  function navigate(nextCursors: string[]) {
+    setCursors(nextCursors);
+    setError('');
+    scrollToTop();
+  }
+
+  return renderPage(<>
+    <NetworkState loading={!rows && !error} error={!rows ? error : undefined} retry={() => void refresh(true)} />
+    {rows?.length === 0 && <Empty icon="bell-outline" title={t('Nenhuma notificação')}
       body={t('As novidades sobre inscrições, cancelamentos e avaliações aparecerão aqui.')} />}
-    <ErrorText>{error}</ErrorText>
+    {!!rows && <ErrorText>{error}</ErrorText>}
+    {Platform.OS === 'web' && <Button variant="secondary" busy={refreshing} disabled={!!busy}
+      onPress={() => void refresh(true)}>{t('Atualizar alertas')}</Button>}
+    {items.length > 0 && <Button variant="secondary" busy={busy === 'clear'} disabled={busy === 'read'}
+      onPress={clearAll}>{t('Limpar todas')}</Button>}
     <CardList>{items.map(item => {
       const { title, message, icon } = notificationCopy(item);
       return <Pressable key={item.id} accessibilityRole="button"
         accessibilityLabel={`${title}. ${message}${item.read ? '' : ' ' + t('Não lida') + '.'}`}
-        disabled={busy} onPress={() => void open(item)}
+        disabled={!!busy} onPress={() => open(item)}
         style={({ pressed }) => [styles.item, !item.read && styles.unread, pressed && ui.pressed]}>
         <Icon name={icon} size={22} />
         <View style={styles.copy}>
@@ -229,9 +314,14 @@ export function NotificationInbox({ onOpen }: { onOpen: (item: AppNotification) 
         <Icon name="chevron-right" size={18} />
       </Pressable>;
     })}</CardList>
-    {!!next && <Button variant="secondary" disabled={busy} onPress={() => setCursors(current => [...current, next])}>{t('Mais antigas')}</Button>}
-    {cursors.length > 0 && <Button variant="secondary" disabled={busy} onPress={() => setCursors(current => current.slice(0, -1))}>{t('Mais recentes')}</Button>}
-  </>;
+    {!!next && <Button variant="secondary" disabled={!!busy} onPress={() => navigate([...cursors, next])}>{t('Mais antigas')}</Button>}
+    {cursors.length > 0 && <Button variant="secondary" disabled={!!busy} onPress={() => navigate(cursors.slice(0, -1))}>{t('Mais recentes')}</Button>}
+  </>, {
+    floatingAction: newAlerts && before !== null && <Button disabled={!!busy}
+      onPress={() => navigate([])}>{t('Novos alertas')}</Button>,
+    refreshControl: Platform.OS === 'web' ? undefined :
+      <RefreshControl refreshing={refreshing} onRefresh={() => void refresh(true)} tintColor={color.green} />,
+  });
 }
 
 const styles = StyleSheet.create({

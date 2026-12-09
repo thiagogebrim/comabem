@@ -472,12 +472,27 @@ test('Circuito enforces dates, participation privacy, capacity and ratings', asy
   await as(owner);
   const anyOpening = await value("select public.circuito_save_dated_opening($1,null,'any',null,'',false,false,array[$1::uuid]) value", [unselected]);
   const musicOnly = await vacancy(unselected, 'music');
+  const otherOpening = await vacancy(unselected, 'other');
+  const craftsOnly = await vacancy(unselected, 'crafts');
+  const otherDirectory = await value("select public.circuito_vendor_directory($1,'other',null,'') value", [unselected]);
+  assert.ok(!otherDirectory.some(item => item.id === removable));
   const musicDirectory = await value("select public.circuito_vendor_directory($1,'music',null,'') value", [unselected]);
   assert.ok(musicDirectory.some(item => item.id === removable));
   await as(firstVendor);
   const eligibleOpenings = (await dashboard(market)).openings;
   assert.equal(eligibleOpenings.find(item => item.id === musicOnly).can_apply, true);
   assert.equal(eligibleOpenings.find(item => item.id === anyOpening).can_apply, true);
+  const unrestrictedOpening = eligibleOpenings.find(item => item.id === otherOpening);
+  assert.equal(unrestrictedOpening.category, 'other');
+  assert.equal(unrestrictedOpening.can_apply, true);
+  assert.equal(unrestrictedOpening.application_category_mismatch, false);
+  assert.ok(unrestrictedOpening.eligible_vendor_ids.includes(removable));
+  const blockedByCategory = eligibleOpenings.find(item => item.id === craftsOnly);
+  assert.equal(blockedByCategory.can_apply, false);
+  assert.equal(blockedByCategory.application_category_mismatch, true);
+  await assert.rejects(send([craftsOnly], removable, false), { message: 'opening_category_mismatch', detail: 'crafts' });
+  await send([otherOpening], removable, false);
+  assert.equal((await dashboard(market)).openings.find(item => item.id === otherOpening).application_pending, true);
   await send([musicOnly, anyOpening], removable, false);
   assert.equal((await dashboard(market)).openings.find(item => item.id === anyOpening).application_pending, true);
   assert.equal((await dashboard(market)).entries.filter(item =>
@@ -506,6 +521,10 @@ test('Circuito enforces dates, participation privacy, capacity and ratings', asy
   assert.equal(afterBooking.openings.find(item => item.id === anyOpening).application_pending, false);
   assert.ok(!afterBooking.openings.find(item => item.id === anyOpening).eligible_vendor_ids.includes(removable));
   await assert.rejects(send([anyOpening], removable, false), /vendor_already_booked/);
+  const unavailableOther = afterBooking.openings.find(item => item.id === otherOpening);
+  assert.ok(!unavailableOther.eligible_vendor_ids.includes(removable));
+  assert.equal(unavailableOther.application_category_mismatch, false);
+  await assert.rejects(send([otherOpening], removable, false), /vendor_already_booked/);
   await as(outsider, 'vendor');
   assert.ok(!(await applicationsByStatus('rejected')).entries.some(item => item.id === pendingApplication.id));
   await assert.rejects(value('select public.circuito_delete_vendor($1) value', [removable]), /profile_unavailable/);
@@ -872,11 +891,13 @@ test('Circuito enforces dates, participation privacy, capacity and ratings', asy
   await configureAlerts(organizerDevice, owner, 'vendor', []);
   await as(owner);
   assert.deepEqual(await alertPreferences(organizerDevice, owner, 'admin'), ['application_received']);
-  const alertDays = await value('select array[($1::date+21)::text,($1::date+22)::text] value', [days.start]);
+  const alertDays = await value('select array[($1::date+21)::text,($1::date+22)::text,($1::date+23)::text] value', [days.start]);
   const bookingDate = await dateEdit(market, null, alertDays[0]);
   const canceledMarketDate = await dateEdit(market, null, alertDays[1]);
   const alertsOpening = await vacancy(bookingDate);
   const mutedOpening = await vacancy(canceledMarketDate);
+  const rejectionDate = await dateEdit(market, null, alertDays[2]);
+  const rejectedOpening = await vacancy(rejectionDate);
 
   await as(secondVendor);
   await assert.rejects(alertPreferences(organizerDevice, owner, 'vendor'), /invalid_selection/);
@@ -899,6 +920,14 @@ test('Circuito enforces dates, participation privacy, capacity and ratings', asy
   assert.deepEqual(await openAlert(acceptedAlert.id), {
     kind: 'application_approved', market_id: market, vendor_id: vendorB, listing_id: alertsOpening,
   });
+  const approvalInbox = await value('select public.circuito_notifications(true,true,true,null) value');
+  const approvalTarget = approvalInbox.find(item => item.id === acceptedAlert.id);
+  assert.equal(approvalTarget.vendor_id, vendorB);
+  const approvalDestination = await value(
+    "select public.circuito_participation_dashboard(p_market=>$1,p_opening=>$2,p_section=>'both') value",
+    [approvalTarget.market_id, approvalTarget.listing_id]);
+  assert.ok(approvalDestination.entries.some(item =>
+    item.vendor_id === approvalTarget.vendor_id && item.status === 'confirmed' && !item.canceled));
   await db.exec('reset role; select circuito.dispatch_vendor_rating_push()');
   await as(secondVendor);
   await send([mutedOpening], vendorB, false);
@@ -906,14 +935,73 @@ test('Circuito enforces dates, participation privacy, capacity and ratings', asy
   await configureAlerts(organizerDevice, owner, 'admin', []);
   const mutedAlert = (await notifications()).find(item => item.listing_id === mutedOpening);
   assert.ok(mutedAlert, 'Turning off push alerts preserves the in-app inbox');
+  await as(secondVendor);
+  await send([rejectedOpening], vendorB, false);
+  await as(owner);
+  const declinedApplication = (await dashboard(market)).entries.find(item => item.opening_id === rejectedOpening);
+  await decide(declinedApplication.id, 'decline');
+  const listingAfterDecline = await value(
+    "select public.circuito_participation_dashboard(p_market=>$1,p_opening=>$2,p_section=>'both') value", [market, rejectedOpening]);
+  assert.equal(listingAfterDecline.openings[0].pending_approvals, 0);
+  assert.deepEqual(listingAfterDecline.entries.map(item => item.status), ['declined']);
+  await as(secondVendor);
+  const getRejectedOpening = async () => (await value(
+    "select public.circuito_participation_dashboard(p_market=>$1,p_opening=>$2,p_section=>'openings') value",
+    [market, rejectedOpening])).openings[0];
+  const rejectedListing = await getRejectedOpening();
+  assert.equal(rejectedListing.application_pending, false);
+  assert.equal(rejectedListing.application_declined, true);
+  assert.equal(rejectedListing.can_apply, true);
+  assert.ok(rejectedListing.eligible_vendor_ids.includes(vendorB));
+  await as(firstVendor);
+  const otherVendorListing = await getRejectedOpening();
+  assert.equal(otherVendorListing.application_declined, false);
+  assert.equal(otherVendorListing.can_apply, true);
+  await as(secondVendor);
+  const currentInbox = () => value('select public.circuito_notifications(true,true,true,null) value');
+  const currentUnread = () => value('select public.circuito_notification_count(true,true,true) value');
+  const rejection = (await currentInbox()).find(item => item.listing_id === rejectedOpening && item.kind === 'application_rejected');
+  assert.ok(rejection);
+  assert.equal(rejection.read, false);
+  assert.ok(!(await notifications()).some(item => item.id === rejection.id));
+  const unreadBeforeRead = await currentUnread();
+  await value('select public.circuito_read_notification($1,true,true,true)', [rejection.id]);
+  assert.equal(await currentUnread(), unreadBeforeRead - 1);
+  assert.deepEqual(await openAlert(rejection.id), {
+    kind: 'application_rejected', market_id: market, vendor_id: vendorB, listing_id: rejectedOpening,
+  });
+  await as(firstVendor);
+  assert.equal(await openAlert(rejection.id), null);
+  assert.ok(!(await currentInbox()).some(item => item.id === rejection.id));
   await db.exec('reset role; select circuito.dispatch_vendor_rating_push()');
   assert.equal(await value('select stage value from circuito.push_deliveries where notification_id=$1', [mutedAlert.id]), 'failed');
   const applicationPushes = (await db.query("select body from net.requests where body->'data'->>'type' like 'application_%'"))
     .rows.map(row => [row.body.data.id, row.body.channelId, row.body.to]);
-  assert.equal(applicationPushes.length, 2);
+  assert.equal(applicationPushes.length, 3);
   assert.deepEqual(new Set(applicationPushes.map(JSON.stringify)), new Set([
     [pendingAlert.id, 'application-received', organizerToken], [acceptedAlert.id, 'application-approved', token],
+    [rejection.id, 'application-approved', token],
   ].map(JSON.stringify)));
+  assert.equal(await value("select body->>'title' value from net.requests where body->'data'->>'id'=$1", [rejection.id]),
+    'Application declined');
+
+  await as(owner);
+  const originalReceived = (await notifications()).find(item => item.listing_id === rejectedOpening);
+  await as(secondVendor);
+  await value("select public.circuito_participation_send($1::uuid[],$2,false,'New application note')", [[rejectedOpening], vendorB]);
+  await assert.rejects(send([rejectedOpening], vendorB, false), /participation_exists/);
+  const resubmittedListing = await getRejectedOpening();
+  assert.equal(resubmittedListing.application_pending, true);
+  assert.equal(resubmittedListing.application_declined, false);
+  assert.ok(!resubmittedListing.eligible_vendor_ids.includes(vendorB));
+  assert.ok((await currentInbox()).some(item => item.id === rejection.id));
+  await as(owner);
+  const resubmitted = await value(
+    "select public.circuito_participation_dashboard(p_market=>$1,p_opening=>$2,p_section=>'both') value", [market, rejectedOpening]);
+  assert.equal(resubmitted.openings[0].pending_approvals, 1);
+  assert.deepEqual(resubmitted.entries.map(item => [item.id, item.status, item.note, item.decision_note]),
+    [[declinedApplication.id, 'applied', 'New application note', '']]);
+  assert.ok((await notifications()).some(item => item.listing_id === rejectedOpening && item.id !== originalReceived.id));
 
   const cancellationNotices = () => value('select public.circuito_notifications(true,true,null) value');
   const cancellationUnread = () => value('select public.circuito_notification_count(true,true) value');
@@ -1096,6 +1184,38 @@ test('Circuito enforces dates, participation privacy, capacity and ratings', asy
   const marketReview = (await photoReviews('market', market)).items.find(item => item.comment === 'Ótima feira.');
   assert.equal(marketReview.photo, marketPhoto);
 
+  const reportMarketReview = (id, reason = 'Conteúdo da feira inadequado') =>
+    value('select public.circuito_report_market_review($1,$2)', [id, reason]);
+  const marketReports = () => value('select public.circuito_market_review_reports() value');
+  const resolveMarketReview = (id, action) => value('select public.circuito_resolve_market_review_report($1,$2)', [id, action]);
+  const marketRating = (await marketDetails(market)).rating;
+  await as(firstVendor, 'admin');
+  await assert.rejects(reportMarketReview(marketReview.id), /review_unavailable/);
+  await as(owner);
+  await assert.rejects(reportMarketReview(withComment.id), /review_unavailable/);
+  await reportMarketReview(marketReview.id);
+  await reportMarketReview(marketReview.id, 'Duplicada');
+  assert.equal((await photoReviews('market', market)).items.find(item => item.id === marketReview.id).reported, true);
+  await assert.rejects(marketReports(), /moderator_required/);
+  await as(moderator);
+  const marketQueue = await marketReports();
+  assert.equal(marketQueue.length, 1);
+  assert.equal(marketQueue[0].market_name, marketFields.name);
+  assert.deepEqual(await value('select public.circuito_market_review_report($1) value', [marketQueue[0].id]),
+    { comment: 'Ótima feira.', photo: marketPhoto, stars: 4 });
+  await as(owner);
+  await assert.rejects(resolveMarketReview(marketQueue[0].id, 'remove'), /moderator_required/);
+  await as(moderator);
+  await resolveMarketReview(marketQueue[0].id, 'remove');
+  assert.deepEqual(await marketReports(), []);
+  await as(outsider);
+  assert.equal((await photoReviews('market', market)).mineContentRemoved, true);
+  assert.equal((await photoReviews('market', market)).items.some(item => item.id === marketReview.id), false);
+  assert.ok(!(await reviewComments('market', market)).items.some(item => item.comment === 'Ótima feira.'));
+  assert.deepEqual((await marketDetails(market)).rating, marketRating);
+  await assert.rejects(rateWithPhoto('market', market, 4, 'Comentário reenviado', marketPhoto), /rating_exists/);
+  await assert.rejects(rateWithComment('market', market, 4, 'Comentário reenviado'), /rating_exists/);
+
   await as(secondVendor);
   const ratingBeforeModeration = (await vendorDetails(vendorB)).rating;
   await assert.rejects(reportReview(withComment.id, 'x'), /invalid_review_report_reason/);
@@ -1172,6 +1292,118 @@ test('Circuito enforces dates, participation privacy, capacity and ratings', asy
   const regionalVendor = await profile('vendor', { name: 'Expositor de Ponte Alta', city_id: df, df_region_id: 37 });
   assert.equal((await vendorDetails(regionalVendor)).city.dfRegionId, 37);
   assert.equal((await vendorPage(regionalVendor)).city.dfRegionId, 37);
+  const clearNotifications = () => value('select public.circuito_clear_notifications()');
+  const addInboxNotifications = (recipient, kind, title, count = 1) => db.query(`
+    insert into circuito.notifications(recipient_id,sender_id,kind,market_id,market_name,
+      vendor_id,vendor_name,listing_id,listing_title,event_transaction)
+    select $1,$2,$3,$4,'Test Market',$5,'Test Business',$6,$7,$7 || '-' || ordinal
+    from generate_series(1,$8::integer) ordinal
+  `, [recipient, owner, kind, market, vendorB, alertsOpening, title, count]);
+  await db.exec('reset role');
+  await addInboxNotifications(secondVendor, 'application_approved', 'Vendor inbox fixture', 27);
+  await addInboxNotifications(secondVendor, 'application_received', 'Organizer inbox fixture');
+  await addInboxNotifications(firstVendor, 'application_approved', 'Other account fixture');
+  await as();
+  await assert.rejects(clearNotifications(), /permission denied/);
+  await as(secondVendor);
+  const beforeClear = await cancellationNotices();
+  assert.equal(beforeClear.length, 26);
+  assert.ok((await cancellationUnread()) > 26);
+  await value('select public.circuito_read_notification($1,true,true)', [beforeClear[0].id]);
+  await clearNotifications();
+  await clearNotifications();
+  assert.deepEqual(await currentInbox(), []);
+  assert.deepEqual(await cancellationNotices(), []);
+  assert.deepEqual(await allNotices(), []);
+  assert.deepEqual(await notifications(), []);
+  assert.equal(await cancellationUnread(), 0);
+  await as(secondVendor, 'admin');
+  assert.ok((await cancellationNotices()).some(item => item.listing_title === 'Organizer inbox fixture'));
+  await as(firstVendor);
+  assert.ok((await cancellationNotices()).some(item => item.listing_title === 'Other account fixture'));
+  await db.exec('reset role');
+  assert.equal(await value(`select count(*)::integer value from circuito.notifications
+    where recipient_id=$1 and listing_title='Vendor inbox fixture' and dismissed_at is not null`, [secondVendor]), 27);
+  await addInboxNotifications(secondVendor, 'application_approved', 'Arrived after clearing');
+  await as(secondVendor);
+  assert.deepEqual((await cancellationNotices()).map(item => item.listing_title), ['Arrived after clearing']);
+  assert.equal(await cancellationUnread(), 1);
+
+  {
+    const fixtureDays = await value(`select array(select ((now() at time zone 'America/Sao_Paulo')::date+n)::text
+      from unnest(array[-1,40,41,42,43,44,45,46]) n) value`);
+    await as(owner);
+    const seriesMarket = await profile('market', { ...marketFields, name: 'Feira de datas individuais' });
+    const seriesDates = [];
+    for (const day of fixtureDays.slice(1, -1)) {
+      await dateEdit(seriesMarket, null, day);
+      seriesDates.push((await marketDetails(seriesMarket)).dates.find(date => date.day === day).id);
+    }
+    const [anchorDate, bookedDate, declinedDate, canceledDate, conflictDate, deadlineDate] = seriesDates;
+    const buildSeries = (date, category, deadline = null) => value(
+      "select public.circuito_save_store_opening($1,null,$2,null,$3,'',false,true) value", [date, category, deadline]);
+    const byDateSeries = await buildSeries(anchorDate, 'other');
+    const anyOpening = await vacancy(anchorDate, 'any');
+    const expiredDeadline = await buildSeries(deadlineDate, 'food', fixtureDays[0]);
+    const foreignMarket = await profile('market', { ...marketFields, name: 'Feira no mesmo horário' });
+    await dateEdit(foreignMarket, null, fixtureDays[5]);
+    const foreignDate = (await marketDetails(foreignMarket)).dates[0].id;
+    const foreignOpening = await vacancy(foreignDate);
+    await as(firstVendor);
+    await send([foreignOpening], secondStore, false);
+    await as(owner);
+    await decide((await dashboard(foreignMarket)).entries.find(item => item.opening_id === foreignOpening).id, 'confirm');
+    await dateEdit(seriesMarket, canceledDate, fixtureDays[4], true);
+    const dateChoices = (listing, vendor) => value('select public.circuito_recurring_opening_dates($1,$2) value', [listing, vendor]);
+    const sendDates = (listing, vendor, dates) => value(
+      "select public.circuito_send_recurring_application($1,$2,$3::uuid[],'Event dates')", [listing, vendor, dates]);
+    const foodBrowse = () => value(`select public.circuito_participation_dashboard(
+      0,$1,null,null,'open',null,null,null,'food','openings') value`, [seriesMarket]);
+    await as(firstVendor);
+    assert.equal((await foodBrowse()).openings.find(item => item.id === byDateSeries).category, 'other');
+    assert.ok((await foodBrowse()).openings.some(item => item.id === anyOpening));
+    assert.ok(!(await foodBrowse()).openings.some(item => item.id === expiredDeadline));
+    await assert.rejects(dateChoices(byDateSeries, vendorB), /profile_unavailable/);
+    assert.equal((await dateChoices(byDateSeries, secondStore)).find(date => date.id === anchorDate).unavailable, null);
+    await db.exec('reset role');
+    await db.query('update circuito.occurrences set day=$2 where id=$1', [anchorDate, fixtureDays[0]]);
+    await as(firstVendor);
+    assert.equal((await foodBrowse()).openings.find(item => item.id === byDateSeries).matched_day, fixtureDays[2]);
+    const remaining = await dateChoices(byDateSeries, secondStore);
+    assert.ok(!remaining.some(date => date.id === anchorDate));
+    assert.equal(remaining.find(date => date.id === canceledDate).unavailable, 'opening_date_canceled');
+    assert.equal(remaining.find(date => date.id === conflictDate).unavailable, 'vendor_already_booked');
+    await assert.rejects(sendDates(byDateSeries, secondStore, [bookedDate, canceledDate]), /opening_date_canceled/);
+    await assert.rejects(sendDates(byDateSeries, secondStore, [anchorDate]), /opening_date_ended/);
+    await assert.rejects(sendDates(byDateSeries, secondStore, [conflictDate]), /vendor_already_booked/);
+    await assert.rejects(sendDates(expiredDeadline, secondStore, [deadlineDate]), /opening_unavailable/);
+    assert.ok(!(await dashboard(seriesMarket)).entries.some(item => item.series_id === byDateSeries));
+    await sendDates(byDateSeries, secondStore, [bookedDate, declinedDate]);
+    await assert.rejects(sendDates(byDateSeries, secondStore, [bookedDate]), /participation_exists/);
+
+    await as(owner);
+    const independent = (await dashboard(seriesMarket)).entries.filter(item => item.series_id === byDateSeries);
+    assert.deepEqual(independent.map(item => [item.day,item.status,item.date_selected,item.scope_days]),
+      [[fixtureDays[2],'applied',true,[]],[fixtureDays[3],'applied',true,[]]]);
+    const dayApprovals = day => value('select public.circuito_organizer_approvals($1,$2::date,null,0) value', [seriesMarket, day]);
+    assert.deepEqual((await dayApprovals(fixtureDays[3])).items.map(item => item.id), [independent[1].id]);
+    await decide(independent[0].id, 'confirm');
+    await decide(independent[1].id, 'decline');
+    await dateEdit(seriesMarket, null, fixtureDays[7]);
+    const newDate = (await marketDetails(seriesMarket)).dates.find(date => date.day === fixtureDays[7]).id;
+    assert.ok(!(await dashboard(seriesMarket)).entries.some(item => item.series_id === byDateSeries && item.day === fixtureDays[7]));
+    await as(secondVendor);
+    assert.equal((await foodBrowse()).openings.find(item => item.id === byDateSeries).matched_day, fixtureDays[3]);
+    await assert.rejects(sendDates(byDateSeries, vendorB, [bookedDate]), /opening_full/);
+    await as(firstVendor);
+    assert.equal((await dateChoices(byDateSeries, secondStore)).find(date => date.id === newDate).unavailable, null);
+    await sendDates(byDateSeries, secondStore, [declinedDate, newDate]);
+    const pendingForReceipt = await value(`select public.circuito_participation_dashboard(
+      0,$1,'pending',$2,'open',null,null,null,null,'both') value`, [seriesMarket, byDateSeries]);
+    assert.deepEqual(pendingForReceipt.entries.map(item => [item.day,item.status]), [[fixtureDays[3],'applied'],[fixtureDays[7],'applied']]);
+    assert.equal((await dashboard(seriesMarket)).entries.find(item => item.id === independent[0].id).status, 'confirmed');
+  }
+
   await as(outsider);
   await value("select public.circuito_report('market',$1,'Denúncia para suspensão') value", [market]);
   await as(moderator);

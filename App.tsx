@@ -7,8 +7,10 @@ import HeaderBackdrop from './src/header-backdrop';
 import { MapScrollView } from './src/map-gestures';
 import { BlurTargetView, BlurView, type BlurViewProps } from 'expo-blur';
 import { StatusBar } from 'expo-status-bar';
+import { nativeApplicationVersion, nativeBuildVersion } from 'expo-application';
+import Constants, { ExecutionEnvironment } from 'expo-constants';
 
-import { Activity, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentRef, type ReactNode } from 'react';
+import { Activity, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentRef, type ReactElement, type ReactNode } from 'react';
 
 import { ActivityIndicator, BackHandler, Image, Keyboard, Platform, Pressable, ScrollView, StyleSheet, Text, type TextInput, View } from 'react-native';
 import Animated, {
@@ -31,7 +33,7 @@ import { Explore, EntityDetail, ExistingProfileEditor, MyBusinesses, MyMarkets, 
 import { readDevicePoint } from './src/circuito-location';
 import { cityAtDevicePoint } from './src/locations';
 
-import { ListingApplicationForm, OpeningEditor, ParticipationHub } from './src/circuito-participation';
+import { ApplicationSent, ListingApplicationForm, OpeningEditor, ParticipationHub, type ApplicationReceipt } from './src/circuito-participation';
 
 import { CityField, openUrl, Panel, PhoneField, type RenderPage } from './src/circuito-ui';
 
@@ -58,8 +60,10 @@ type Page =
 
   | { type: 'opening'; date: Pick<MarketDate, 'id' | 'day'>; marketId: string; marketName: string; opening?: Opening; specificDateOnly?: boolean; initialCategory?: OpeningCategory }
 
-  | { type: 'participations'; marketId: string; section: 'openings' | 'entries'; listingId?: string; listingDay?: string }
+  | { type: 'participations'; marketId?: string; section: 'openings' | 'entries'; listingId?: string; listingDay?: string;
+    approvalVendorId?: string | null; initialPending?: boolean }
   | { type: 'listingApplication'; opening: Opening }
+  | { type: 'applicationReceipt'; receipt: ApplicationReceipt }
   | { type: 'bookingRemoval'; notice: OrganizerBookingRemoval }
   | { type: 'businesses' | 'language' | 'notifications' | 'pushAlerts' };
 
@@ -113,6 +117,7 @@ function currentPageTitle(tab: Tab, page: Page | undefined, role: AccountRole | 
     case 'opening': return page.opening ? t('Editar vaga') : t('Criar vaga para expositor');
     case 'participations': return page.listingId ? t('Vaga') : page.section === 'openings' || role === 'vendor' ? t('Anúncios') : t('Expositores');
     case 'listingApplication': return t('Inscrever negócio');
+    case 'applicationReceipt': return t('Inscrição enviada');
     case 'businesses': return t('Meus negócios');
     case 'language': return t('Idioma');
     case 'notifications': return t('Notificações');
@@ -133,6 +138,18 @@ function initialProfilePages(): Page[] {
   const id = params.get('id');
   return (kind === 'market' || kind === 'vendor') && id && /^[0-9a-f-]{36}$/i.test(id)
     ? [{ type: 'detail', kind, id }] : [];
+}
+
+function AccountVersion() {
+  const useNativeVersion = Platform.OS !== 'web' && Constants.executionEnvironment !== ExecutionEnvironment.StoreClient;
+  const config = Constants.expoConfig;
+  const configuredVersion = Platform.OS === 'ios' ? config?.ios?.version ?? config?.version : config?.version;
+  const version = (useNativeVersion ? nativeApplicationVersion : null) ?? configuredVersion;
+  const build = useNativeVersion ? nativeBuildVersion : null;
+  if (!version) return null;
+  return <Text testID="account-version" style={[ui.small, { textAlign: 'center' }]}>
+    {build ? t('Versão {0} (build {1})', version, build) : t('Versão {0}', version)}
+  </Text>;
 }
 
 export default function App() {
@@ -418,7 +435,17 @@ function ComaBem() {
 
   }, [back, stack.length, editingProfile, applyingToListing, celebratingPublication]);
 
-  const push = useCallback((next: Page) => { setNotice(''); setStack(value => [...value, next]); }, [setStack]);
+  const push = useCallback((next: Page) => {
+    setNotice('');
+    setStack(pages => {
+      if (next.type === 'detail') {
+        const previous = pages.findLastIndex(screen => screen.type === 'detail' && screen.kind === next.kind
+          && screen.id === next.id && screen.dateId === next.dateId && screen.initialTab === next.initialTab);
+        if (previous >= 0) return pages.slice(0, previous + 1);
+      }
+      return [...pages, next];
+    });
+  }, [setStack]);
 
   const pushAlertRole = role === 'vendor' || role === 'admin' ? role : undefined;
   const pushAlertRecipient = notificationPushAvailable && ready && pushAlertRole ? account?.id : undefined;
@@ -430,8 +457,11 @@ function ComaBem() {
 
   const openNotificationTarget = useCallback((item: NotificationTarget) => {
     refreshNotifications();
-    if (item.kind === 'application_received') {
-      push({ type: 'participations', marketId: item.market_id, section: 'openings', listingId: item.listing_id });
+    if (item.kind === 'application_received' || item.kind === 'application_rejected') {
+      push({ type: 'participations', marketId: item.market_id, section: 'entries', listingId: item.listing_id });
+    } else if (item.kind === 'application_approved') {
+      push({ type: 'participations', marketId: item.market_id, section: 'entries', listingId: item.listing_id,
+        approvalVendorId: item.vendor_id ?? null });
     } else if (item.kind === 'vendor_rating') {
       push({ type: 'detail', kind: 'vendor', id: item.vendor_id, initialTab: 'reviews' });
     } else if (item.kind === 'market_date_canceled') {
@@ -497,10 +527,9 @@ function ComaBem() {
     }
   }, [ready]);
 
-  function changeTab(next: Tab, reset = false) {
+  function changeTab(next: Tab) {
     setNotice('');
-    setNavigation(current => reset || current.tab === next
-      ? { tab: next, stacks: { ...current.stacks, [next]: [] } } : { ...current, tab: next });
+    setNavigation(current => ({ tab: next, stacks: { ...current.stacks, [next]: [] } }));
   }
 
   function openBooking(marketId: string, listingId: string, listingDay: string) {
@@ -543,13 +572,15 @@ function ComaBem() {
       notificationBell={notificationScope && page?.type !== 'notifications'
         ? { count: notifications.count, onPress: () => push({ type: 'notifications' }) } : undefined}
       headerProgress={headerProgress} profileDetail={page?.type === 'detail'} profileHero={header?.profileHero}
-      summary={header?.summary} notice={notice} registerScrollReset={registerScrollReset}
+      summary={header?.summary} refreshControl={header?.refreshControl} floatingAction={header?.floatingAction} notice={notice} registerScrollReset={registerScrollReset}
       bottomClearance={showHeader && !isEditingPage(page) ? navHeight + navBottom + 16 : 0}>{body}</PageViewport>;
 
-    function participations(marketId?: string, section?: 'openings' | 'entries', listingId?: string, listingDay?: string) {
+    function participations(marketId?: string, section?: 'openings' | 'entries', listingId?: string, listingDay?: string,
+      approvalVendorId?: string | null, initialPending?: boolean) {
       return account ? <ParticipationHub key={(listingId ?? marketId ?? 'all') + '/' + (section ?? 'entries')}
         marketId={marketId} initialSection={section} vendorMode={role === 'vendor'}
         openMarket={id => open('market', id)} openVendor={id => open('vendor', id)} listingId={listingId} listingDay={listingDay}
+        approvalVendorId={approvalVendorId} initialPending={initialPending}
         revision={revision} onChange={changed} renderPage={renderPage} addVendor={() => push({ type: 'profile', kind: 'vendor' })}
         applyOpening={opening => push({ type: 'listingApplication', opening })}
         editOpening={opening => push({ type: 'opening', date: { id: opening.occurrence_id, day: opening.day },
@@ -629,15 +660,27 @@ function ComaBem() {
     if (page?.type === 'opening') return renderPage(<OpeningEditor date={page.date} marketId={page.marketId}
       marketName={page.marketName} existing={page.opening} specificDateOnly={page.specificDateOnly} initialCategory={page.initialCategory}
       cancel={back} done={() => saved(t('Vaga salva.'))} />);
-    if (page?.type === 'notifications' && notificationScope) return renderPage(
-      <NotificationInbox key={notificationScope} onOpen={openNotificationTarget} />);
+    if (page?.type === 'notifications' && notificationScope) return <NotificationInbox key={notificationScope}
+      onOpen={openNotificationTarget} onClear={refreshNotifications} refreshRevision={notifications.refreshRevision}
+      renderPage={renderPage} scrollToTop={scrollToTop} />;
     if (page?.type === 'bookingRemoval' && account && role === 'vendor') return renderPage(
       <BookingRemovalDetails notice={page.notice} />);
     if (page?.type === 'pushAlerts' && pushAlertRecipient && pushAlertRole) return renderPage(
       <PushAlertSettings key={`${pushAlertRecipient}/${pushAlertRole}`} recipient={pushAlertRecipient} role={pushAlertRole} language={language} />);
-    if (page?.type === 'participations') return participations(page.marketId, page.section, page.listingId, page.listingDay);
+    if (page?.type === 'participations') return participations(page.marketId, page.section, page.listingId, page.listingDay, page.approvalVendorId, page.initialPending);
     if (page?.type === 'listingApplication') return <ListingApplicationForm opening={page.opening} renderPage={renderPage}
-      cancel={back} done={() => { changed(); back(); }} />;
+      cancel={back} done={receipt => {
+        changed();
+        setStack(pages => pages.at(-1) === page ? [...pages.slice(0, -1), { type: 'applicationReceipt', receipt }] : pages);
+      }} />;
+    if (page?.type === 'applicationReceipt') return renderPage(
+      <ApplicationSent receipt={page.receipt} viewApplication={() => {
+        const { marketId, listings } = page.receipt;
+        const target: Page = listings.length === 1
+          ? { type: 'participations', marketId, listingId: listings[0].id, section: 'entries', initialPending: true }
+          : { type: 'participations', section: 'entries', initialPending: true };
+        setStack(pages => pages.at(-1) === page ? [...pages.slice(0, -1), target] : pages);
+      }} />);
     if (page?.type === 'businesses' && role === 'vendor') return renderPage(<MyBusinesses revision={revision} {...vendorCardActions} />);
     if (page?.type === 'language') return renderPage(
       <View accessibilityRole="radiogroup" accessibilityLabel={t('Idioma')} style={styles.languageOptions}>
@@ -665,7 +708,7 @@ function ComaBem() {
           <MyMarkets revision={revision} {...marketCardActions} prominentManage />}
         events={vendor ? <VendorUpcoming revision={revision} open={openBooking} agenda={() => {
           setAgendaSelection({ status: 'roster' });
-          changeTab('calendar', true);
+          changeTab('calendar');
         }} /> : <OrganizerUpcoming revision={revision} open={(id, dateId) => push({ type: 'detail', kind: 'market', id, dateId })} />} />);
     }
 
@@ -687,6 +730,7 @@ function ComaBem() {
       <Button variant="secondary" icon="translate" onPress={() => push({ type: 'language' })}>{t('Idioma')}</Button>
       <Button variant="secondary" icon="shield-outline"
         onPress={() => openUrl(process.env.EXPO_PUBLIC_CIRCUITO_PRIVACY_URL || 'https://comabem-suporte.pages.dev/privacidade')}>{t('Política de privacidade')}</Button>
+      <AccountVersion />
     </>);
     if (tab === 'ads' && role === 'vendor') return participations(undefined, 'openings');
     if (tab === 'calendar' && role === 'vendor') return renderPage(<VendorAgenda revision={revision}
@@ -716,7 +760,7 @@ function ComaBem() {
           onLayout={event => setNavHeight(event.nativeEvent.layout.height)}>
           <NavigationGlass target={navBackdrop} radius={30} />
           {tabs.filter(item => item.id === 'dashboard' ? hasDashboard : !item.role || item.role === role).map(item => {
-            const selected = tab === item.id;
+            const selected = !page && tab === item.id;
             return <Pressable key={item.id} accessibilityRole="tab" accessibilityLabel={t(item.label)}
               aria-selected={selected} onPress={() => changeTab(item.id)}
               style={({ pressed }) => [styles.navItem, selected && styles.navItemActive, pressed && ui.pressed]}>
@@ -755,11 +799,11 @@ function NavigationGlass({ target, radius }: { target: BlurViewProps['blurTarget
 }
 
 function PageViewport({ children, compact, showHeader, title, backAction, notificationBell, headerProgress, profileDetail, profileHero,
-  summary, notice, bottomClearance, registerScrollReset }: {
+  summary, refreshControl, floatingAction, notice, bottomClearance, registerScrollReset }: {
   children: ReactNode; compact: boolean; showHeader: boolean; title: string;
   backAction?: { onPress: () => void; disabled?: boolean }; headerProgress: SharedValue<number>;
   notificationBell?: { count: number; onPress: () => void };
-  profileDetail: boolean; profileHero?: ReactNode; summary?: ReactNode; notice: string; bottomClearance: number;
+  profileDetail: boolean; profileHero?: ReactNode; summary?: ReactNode; refreshControl?: ReactElement; floatingAction?: ReactNode; notice: string; bottomClearance: number;
   registerScrollReset: (reset: () => void) => () => void;
 }) {
   const scroll = useRef<ComponentRef<typeof ScrollView>>(null);
@@ -837,7 +881,7 @@ function PageViewport({ children, compact, showHeader, title, backAction, notifi
       progress={headerProgress} scrolledAway={headerScrolledAway} />}
     <BlurTargetView ref={backdrop} style={styles.flex}>
       <PageScrollContext.Provider value={pageScroll}>
-        <MapScrollView ref={scroll} animated testID="page-scroll" style={styles.flex}
+        <MapScrollView ref={scroll} animated refreshControl={refreshControl} testID="page-scroll" style={styles.flex}
           onScroll={showHeader ? onPageScroll : undefined} scrollEventThrottle={16}
           onLayout={event => {
             const height = event.nativeEvent.layout.height;
@@ -851,13 +895,16 @@ function PageViewport({ children, compact, showHeader, title, backAction, notifi
           contentContainerStyle={[styles.content, {
             paddingTop: profileHero ? 0 : headerOffset + (profileDetail ? 0 : 10),
             paddingHorizontal: profileDetail ? 0 : pagePadding,
-          }, !!profileHero && styles.profileContent, bottomClearance > 0 && { paddingBottom: bottomClearance }]}>
+          }, !!profileHero && styles.profileContent, bottomClearance > 0 && { paddingBottom: bottomClearance + (floatingAction ? 56 : 0) }]}>
           {profileHero ? <View style={{ paddingTop: headerOffset }} testID="profile-hero">{profileHero}</View> : null}
           {profileHero ? <View style={styles.profileForeground} testID="profile-details">{noticeText}{children}</View> :
             <>{summary}{noticeText}{children}</>}
         </MapScrollView>
       </PageScrollContext.Provider>
     </BlurTargetView>
+    {floatingAction && <View pointerEvents="box-none" style={{
+      position: 'absolute', bottom: bottomClearance, alignSelf: 'center', zIndex: 2,
+    }}>{floatingAction}</View>}
   </View>;
 }
 

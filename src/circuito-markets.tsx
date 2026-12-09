@@ -1244,10 +1244,10 @@ function Feedback({ kind, profile, signedIn, login, reload }: {
         </View>
         {!!item.comment && <Text style={ui.body}>{item.comment}</Text>}
         {!!item.photo && <ReviewPhoto photo={item.photo} />}
-        {signedIn && kind === 'vendor' && profile.owned && !!item.id && (
+        {signedIn && profile.owned && !!item.id && (
           item.reported || reportedReviews.includes(item.id) ? <Text style={ui.small}>{t('Denúncia enviada.')}</Text> :
             <Button variant="secondary" icon="flag-outline" style={{ alignSelf: 'flex-start' }}
-              onPress={() => setReportReviewId(item.id)}>{t('Denunciar comentário')}</Button>
+              onPress={() => setReportReviewId(item.id)}>{t('Denunciar avaliação')}</Button>
         )}
       </View>)}
       {comments.more && <Button variant="secondary" busy={comments.moreBusy} onPress={comments.loadMore}>{t('Ver mais comentários')}</Button>}
@@ -1291,7 +1291,7 @@ function Feedback({ kind, profile, signedIn, login, reload }: {
       }}>{t('Bloquear perfil')}</Button>}
       <Text accessibilityLiveRegion="polite" style={ui.small}>{message}</Text>
     </Panel>}
-    {!!reportReviewId && <ReviewReportSheet reviewId={reportReviewId} close={() => setReportReviewId(undefined)}
+    {!!reportReviewId && <ReviewReportSheet kind={kind} reviewId={reportReviewId} close={() => setReportReviewId(undefined)}
       sent={() => {
         setReportedReviews(current => [...current, reportReviewId]);
         setReportReviewId(undefined);
@@ -1300,7 +1300,7 @@ function Feedback({ kind, profile, signedIn, login, reload }: {
 
 }
 
-function ReviewReportSheet({ reviewId, close, sent }: { reviewId: string; close: () => void; sent: () => void }) {
+function ReviewReportSheet({ kind, reviewId, close, sent }: { kind: 'vendor' | 'market'; reviewId: string; close: () => void; sent: () => void }) {
   const [reason, setReason] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -1309,12 +1309,12 @@ function ReviewReportSheet({ reviewId, close, sent }: { reviewId: string; close:
     if (busy || reason.trim().length < 5) return;
     setBusy(true);
     setError('');
-    try { await api.reportVendorReview(reviewId, reason.trim()); sent(); }
+    try { await api.reportReview(kind, reviewId, reason.trim()); sent(); }
     catch (failure) { setError(errorMessage(failure)); }
     finally { setBusy(false); }
   }
 
-  return <Sheet title={t('Denunciar comentário')} onClose={() => { if (!busy) close(); }}>
+  return <Sheet title={t('Denunciar avaliação')} onClose={() => { if (!busy) close(); }}>
     <Field label={t('Motivo da denúncia')} multiline maxLength={600} value={reason} onChangeText={setReason} editable={!busy} />
     <ErrorText>{error}</ErrorText>
     <Button busy={busy} disabled={reason.trim().length < 5} onPress={() => void submit()}>{t('Enviar denúncia')}</Button>

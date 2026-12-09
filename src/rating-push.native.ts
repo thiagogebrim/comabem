@@ -11,7 +11,7 @@ const installationKey = 'comabem.rating-push.installation';
 const recipientKey = 'comabem.rating-push.recipient';
 const androidChannels: Record<PushAlertKind, { id: string; labels: Record<Language, string> }> = {
   vendor_rating: { id: 'vendor-ratings', labels: { en: 'Vendor ratings', 'pt-BR': 'Avaliações de expositores' } },
-  application_approved: { id: 'application-approved', labels: { en: 'Accepted applications', 'pt-BR': 'Inscrições aprovadas' } },
+  application_approved: { id: 'application-approved', labels: { en: 'Application decisions', 'pt-BR': 'Decisões sobre inscrições' } },
   application_received: { id: 'application-received', labels: { en: 'Pending applications', 'pt-BR': 'Inscrições pendentes' } },
   market_date_canceled: { id: 'market-date-canceled', labels: { en: 'Canceled market dates', 'pt-BR': 'Datas de feiras canceladas' } },
   vendor_booking_canceled: { id: 'vendor-booking-canceled', labels: { en: 'Canceled vendor bookings', 'pt-BR': 'Cancelamentos de expositores' } },
@@ -82,7 +82,7 @@ export function disconnectPushAlerts(recipient: string) {
 
 function notificationId(notification: Notifications.Notification) {
   const data = notification.request.content.data;
-  return typeof data?.type === 'string' && Object.hasOwn(androidChannels, data.type)
+  return typeof data?.type === 'string' && (data.type === 'application_rejected' || Object.hasOwn(androidChannels, data.type))
     && typeof data.id === 'string' && /^[1-9]\d{0,18}$/.test(data.id)
     ? data.id : undefined;
 }

@@ -1,6 +1,6 @@
 import { useCallback, useState } from 'react';
 import { Text, View } from 'react-native';
-import { api, errorMessage, type ModerationProfileRef, type ModerationReport, type Profile, type ReportAction, type VendorReviewReport } from './circuito-api';
+import { api, errorMessage, type ModerationProfileRef, type ModerationReport, type Profile, type ReportAction, type ReviewReport } from './circuito-api';
 import { t } from './circuito-language';
 import { NetworkState, Panel, useResource } from './circuito-ui';
 import { PhotoGallery } from './gallery';
@@ -62,15 +62,15 @@ function ModerationCenter({ close, changed }: { close: () => void; changed: () =
   const queue = useResource(api.moderationQueue);
   const [tab, setTab] = useState<'profiles' | 'reports' | 'reviewReports'>('reports');
   const [selected, setSelected] = useState<ModerationSelection>();
-  const [selectedReview, setSelectedReview] = useState<VendorReviewReport>();
-  const reviewReports = useResource(api.vendorReviewReports, 0, tab === 'reviewReports');
+  const [selectedReview, setSelectedReview] = useState<ReviewReport>();
+  const reviewReports = useResource(api.reviewReports, 0, tab === 'reviewReports');
   function decided() {
     setSelected(undefined);
     changed();
     queue.reload();
   }
   return <Sheet title={t('Moderação')} onClose={close}>
-    {selectedReview ? <ReviewReportDetail key={selectedReview.id} report={selectedReview} back={() => setSelectedReview(undefined)}
+    {selectedReview ? <ReviewReportDetail key={selectedReview.kind + selectedReview.id} report={selectedReview} back={() => setSelectedReview(undefined)}
       decided={() => {
         setSelectedReview(undefined);
         changed();
@@ -79,14 +79,15 @@ function ModerationCenter({ close, changed }: { close: () => void; changed: () =
       back={() => setSelected(undefined)} decided={decided} /> : <>
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
         <Chip label={t('Denúncias')} selected={tab === 'reports'} onPress={() => setTab('reports')} />
-        <Chip label={t('Comentários denunciados')} selected={tab === 'reviewReports'} onPress={() => setTab('reviewReports')} />
+        <Chip label={t('Avaliações denunciadas')} selected={tab === 'reviewReports'} onPress={() => setTab('reviewReports')} />
         <Chip label={t('Publicações em análise')} selected={tab === 'profiles'} onPress={() => setTab('profiles')} />
       </View>
       {tab === 'reviewReports' ? <>
         <NetworkState {...reviewReports} retry={reviewReports.reload} />
-        {reviewReports.value?.length === 0 && <Text style={ui.body}>{t('Nenhum comentário denunciado.')}</Text>}
-        {reviewReports.value?.map(report => <Panel key={report.id}>
-          <Text style={ui.label}>{report.vendor_name}</Text>
+        {reviewReports.value?.length === 0 && <Text style={ui.body}>{t('Nenhuma avaliação denunciada.')}</Text>}
+        {reviewReports.value?.map(report => <Panel key={report.kind + report.id}>
+          <Text style={ui.small}>{t(report.kind === 'market' ? 'Feira' : 'Expositor')}</Text>
+          <Text style={ui.label}>{report.name}</Text>
           <Text style={ui.body}>{report.reason}</Text>
           <Button variant="secondary" onPress={() => setSelectedReview(report)}>{t('Revisar denúncia')}</Button>
         </Panel>)}
@@ -107,8 +108,8 @@ function ModerationCenter({ close, changed }: { close: () => void; changed: () =
   </Sheet>;
 }
 
-function ReviewReportDetail({ report, back, decided }: { report: VendorReviewReport; back: () => void; decided: () => void }) {
-  const load = useCallback((signal: AbortSignal) => api.vendorReviewReport(report.id, signal), [report.id]);
+function ReviewReportDetail({ report, back, decided }: { report: ReviewReport; back: () => void; decided: () => void }) {
+  const load = useCallback((signal: AbortSignal) => api.reviewReport(report.kind, report.id, signal), [report.kind, report.id]);
   const review = useResource(load);
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -118,7 +119,7 @@ function ReviewReportDetail({ report, back, decided }: { report: VendorReviewRep
     if (busy) return;
     setBusy(true);
     setError('');
-    try { await api.resolveVendorReviewReport(report.id, action); decided(); }
+    try { await api.resolveReviewReport(report.kind, report.id, action); decided(); }
     catch (failure) { setError(errorMessage(failure)); }
     finally { setBusy(false); }
   }
@@ -128,7 +129,8 @@ function ReviewReportDetail({ report, back, decided }: { report: VendorReviewRep
     <NetworkState {...review} retry={review.reload} />
     <ErrorText>{error}</ErrorText>
     {review.value && <Panel>
-      <Text style={ui.sectionTitle}>{report.vendor_name}</Text>
+      <Text style={ui.small}>{t(report.kind === 'market' ? 'Feira' : 'Expositor')}</Text>
+      <Text style={ui.sectionTitle}>{report.name}</Text>
       <Text style={ui.label}>{review.value.stars} {t('de 5')}</Text>
       {!!review.value.comment && <Text style={ui.body}>{review.value.comment}</Text>}
       {!!review.value.photo && <ReviewPhoto photo={review.value.photo} />}

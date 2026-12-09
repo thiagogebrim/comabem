@@ -27,13 +27,14 @@ export type OrganizerBookingRemoval = {
   kind: 'organizer_booking_canceled'; market_id: string; market_name: string; vendor_name: string;
   event_days: string[]; all_bookings: boolean;
 };
+type ApplicationNotificationKind = 'application_received' | 'application_approved' | 'application_rejected';
 export type NotificationTarget = { kind: 'vendor_rating'; vendor_id: string } |
-  { kind: 'application_received' | 'application_approved'; market_id: string; listing_id: string } |
+  { kind: ApplicationNotificationKind; market_id: string; listing_id: string; vendor_id?: string } |
   { kind: CancellationKind; market_id: string; occurrence_id: string } | OrganizerBookingRemoval;
 export type AppNotification = {
   id: string; created_at: string; read: boolean;
 } & ({
-  kind: 'application_received' | 'application_approved'; market_id: string; market_name: string; vendor_name: string;
+  kind: ApplicationNotificationKind; market_id: string; market_name: string; vendor_id?: string; vendor_name: string;
   listing_id: string; listing_title: string | null;
 } | { kind: 'vendor_rating'; vendor_id: string; vendor_name: string; rating_stars: number }
   | ({ market_id: string; market_name: string; occurrence_id: string; event_day: string } & (
@@ -95,11 +96,14 @@ export type Opening = {
   state: 'open' | 'filled' | 'closed';
   removed: boolean; ended?: boolean;
   can_apply: boolean;
+  application_category_mismatch?: boolean;
   application_pending: boolean;
+  application_declined?: boolean;
   pending_approvals: number;
   eligible_vendor_ids: string[];
   note: string; owned: boolean; canceled: boolean; closed: boolean; recurring: boolean;
 };
+export type RecurringOpeningDate = Pick<MarketDate, 'id' | 'day' | 'starts' | 'ends'> & { unavailable: string | null };
 export type Participation = {
   id: string; status: 'applied' | 'invited' | 'confirmed' | 'declined' | 'withdrawn' | 'canceled';
   opening_id: string; vendor_id: string; market_id: string; market: string; vendor: string; day: string;
@@ -107,6 +111,7 @@ export type Participation = {
   vendor_profile: Profile;
   series_id: string; recurring: boolean; scope_days: string[];
   date_change: 'added' | 'updated' | null;
+  date_selected?: boolean;
   starts: string; ends: string;
   note: string; decision_note: string; organizer: boolean; applicant: boolean; ended: boolean; canceled: boolean;
   contact_phone: string | null; fee_cents: number | null;
@@ -148,7 +153,7 @@ export type ModerationProfile = ModerationProfileRef & {
 };
 export type ModerationReport = { id: number; reason: string; profile: ModerationProfileRef };
 export type ReportAction = 'dismiss' | 'remove' | 'suspend';
-export type VendorReviewReport = { id: number; reason: string; vendor_name: string };
+export type ReviewReport = { id: number; reason: string; name: string; kind: Kind };
 
 const backendUrl = process.env.EXPO_PUBLIC_CIRCUITO_SUPABASE_URL;
 const backendKey = process.env.EXPO_PUBLIC_CIRCUITO_SUPABASE_PUBLISHABLE_KEY;
@@ -236,7 +241,12 @@ export const bostonQaEnabled = Platform.OS === 'web' && process.env.EXPO_PUBLIC_
 
 async function notificationRpc<T>(operation: string, args: Record<string, unknown>, signal: AbortSignal) {
   const legacy = { ...args, p_include_ratings: true };
-  try { return await rpc<T>(operation, { ...legacy, p_include_cancellations: true }, signal); }
+  const cancellations = { ...legacy, p_include_cancellations: true };
+  try { return await rpc<T>(operation, { ...cancellations, p_include_rejections: true }, signal); }
+  catch (failure) {
+    if (!isMissingRpc(failure)) throw failure;
+  }
+  try { return await rpc<T>(operation, cancellations, signal); }
   catch (failure) {
     if (!isMissingRpc(failure)) throw failure;
     return rpc<T>(operation, legacy, signal);
@@ -250,6 +260,9 @@ export const api = {
   },
   readNotification(id: string, signal: AbortSignal) {
     return notificationRpc<void>('read_notification', { p_id: id }, signal);
+  },
+  clearNotifications(signal: AbortSignal) {
+    return rpc<void>('clear_notifications', {}, signal);
   },
   pushAlertPreferences(device: string, recipient: string, role: PushAlertRole, signal?: AbortSignal) {
     return rpc<PushAlertKind[]>('push_alert_preferences', { p_device: device, p_recipient: recipient, p_role: role }, signal);
@@ -534,6 +547,12 @@ export const api = {
   setOpeningState(id: string, action: 'open' | 'close' | 'remove') {
     return rpc<void>('set_opening_state', { p_id: id, p_action: action });
   },
+  recurringOpeningDates(opening: string, vendor: string, signal: AbortSignal) {
+    return rpc<RecurringOpeningDate[]>('recurring_opening_dates', { p_opening: opening, p_vendor: vendor }, signal);
+  },
+  sendRecurringApplication(opening: string, vendor: string, dates: string[], note: string) {
+    return rpc<void>('send_recurring_application', { p_opening: opening, p_vendor: vendor, p_dates: dates, p_note: note });
+  },
   send(openings: string[], vendor: string, invite: boolean, note: string) {
     return rpc<void>('participation_send', { p_openings: openings, p_vendor: vendor, p_invite: invite, p_note: note });
   },
@@ -553,21 +572,27 @@ export const api = {
       return rpc<ReviewPage>('review_comments', args, signal);
     }
   },
-  reportVendorReview(id: string, reason: string) {
-    return rpc<void>('report_vendor_review', { p_review: id, p_reason: reason });
+  reportReview(kind: Kind, id: string, reason: string) {
+    return rpc<void>(`report_${kind}_review`, { p_review: id, p_reason: reason });
   },
-  async vendorReviewReports(signal: AbortSignal) {
-    try { return await rpc<VendorReviewReport[]>('vendor_review_reports', {}, signal); }
-    catch (failure) {
-      if (!isMissingRpc(failure)) throw failure;
-      return [];
+  async reviewReports(signal: AbortSignal) {
+    async function load(kind: Kind): Promise<ReviewReport[]> {
+      try {
+        const rows = await rpc<({ id: number; reason: string; vendor_name?: string; market_name?: string })[]>(`${kind}_review_reports`, {}, signal);
+        return rows.map(row => ({ id: row.id, reason: row.reason, kind, name: row.vendor_name ?? row.market_name ?? '' }));
+      } catch (failure) {
+        if (!isMissingRpc(failure)) throw failure;
+        return [];
+      }
     }
+    const [vendor, market] = await Promise.all([load('vendor'), load('market')]);
+    return [...vendor, ...market];
   },
-  vendorReviewReport(id: number, signal: AbortSignal) {
-    return rpc<Pick<ReviewComment, 'comment' | 'photo' | 'stars'>>('vendor_review_report', { p_id: id }, signal);
+  reviewReport(kind: Kind, id: number, signal: AbortSignal) {
+    return rpc<{ comment: string | null; photo: string | null; stars: number }>(`${kind}_review_report`, { p_id: id }, signal);
   },
-  resolveVendorReviewReport(id: number, action: 'dismiss' | 'remove') {
-    return rpc<void>('resolve_vendor_review_report', { p_id: id, p_action: action });
+  resolveReviewReport(kind: Kind, id: number, action: 'dismiss' | 'remove') {
+    return rpc<void>(`resolve_${kind}_review_report`, { p_id: id, p_action: action });
   },
   report(kind: Kind, id: string, reason: string) {
     return rpc<void>('report', { p_kind: kind, p_target: id, p_reason: reason });
@@ -588,8 +613,15 @@ export const api = {
   unblockProfile(id: string) { return rpc<void>('unblock_profile', { p_id: id }); },
 };
 
+export function openingCategoryMismatchMessage(category: Category) {
+  return t('Esta vaga exige a categoria {0}. Nenhum dos seus negócios publicados tem essa categoria.', t(categories[category]));
+}
+
 export function errorMessage(error: unknown) {
-  const details = typeof error === 'object' && error ? error as { message?: string; code?: string } : {};
+  const details = typeof error === 'object' && error ? error as { message?: string; code?: string; details?: string } : {};
+  if (details.message === 'opening_category_mismatch' && details.details && Object.hasOwn(categories, details.details)) {
+    return t('O negócio selecionado precisa ter a categoria {0} para se inscrever nesta vaga.', t(categories[details.details as Category]));
+  }
   const messages: Record<string, string> = {
     google_web_only: 'Abra a versão web do ComaBem para entrar com Google.',
     google_sign_in_canceled: 'O acesso com Google foi cancelado. Você pode tentar novamente.',
@@ -614,11 +646,13 @@ export function errorMessage(error: unknown) {
     invalid_schedule: 'Confira as datas, os dias da semana e os horários.',
     date_has_openings: 'Esta data tem vagas. Para mudar o dia, cancele a data e crie outra.',
     opening_unavailable: 'Uma das vagas selecionadas não está disponível para este expositor.',
+    opening_category_mismatch: 'A categoria do negócio selecionado não atende ao requisito da vaga.',
     opening_state_unavailable: 'Esta vaga já foi preenchida ou não pode mais ser alterada.',
     opening_scope_locked: 'As datas da vaga não podem ser alteradas enquanto houver inscrições, convites ou confirmações ativos.',
     legacy_opening_has_participants: 'Esta vaga antiga tem várias vagas e participações ativas. Crie uma nova vaga para oferecer várias datas a um expositor.',
     single_store_opening: 'Cada nova vaga é para um expositor.',
     invalid_opening_dates: 'Selecione datas disponíveis no calendário desta feira.',
+    opening_date_canceled: 'Data da feira cancelada',
     opening_date_ended: 'O horário da feira para esta data já terminou. Escolha outra data.',
     invalid_opening_title: 'Informe um título de 2 a 100 caracteres para a vaga.',
     recurring_store_unavailable: 'O expositor precisa estar disponível em todas as datas da vaga recorrente.',
