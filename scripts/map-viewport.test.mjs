@@ -10,8 +10,18 @@ const { outputText } = ts.transpileModule(source, {
 });
 const exports = {};
 runInNewContext(outputText, { exports });
-const { fitMarketPins, project, mapTileSize, maxMapZoom } = exports;
+const { fitMarketPins, project, unproject, mapTileSize, maxMapZoom } = exports;
 const boston = { lat: 42.36, lng: -71.06 };
+
+const modelSource = await readFile(new URL('../src/model.ts', import.meta.url), 'utf8');
+const model = {};
+runInNewContext(ts.transpileModule(modelSource, {
+  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+}).outputText, { exports: model, require: name => {
+  if (name === './circuito-language' || name === './df-regions') return {};
+  throw new Error(name);
+} });
+const { bostonCity, clampMapCenter, mapsUrl, validPoint } = model;
 
 test('the map uses the tightest zoom that fits every pin with padding', () => {
   const width = 320;
@@ -39,4 +49,35 @@ test('one pin is centered at maximum zoom and an empty list has no frame', () =>
   assert.ok(Math.abs(center.lat - boston.lat) < 1e-9);
   assert.ok(Math.abs(center.lng - boston.lng) < 1e-9);
   assert.equal(fitMarketPins([], 320, 246), null);
+});
+
+test('address-picker panning and pin selection work in Boston and retain Brazilian limits', () => {
+  const scale = mapTileSize * 2 ** 14;
+  const centerPixel = project(boston, scale);
+  const movedPoint = unproject(centerPixel.x - 76, centerPixel.y + 24, scale);
+  const movedCenter = clampMapCenter(movedPoint, 'US');
+  assert.ok(Math.abs(movedCenter.lat - boston.lat) < 0.01);
+  assert.notEqual(movedCenter.lng, boston.lng);
+  assert.ok(validPoint(movedPoint, 'US'));
+  assert.ok(validPoint(boston));
+
+  const brasilia = { lat: -15.79, lng: -47.88 };
+  assert.ok(validPoint(brasilia, 'BR'));
+  assert.ok(!validPoint(boston, 'BR'));
+  assert.deepEqual({ ...clampMapCenter(boston, 'BR') }, { lat: 6, lng: -71.06 });
+  assert.deepEqual({ ...clampMapCenter({ lat: 90, lng: 185 }) }, { lat: 85, lng: 180 });
+  assert.ok(!validPoint({ lat: NaN, lng: -71.06 }));
+  assert.ok(!validPoint({ lat: 42.36, lng: Infinity }, 'US'));
+  assert.ok(!validPoint({ lat: 42.36, lng: 181 }));
+});
+
+test('directions use the market country without changing coordinate-based links', () => {
+  const brasiliaCity = { id: 5300108, name: 'Brasília', state: 'DF' };
+  const cities = [bostonCity, brasiliaCity];
+  const query = (cityId, address, point = null) =>
+    new URL(mapsUrl({ cityId, address, point }, cities)).searchParams.get('query');
+
+  assert.equal(query(bostonCity.id, '100 Hanover Street'), '100 Hanover Street, Boston, MA, United States');
+  assert.equal(query(brasiliaCity.id, 'Praça dos Três Poderes'), 'Praça dos Três Poderes, Brasília, DF, Brasil');
+  assert.equal(query(bostonCity.id, '100 Hanover Street', boston), '42.36,-71.06');
 });

@@ -109,6 +109,17 @@ test('Circuito enforces dates, participation privacy, capacity and ratings', asy
   await as(owner);
   await value("select public.circuito_save_schedule($1,$2::integer[],$3::date,$4::date,'09:00','18:00') value",
     [market, [days.weekday], days.start, days.next]);
+  const nashua = 103350260;
+  const gpsMarket = await profile('market', {
+    ...marketFields, name: 'Nashua GPS market', city_id: nashua,
+    address: 'Winnwood Street', lat: 42.7503, lng: -71.4588, phone: '16035550100',
+  });
+  assert.deepEqual((await marketManagement(gpsMarket)).city, { id: nashua, name: 'Nashua', state: 'NH', country: 'US' });
+  await db.exec('reset role');
+  assert.equal(await value('select circuito.zone($1) value', [nashua]), 'America/New_York');
+  assert.equal(await value('select circuito.zone($1) value', [100000000 + 644000]), 'America/Los_Angeles');
+  await as(owner);
+  await value('select public.circuito_delete_market($1)', [gpsMarket]);
   const initialMarket = await marketDetails(market);
   assert.equal(initialMarket.dates.length, 2);
   const managedMarket = await marketManagement(market);
@@ -711,6 +722,61 @@ test('Circuito enforces dates, participation privacy, capacity and ratings', asy
   assert.deepEqual((await regionalOptions(6)).map(item => item.id), [dfMarkets[0]]);
   const regionOpenings = await value("select public.circuito_participation_dashboard(0,null,null,null,'open',null,null,$1,null,'openings',$2) value", [df, 6]);
   assert.deepEqual(regionOpenings.openings.map(item => item.market_id), [dfMarkets[0]]);
+  {
+    const nearbyOpenings = (latitude, longitude, radius, offset = 0, city = boston, region = null, marketId = null) => value(
+      "select public.circuito_participation_dashboard($1,$2,null,null,'open',$3::date,$4::date,$5,'food','openings',$6,$7,$8,$9) value",
+      [offset, marketId, days.start, days.extra, city, region, latitude, longitude, radius]);
+    const nearbyMarketOptions = (point, radius, city = boston, region = null) => value(
+      'select public.circuito_listing_market_options($1,$2,$3,$4,$5) value', [city, region, ...point, radius]);
+    const rejectNearby = async (query, message) => {
+      await db.exec('savepoint rejected_nearby');
+      await assert.rejects(query(), message);
+      await db.exec('rollback to rejected_nearby; release rejected_nearby');
+    };
+    await db.exec('begin');
+    await as(owner);
+    const sobradinhoDate = (await marketDetails(dfMarkets[1])).dates[0].id;
+    const goDate = (await marketDetails(dfMarkets[3])).dates[0].id;
+    const crossCity = await vacancy(goDate, 'other');
+    await value("select count(public.circuito_save_opening($1,null,'food',1,5000,null,'',false))::integer value from generate_series(1,60)", [sobradinhoDate]);
+    await dateEdit(dfMarkets[0], null, days.extra);
+    const recurringDate = (await marketDetails(dfMarkets[0])).dates.find(item => item.day === days.extra).id;
+    const nearbyRecurring = await value("select public.circuito_save_store_opening($1,null,'other',null,null,'',false,true) value", [recurringDate]);
+    const categoryMismatch = await vacancy(recurringDate, 'music');
+    await as(firstVendor);
+
+    const firstPage = (await nearbyOpenings(...planaltina, 25)).openings;
+    const secondPage = (await nearbyOpenings(...planaltina, 25, 60)).openings;
+    assert.equal(firstPage.length, 60);
+    assert.equal(firstPage[0].market_id, dfMarkets[0]);
+    assert.equal(firstPage[1].id, nearbyRecurring, 'Distance precedes date before pagination');
+    assert.equal(firstPage[1].matched_day, days.extra);
+    assert.equal(firstPage[1].distance, 0);
+    assert.ok(firstPage.slice(2).every(item => item.market_id === dfMarkets[1]));
+    assert.equal(secondPage.at(-1).id, crossCity, 'An exact GPS search may cross a city boundary');
+    assert.equal(new Set([...firstPage, ...secondPage].map(item => item.id)).size, firstPage.length + secondPage.length);
+    assert.ok(![...firstPage, ...secondPage].some(item => item.id === categoryMismatch));
+
+    const inside = (await nearbyOpenings(...planaltina, 5, 0, df, 5)).openings;
+    assert.equal(inside.length, 2);
+    assert.ok(inside.every(item => item.market_id === dfMarkets[0]));
+    const options = await nearbyMarketOptions(planaltina, 5, df, 5);
+    assert.deepEqual(options.map(item => item.id), [dfMarkets[0]]);
+    const oldOrder = (await nearbyOpenings(null, null, null, 0, df, 6)).openings;
+    assert.equal(oldOrder.length, 2);
+    assert.ok(oldOrder.every(item => item.market_id === dfMarkets[0] && !Object.hasOwn(item, 'distance')));
+    assert.deepEqual((await nearbyMarketOptions([null, null], null, df, 6)), await regionalOptions(6));
+    const selectedMarket = (await nearbyOpenings(...planaltina, 5, 0, null, null, dfMarkets[1])).openings;
+    assert.equal(selectedMarket.length, 60);
+    assert.ok(selectedMarket.every(item => item.market_id === dfMarkets[1] && !Object.hasOwn(item, 'distance')));
+    await rejectNearby(() => nearbyOpenings(91, 0, 25), /invalid_selection/);
+    await rejectNearby(() => nearbyMarketOptions([null, 0], 25), /invalid_selection/);
+    await as();
+    await rejectNearby(() => nearbyOpenings(...planaltina, 25), /permission denied/);
+    await rejectNearby(() => nearbyMarketOptions(planaltina, 25), /permission denied/);
+    await db.exec('rollback');
+    await as(firstVendor);
+  }
   assert.deepEqual(await marketBanners([bostonMarket, dfMarkets[0], bostonMarket, avatarOnlyMarket]), {
     [bostonMarket]: marketPhoto, [dfMarkets[0]]: marketPhoto, [avatarOnlyMarket]: null,
   });
@@ -909,20 +975,24 @@ test('Circuito enforces dates, participation privacy, capacity and ratings', asy
   await send([alertsOpening], vendorB, false);
   await as(owner);
   const pendingAlert = (await notifications()).find(item => item.listing_id === alertsOpening);
+  const alertsApplication = (await dashboard(market)).entries.find(item => item.opening_id === alertsOpening);
+  const approvalDates = [{ participation_id: alertsApplication.id, day: alertDays[0] }];
   assert.deepEqual(await openAlert(pendingAlert.id), {
     kind: 'application_received', market_id: market, vendor_id: vendorB, listing_id: alertsOpening,
+    application_dates: approvalDates,
   });
-  const alertsApplication = (await dashboard(market)).entries.find(item => item.opening_id === alertsOpening);
   await decide(alertsApplication.id, 'confirm');
   await as(secondVendor);
   assert.equal(await openAlert(pendingAlert.id), null);
   const acceptedAlert = (await notifications()).find(item => item.listing_id === alertsOpening);
   assert.deepEqual(await openAlert(acceptedAlert.id), {
     kind: 'application_approved', market_id: market, vendor_id: vendorB, listing_id: alertsOpening,
+    application_dates: approvalDates,
   });
   const approvalInbox = await value('select public.circuito_notifications(true,true,true,null) value');
   const approvalTarget = approvalInbox.find(item => item.id === acceptedAlert.id);
   assert.equal(approvalTarget.vendor_id, vendorB);
+  assert.deepEqual(approvalTarget.application_dates, approvalDates);
   const approvalDestination = await value(
     "select public.circuito_participation_dashboard(p_market=>$1,p_opening=>$2,p_section=>'both') value",
     [approvalTarget.market_id, approvalTarget.listing_id]);
@@ -969,6 +1039,7 @@ test('Circuito enforces dates, participation privacy, capacity and ratings', asy
   assert.equal(await currentUnread(), unreadBeforeRead - 1);
   assert.deepEqual(await openAlert(rejection.id), {
     kind: 'application_rejected', market_id: market, vendor_id: vendorB, listing_id: rejectedOpening,
+    application_dates: [{ participation_id: declinedApplication.id, day: alertDays[2] }],
   });
   await as(firstVendor);
   assert.equal(await openAlert(rejection.id), null);
@@ -984,6 +1055,9 @@ test('Circuito enforces dates, participation privacy, capacity and ratings', asy
   ].map(JSON.stringify)));
   assert.equal(await value("select body->>'title' value from net.requests where body->'data'->>'id'=$1", [rejection.id]),
     'Application declined');
+  const [alertYear, alertMonth, alertDay] = alertDays[2].split('-');
+  assert.ok((await value("select body->>'body' value from net.requests where body->'data'->>'id'=$1", [rejection.id]))
+    .endsWith([alertMonth, alertDay, alertYear].join('/')));
 
   await as(owner);
   const originalReceived = (await notifications()).find(item => item.listing_id === rejectedOpening);
@@ -1385,6 +1459,9 @@ test('Circuito enforces dates, participation privacy, capacity and ratings', asy
     const independent = (await dashboard(seriesMarket)).entries.filter(item => item.series_id === byDateSeries);
     assert.deepEqual(independent.map(item => [item.day,item.status,item.date_selected,item.scope_days]),
       [[fixtureDays[2],'applied',true,[]],[fixtureDays[3],'applied',true,[]]]);
+    const receivedBatch = (await currentInbox()).filter(item => item.kind === 'application_received' && item.listing_id === byDateSeries);
+    assert.equal(receivedBatch.length, 1);
+    assert.deepEqual(receivedBatch[0].application_dates, independent.map(item => ({ participation_id: item.id, day: item.day })));
     const dayApprovals = day => value('select public.circuito_organizer_approvals($1,$2::date,null,0) value', [seriesMarket, day]);
     assert.deepEqual((await dayApprovals(fixtureDays[3])).items.map(item => item.id), [independent[1].id]);
     await decide(independent[0].id, 'confirm');
@@ -1402,6 +1479,270 @@ test('Circuito enforces dates, participation privacy, capacity and ratings', asy
       0,$1,'pending',$2,'open',null,null,null,null,'both') value`, [seriesMarket, byDateSeries]);
     assert.deepEqual(pendingForReceipt.entries.map(item => [item.day,item.status]), [[fixtureDays[3],'applied'],[fixtureDays[7],'applied']]);
     assert.equal((await dashboard(seriesMarket)).entries.find(item => item.id === independent[0].id).status, 'confirmed');
+  }
+
+  {
+    await db.exec('reset role');
+    const calendar = await value(`select jsonb_build_object(
+      'first',($1::date)::text, 'last',($1::date+14)::text, 'far',($1::date+200)::text,
+      'cutoff',circuito.market_schedule_horizon(3550308)::text,
+      'roll',((now()+interval '7 days') at time zone 'America/Sao_Paulo')::text,
+      'horizon',circuito.market_schedule_horizon(3550308,now()+interval '7 days')::text) value`, [days.start]);
+    const nextWeek = date => value('select ($1::date+7)::text value', [date]);
+    const saveWeekly = (id, first = calendar.first, last = null, weekday = days.weekday) => value(
+      "select public.circuito_save_schedule($1,array[$2::integer],$3::date,$4::date,'10:00','17:00')",
+      [id, weekday, first, last]);
+    const addWeeklyOpening = date => value(
+      "select public.circuito_save_store_opening($1,null,'food',null,null,'',false,true) value", [date]);
+    await as(owner);
+    const futureMarket = await value("select public.circuito_register_market($1::jsonb,$2::jsonb) value", [
+      JSON.stringify({ ...marketFields, name: 'Feira agendada com antecedência', category: 'food', city_id: 3550308, phone: '5511912345678', published: true }),
+      JSON.stringify({ mode: 'weekly', first_day: calendar.far, weekdays: [days.weekday], starts: '10:00', ends: '17:00' }),
+    ]);
+    const future = await marketManagement(futureMarket);
+    assert.equal(future.schedule.last_day, null);
+    assert.equal(future.schedule.first_day, calendar.far);
+    assert.deepEqual(future.dates, []);
+    await db.exec('reset role');
+    await value("select circuito.extend_market_schedule($1,($2::date-interval '2 months') at time zone 'America/Sao_Paulo',true)", [futureMarket, calendar.far]);
+    assert.ok(await value('select exists(select 1 from circuito.occurrences where market_id=$1) value', [futureMarket]));
+    assert.equal(await value("select circuito.market_schedule_horizon(3550308,'2027-01-31 14:00:00+00')::text value"), '2027-04-30');
+    await as(owner);
+    const finite = await profile('market', { ...marketFields, name: 'Feira com data final' });
+    await saveWeekly(finite, calendar.first, calendar.last);
+    assert.deepEqual((await marketManagement(finite)).dates.map(date => date.day),
+      [calendar.first, await nextWeek(calendar.first), calendar.last]);
+
+    const rollMarket = await profile('market', { ...marketFields, name: 'Feira da agenda automática' });
+    await saveWeekly(rollMarket);
+    const initial = await marketManagement(rollMarket);
+    assert.equal(initial.dates_through, calendar.cutoff);
+    assert.ok(initial.dates.every(date => date.day <= calendar.cutoff));
+    const [anchor, moved, canceled] = initial.dates;
+    const moveTo = await value('select ($1::date+1)::text value', [moved.day]);
+    await dateEdit(rollMarket, moved.id, moveTo);
+    await dateEdit(rollMarket, canceled.id, canceled.day, true);
+    const legacy = await dateEdit(rollMarket, null, calendar.far);
+    assert.ok((await marketManagement(rollMarket)).dates.some(date => date.id === legacy));
+    assert.ok(!(await value("select public.circuito_organizer_events(0,30) value")).dates.some(date => date.id === legacy));
+
+    const recurringRoot = await addWeeklyOpening(anchor.id);
+    const oneDateRoot = await addWeeklyOpening(anchor.id);
+    await as(firstVendor);
+    const recurringVendor = await profile('vendor', { name: 'Expositor recorrente da agenda' });
+    await send([recurringRoot], recurringVendor, false);
+    await as(secondVendor);
+    const dateVendor = await profile('vendor', { name: 'Expositor para uma data' });
+    await value("select public.circuito_send_recurring_application($1,$2,array[$3::uuid],'Uma data')",
+      [oneDateRoot, dateVendor, anchor.id]);
+    await as(owner);
+    const applications = (await dashboard(rollMarket)).entries;
+    await decide(applications.find(item => item.series_id === recurringRoot).id, 'confirm');
+    await decide(applications.find(item => item.series_id === oneDateRoot).id, 'confirm');
+    await value('select public.circuito_remove_market_vendor($1,$2,false)', [anchor.id, recurringVendor]);
+
+    const rolledDay = await nextWeek(initial.dates.at(-1).day);
+    const roll = asOf => value("select circuito.extend_market_schedule($1,$2::timestamp at time zone 'America/Sao_Paulo',true)", [rollMarket, asOf]);
+    await db.exec('reset role');
+    await roll(calendar.roll);
+    await roll(calendar.roll);
+    const booked = await value(`select jsonb_agg(jsonb_build_array(p.vendor_id,p.status)) value
+      from circuito.occurrences d join circuito.openings o on o.occurrence_id=d.id
+      join circuito.participations p on p.opening_id=o.id where d.market_id=$1 and d.day=$2`, [rollMarket, rolledDay]);
+    assert.deepEqual(booked, [[recurringVendor, 'confirmed']]);
+    assert.equal(await value('select count(*)::integer value from circuito.occurrences where market_id=$1 and day=$2', [rollMarket, rolledDay]), 1);
+    assert.equal(await value('select exists(select 1 from circuito.occurrences where market_id=$1 and day=$2) value', [rollMarket, moved.day]), false);
+    assert.equal(await value('select canceled value from circuito.occurrences where id=$1', [canceled.id]), true);
+    assert.equal(await value('select generated_through::text value from circuito.schedules where market_id=$1', [rollMarket]), calendar.horizon);
+    await as(firstVendor);
+    const agenda = await value("select public.circuito_vendor_agenda('roster',0,60) value");
+    assert.ok(agenda.items.some(item => item.market_id === rollMarket && item.day === rolledDay));
+
+    const conflictDay = await nextWeek(rolledDay);
+    await as(owner);
+    const conflictMarket = await profile('market', { ...marketFields, name: 'Feira com horário concorrente' });
+    const conflictDate = await dateEdit(conflictMarket, null, conflictDay);
+    const conflictOpening = await vacancy(conflictDate);
+    await as(firstVendor);
+    await send([conflictOpening], recurringVendor, false);
+    await as(owner);
+    await decide((await dashboard(conflictMarket)).entries.find(item => item.opening_id === conflictOpening).id, 'confirm');
+    const laterRoll = ahead => value("select circuito.extend_market_schedule($1,now()+make_interval(days=>$2),true)", [rollMarket, ahead]);
+    const hasRolledBooking = day => value(`select exists(select 1 from circuito.occurrences d
+      join circuito.openings o on o.occurrence_id=d.id join circuito.participations p on p.opening_id=o.id
+      where d.market_id=$1 and d.day=$2 and p.status='confirmed' and p.vendor_id=$3) value`, [rollMarket, day, recurringVendor]);
+    await db.exec('reset role');
+    await laterRoll(14);
+    assert.equal(await hasRolledBooking(conflictDay), false);
+    assert.equal(await value('select exists(select 1 from circuito.occurrences where market_id=$1 and day=$2) value', [rollMarket, conflictDay]), true);
+    await db.query('update circuito.vendors set available_until=$2 where id=$1', [recurringVendor, conflictDay]);
+    await laterRoll(21);
+    const unavailableDay = await nextWeek(conflictDay);
+    assert.equal(await hasRolledBooking(unavailableDay), false);
+    await db.query('update circuito.vendors set available_until=null where id=$1', [recurringVendor]);
+    // A legacy roster may contain more commitments than the listing's current capacity.
+    await db.query('insert into circuito.recurring_roster(series_id,vendor_id,confirmed_at) values($1,$2,now())',
+      [recurringRoot,dateVendor]);
+    await laterRoll(28);
+    const capacityDay = await nextWeek(unavailableDay);
+    assert.equal(await hasRolledBooking(capacityDay), true);
+    assert.equal(await value(`select count(*)::integer value from circuito.participations p
+      join circuito.openings o on o.id=p.opening_id join circuito.occurrences d on d.id=o.occurrence_id
+      where o.series_opening_id=$1 and d.day=$2 and p.status='confirmed'`, [recurringRoot, capacityDay]), 1);
+    await db.query('delete from circuito.recurring_roster where series_id=$1 and vendor_id=$2', [recurringRoot,dateVendor]);
+    await as(firstVendor);
+    await value('select public.circuito_cancel_series($1,$2)', [recurringRoot, recurringVendor]);
+    await db.exec('reset role');
+    await laterRoll(35);
+    assert.equal(await hasRolledBooking(await nextWeek(capacityDay)), false);
+    assert.equal(await value('select stopped_at is not null value from circuito.recurring_roster where series_id=$1 and vendor_id=$2',
+      [recurringRoot, recurringVendor]), true);
+
+    await as(owner);
+    const editMarket = await profile('market', { ...marketFields, name: 'Feira com mudança de dia semanal' });
+    await saveWeekly(editMarket);
+    const savedFirstDay = (await marketManagement(editMarket)).dates[0];
+    const editRoot = await addWeeklyOpening(savedFirstDay.id);
+    await as(secondVendor);
+    const editVendor = await profile('vendor', { name: 'Expositor da agenda alterada' });
+    await send([editRoot], editVendor, false);
+    await as(owner);
+    await decide((await dashboard(editMarket)).entries.find(item => item.series_id === editRoot).id, 'confirm');
+    await saveWeekly(editMarket, calendar.first, null, (days.weekday + 1) % 7);
+    assert.ok((await dashboard(editMarket)).entries.some(item => item.series_id === editRoot &&
+      item.status === 'invited' && item.date_change === 'added'));
+    await db.exec('reset role');
+    await value("select circuito.extend_market_schedule($1,now()+interval '7 days',true)", [editMarket]);
+    const changedCadenceRoll = await value(`select jsonb_agg(p.status) value from circuito.participations p
+      join circuito.openings o on o.id=p.opening_id join circuito.occurrences d on d.id=o.occurrence_id
+      where o.series_opening_id=$1 and d.day>$2`, [editRoot, calendar.cutoff]);
+    assert.deepEqual(changedCadenceRoll, ['invited']);
+    await as(owner);
+    await value('select public.circuito_remove_market_vendor($1,$2,true)', [savedFirstDay.id, editVendor]);
+    await db.exec('reset role');
+    assert.equal(await value('select stopped_at is not null value from circuito.recurring_roster where series_id=$1 and vendor_id=$2',
+      [editRoot, editVendor]), true);
+  }
+
+  {
+    await as(owner);
+    const year = await value('select extract(year from current_date)::integer+1 value');
+    const start = year + '-01-01';
+    const month = suffix => year + '-' + suffix;
+    const hours = { starts: '10:00', ends: '17:00' };
+    const createMarket = (name, schedule) => value('select public.circuito_register_market($1::jsonb,$2::jsonb) value', [
+      JSON.stringify({ ...marketFields, name, category: 'food', city_id: 3550308, phone: '5511912345678', published: true }),
+      JSON.stringify({ ...hours, ...schedule }),
+    ]);
+    const setMarketSchedule = (id, schedule) => value('select public.circuito_set_market_schedule($1,$2::jsonb)', [
+      id, JSON.stringify({ ...hours, ...schedule }),
+    ]);
+    const monthlyMarket = await createMarket('Feira dos dias do mês', {
+      mode: 'monthly', first_day: start, month_days: [31,15,1,31],
+    });
+    assert.deepEqual((await marketManagement(monthlyMarket)).schedule.month_days, [1,15,31]);
+    await db.exec('reset role');
+    const extend = day => value("select circuito.extend_market_schedule($1,($2::date+'08:00'::time) at time zone 'America/Sao_Paulo',true)",
+      [monthlyMarket, day]);
+    await extend(start);
+    await extend(month('02-01'));
+    await extend(month('02-01'));
+    const materialized = await value('select array_agg(day::text order by day) value from circuito.occurrences where market_id=$1', [monthlyMarket]);
+    assert.deepEqual(materialized, ['01-01','01-15','01-31','02-01','02-15','03-01','03-15','03-31','04-01','04-15','05-01'].map(month));
+    await as(owner);
+    await assert.rejects(createMarket('Feira sem um dia mensal válido', {
+      mode: 'monthly', first_day: month('02-01'), last_day: month('02-28'), month_days: [31],
+    }), /invalid_schedule/);
+    await assert.rejects(setMarketSchedule(monthlyMarket, { mode: 'monthly', first_day: start, month_days: [32] }), /invalid_schedule/);
+
+    const oneTimeMarket = await createMarket('Feira em um único dia', { mode: 'once', day: days.start });
+    const oneTime = await marketManagement(oneTimeMarket);
+    assert.equal(oneTime.schedule.frequency, 'once');
+    assert.equal(oneTime.schedule.first_day, days.start);
+    assert.deepEqual(oneTime.dates.map(date => date.day), [days.start]);
+    await setMarketSchedule(oneTimeMarket, { mode: 'once', day: days.next });
+    const movedEvent = await marketManagement(oneTimeMarket);
+    assert.equal(movedEvent.schedule.first_day, days.next);
+    assert.deepEqual(movedEvent.dates.map(date => [date.id,date.day]), [[oneTime.dates[0].id,days.next]]);
+    await dateEdit(oneTimeMarket, oneTime.dates[0].id, days.start);
+    assert.equal((await marketManagement(oneTimeMarket)).schedule.first_day, days.start);
+    await dateEdit(oneTimeMarket, oneTime.dates[0].id, days.start, true);
+    assert.equal((await marketManagement(oneTimeMarket)).schedule, null);
+
+    const changingMarket = await createMarket('Feira com frequência alterada', {
+      mode: 'weekly', first_day: days.start, weekdays: [days.weekday,(days.weekday + 2) % 7],
+    });
+    const weekly = await marketManagement(changingMarket);
+    assert.deepEqual(weekly.schedule.weekdays, [days.weekday,(days.weekday + 2) % 7].sort((a, b) => a - b));
+    const protectedDate = weekly.dates[0];
+    await vacancy(protectedDate.id);
+    const monthlyDays = [(Number(days.start.slice(-2)) % 28) + 1, 31];
+    await setMarketSchedule(changingMarket, { mode: 'monthly', first_day: days.start, month_days: monthlyDays });
+    const monthly = await marketManagement(changingMarket);
+    assert.equal(monthly.schedule.frequency, 'monthly');
+    assert.ok(monthly.schedule.cadence_changed_at);
+    assert.ok(monthly.dates.some(date => date.id === protectedDate.id));
+    assert.ok(monthly.dates.filter(date => date.id !== protectedDate.id)
+      .every(date => monthlyDays.includes(Number(date.day.slice(-2)))));
+    const chosenDate = monthly.dates.find(date => date.id !== protectedDate.id);
+    assert.ok(chosenDate);
+    await setMarketSchedule(changingMarket, { mode: 'once', day: chosenDate.day });
+    const converted = await marketManagement(changingMarket);
+    assert.equal(converted.schedule.frequency, 'once');
+    await db.exec('reset role');
+    await value("select circuito.extend_market_schedule($1,now()+interval '7 days',true)", [changingMarket]);
+    await as(owner);
+    assert.deepEqual((await marketManagement(changingMarket)).dates.map(date => date.id), [protectedDate.id,chosenDate.id]);
+    assert.deepEqual(converted.dates.map(date => date.id), [protectedDate.id,chosenDate.id]);
+    await as(outsider, 'admin');
+    await assert.rejects(setMarketSchedule(changingMarket, { mode: 'once', day: days.next }), /profile_unavailable/);
+
+    await as(owner);
+    const farDay = (year + 1) + '-09-01';
+    const disposable = await value("select ($1::date+5)::text value", [days.start]);
+    const custom = await createMarket('Feira em datas personalizadas', {
+      mode: 'custom', days: [farDay,days.extra,days.start,disposable,days.start],
+    });
+    const saveCustom = (dates, market = custom) => value(
+      "select public.circuito_save_custom_schedule($1,$2::date[],'11:00','18:00')", [market, dates]);
+    const chosen = (await marketManagement(custom)).dates;
+    assert.deepEqual(chosen.map(date => date.day), [days.start,days.extra,disposable,farDay]);
+    assert.ok(chosen.every(date => date.custom_selected));
+    const [withOpening, toMove, toRemove, future] = chosen;
+    await vacancy(withOpening.id);
+    await dateEdit(custom, toMove.id, days.skipped);
+
+    await saveCustom([days.next,farDay,days.next]);
+    const editedCustom = await marketManagement(custom);
+    assert.equal(editedCustom.schedule.frequency, 'custom');
+    assert.deepEqual(editedCustom.dates.filter(date => date.custom_selected).map(date => date.day), [days.next,farDay]);
+    assert.ok(editedCustom.dates.some(date => date.id === withOpening.id && date.starts === withOpening.starts));
+    assert.ok(editedCustom.dates.some(date => date.id === toMove.id && date.day === days.skipped));
+    assert.ok(editedCustom.dates.some(date => date.id === future.id && date.starts === '11:00:00'));
+    assert.ok(!editedCustom.dates.some(date => date.id === toRemove.id));
+
+    const next = editedCustom.dates.find(date => date.day === days.next);
+    await saveCustom([days.next,farDay]);
+    assert.equal((await marketManagement(custom)).dates.find(date => date.day === days.next).id, next.id);
+    await dateEdit(custom, next.id, days.next, true);
+    await assert.rejects(saveCustom([days.next,farDay]), /invalid_schedule/);
+    await assert.rejects(saveCustom([]), /invalid_schedule/);
+    await assert.rejects(saveCustom(['2000-01-01']), /invalid_schedule/);
+
+    await db.exec('reset role');
+    await value("select circuito.extend_market_schedule($1,now()+interval '14 days',true)", [custom]);
+    await as(owner);
+    assert.deepEqual((await marketManagement(custom)).dates.map(date => date.day), [days.start,days.skipped,days.next,farDay]);
+
+    await setMarketSchedule(custom, { mode: 'weekly', first_day: days.start, weekdays: [days.weekday] });
+    const backToWeekly = await marketManagement(custom);
+    assert.equal(backToWeekly.schedule.frequency, 'weekly');
+    assert.ok(backToWeekly.dates.every(date => !date.custom_selected));
+    assert.ok(backToWeekly.dates.some(date => date.id === withOpening.id));
+    assert.ok(backToWeekly.dates.some(date => date.id === toMove.id));
+
+    await as(outsider, 'admin');
+    await assert.rejects(saveCustom([days.extra]), /profile_unavailable/);
   }
 
   await as(outsider);

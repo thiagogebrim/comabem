@@ -48,10 +48,11 @@ function BlockedProfiles({ close, changed }: { close: () => void; changed: () =>
     <NetworkState loading={blocks.loading} error={blocks.error} retry={blocks.reload} />
     <ErrorText>{error}</ErrorText>
     {blocks.value?.length === 0 && <Empty title={t('Nenhum perfil bloqueado')} body={t('Você pode bloquear um perfil na aba Avaliações.')} />}
+    {!!blocks.value?.length && <Text style={ui.small}>{t('Desbloquear uma conta restaura todos os seus perfis.')}</Text>}
     {blocks.value?.map(profile => <Panel key={profile.id}>
       <Text style={ui.label}>{profile.name}</Text>
       <Button variant="secondary" busy={busy === profile.id} disabled={!!busy}
-        onPress={() => void unblock(profile.id)}>{t('Desbloquear perfil')}</Button>
+        onPress={() => void unblock(profile.id)}>{t('Desbloquear conta')}</Button>
     </Panel>)}
   </Sheet>;
 }

@@ -52,6 +52,43 @@ test('web Google login keeps the current origin and account chooser', async () =
   assert.equal(request.options.skipBrowserRedirect, undefined);
 });
 
+const apiSource = await readFile(new URL('../src/circuito-api.ts', import.meta.url), 'utf8');
+const apiCompiled = ts.transpileModule(apiSource, { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText;
+
+function signInSettings(response) {
+  const exports = {};
+  const signal = new AbortController().signal;
+  runInNewContext(apiCompiled, {
+    exports, process: { env: {
+      EXPO_PUBLIC_CIRCUITO_SUPABASE_URL: 'https://auth.example/',
+      EXPO_PUBLIC_CIRCUITO_SUPABASE_PUBLISHABLE_KEY: 'sb_publishable_fixture',
+    } },
+    require: name => ({
+      '@supabase/supabase-js': { createClient: () => ({}) },
+      'react-native': { Platform: { OS: 'ios' } },
+    })[name] ?? {},
+    fetch: async (url, options) => {
+      assert.equal(url, 'https://auth.example/auth/v1/settings');
+      assert.equal(options.headers.apikey, 'sb_publishable_fixture');
+      assert.equal(options.signal, signal);
+      return response;
+    },
+  });
+  return exports.api.signInMethods(signal);
+}
+
+test('the login screen receives only the auth methods enabled on its backend', async () => {
+  const qa = await signInSettings({ ok: true, json: async () => ({ external: { email: true, google: false, apple: false } }) });
+  assert.deepEqual({ ...qa }, { email: true, google: false, apple: false });
+  const production = await signInSettings({ ok: true, json: async () => ({ external: { email: true, google: true, apple: true } }) });
+  assert.deepEqual({ ...production }, { email: true, google: true, apple: true });
+});
+
+test('invalid auth settings are reported for retry rather than enabling a provider', async () => {
+  await assert.rejects(signInSettings({ ok: false }), /sign_in_methods_unavailable/);
+  await assert.rejects(signInSettings({ ok: true, json: async () => ({ external: { google: true } }) }), /sign_in_methods_unavailable/);
+});
+
 const nativeSource = await readFile(new URL('../src/circuito-oauth.native.ts', import.meta.url), 'utf8');
 const nativeCompiled = ts.transpileModule(nativeSource, { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText;
 const nativeRedirect = 'app.circuito.feiras://auth/callback';

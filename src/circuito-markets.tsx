@@ -1,5 +1,6 @@
 import { displayDate, displayDistance, getLanguage, locale, marketRadii, t, useLanguage } from './circuito-language';
 import { readDevicePoint } from './circuito-location';
+import type { DiscoveryLocation } from './circuito-discovery-location';
 import { findAddress, reverseAddress } from './circuito-geocoding';
 import { bentoRows } from './bento-grid';
 import { lineupTiles, rankLineupVendors } from './circuito-lineup';
@@ -8,19 +9,21 @@ import { useCoverWindow, useMarketCovers } from './discovery-covers';
 import { useDefaultCity } from './circuito-preferences';
 import { ProfileCategoryMenuSheet, VendorSubcategoryTags } from './vendor-subcategories';
 import { dfRegion, federalDistrictCityId } from './df-regions';
-import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { memo, useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 
-import { ActivityIndicator, BackHandler, Image, Keyboard, Platform, Pressable, ScrollView, Share, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { BackHandler, Image, Keyboard, Platform, Pressable, ScrollView, Share, StyleSheet, Text, View, useWindowDimensions, type PressableProps } from 'react-native';
 
 import { api, categories, errorMessage, type Category, type DateRosterListing, type Kind, type Market, type MarketDate, type Profile,
 
   type OpeningCategory, type ProfileDraft, type Vendor, type VendorAppearance, type VendorSubcategories, type VisitFilters } from './circuito-api';
 
-import { CardList, categoryIcons, categoryKeys, CategoryTags, CityField, dateAndTime, EntityCard, feeLabel, FormActions, NetworkState, openUrl, Panel, PhoneField, PhotoStrip, ProfileSummary,
+import { CardList, categoryIcons, categoryKeys, CategoryTags, CityField, dateAndTime, DiscoveryLocationField, EntityCard, feeLabel, FormActions, NetworkState, openUrl, Panel, PhoneField, PhotoStrip, ProfileSummary,
 
-  RatingSummary, styles as circuit, time, today, usePagedResource, useResource, validTime, type RenderPage } from './circuito-ui';
+  RatingSummary, styles as circuit, today, usePagedResource, useResource, type RenderPage } from './circuito-ui';
 
-import { addDays, DateField } from './calendar';
+import { addCalendarMonths, DateField } from './calendar';
+import { MarketScheduleFields, MarketScheduleSummary, marketScheduleDraft, marketScheduleError, marketScheduleInput,
+  type MarketScheduleDraft } from './market-schedule-form';
 
 import { MapPicker } from './map';
 
@@ -28,6 +31,8 @@ import { cityCountry, cityLabel, displayCircuitoPhone, instagramUrl, normalizeIn
 
 import { chooseAvatar, chooseReviewPhoto, PhotoField, ReviewPhoto } from './photos';
 import { ProfileAlbum, ProfilePhotoGrid } from './profile-photos';
+import { clearRegistrationDraft, loadRegistrationDraft, saveRegistrationDraft, saveRegistrationPhotos,
+  type RegistrationDraft, type RegistrationPhotos, type RegistrationStep } from './registration-draft';
 import { PublicationStatus } from './circuito-moderation';
 
 import { OrganizerApprovals, PendingApprovalTag, StatusTag, loadOrganizerPending } from './circuito-participation';
@@ -61,11 +66,11 @@ function profileShareLink(kind: Kind, id: string) {
   return `${origin}/?profile=${kind}&id=${encodeURIComponent(id)}`;
 }
 
-export function Explore({ open, filters, change, chooseCity, locate, locating, locationError, revision }: {
+export function Explore({ open, filters, change, location, revision, renderPage }: {
 
   open: OpenEntity; filters: VisitFilters; change: (update: (current: VisitFilters) => VisitFilters) => void;
 
-  chooseCity: (city?: City) => void; locate: () => Promise<void>; locating: boolean; locationError: string; revision: number;
+  location: DiscoveryLocation; revision: number; renderPage: RenderPage;
 
 }) {
 
@@ -76,14 +81,15 @@ export function Explore({ open, filters, change, chooseCity, locate, locating, l
   const [selectedMarketId, setSelectedMarketId] = useState<string>();
   const [coverWindow, setCoverWindow] = useState<{ key: string; ids: string }>();
 
-  const key = JSON.stringify(filters) + '/' + revision;
+  const refreshRevision = revision + location.refreshRevision;
+  const key = JSON.stringify(filters) + '/' + refreshRevision;
   const updateCoverWindow = useCallback((ids: string) => setCoverWindow({ key, ids }), [key]);
 
   const load = useCallback(async (offset: number, signal: AbortSignal) => {
     const items = await api.markets(filters, offset, signal);
     return { items, more: items.length === 30 };
   }, [filters]);
-  const result = usePagedResource(load, revision);
+  const result = usePagedResource(load, refreshRevision, !location.waitingForLocation);
   const markets = result.items ?? [];
   const selectedMap = markets.find(market => market.id === selectedMarketId);
   const coverIds = view === 'map' ? (selectedMap?.cover_deferred ? selectedMap.id : '')
@@ -94,18 +100,16 @@ export function Explore({ open, filters, change, chooseCity, locate, locating, l
   const inDf = filters.city?.id === federalDistrictCityId && !filters.point;
   const region = inDf ? dfRegion(filters.city?.dfRegionId) : undefined;
   const centerPoint = filters.point ?? region?.point ?? null;
+  const showDistance = !inDf || !!region;
+  const nextRadius = showDistance && (filters.point || filters.city)
+    ? marketRadii().find(radius => radius > filters.radius) : undefined;
+  const hasFilters = !!filters.day || !!filters.categories?.length;
 
   const markers = useMemo(() => (result.items ?? []).flatMap(market => market.pin_lat != null && market.pin_lng != null ? [{
     id: market.id, name: market.name, point: { lat: market.pin_lat, lng: market.pin_lng }, onPress: () => setSelectedMarketId(market.id),
   }] : []), [result.items]);
 
-  const locationControls = <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-        <View style={{ flex: 1, minWidth: 0 }}><CityField city={filters.city} optional onChange={chooseCity} /></View>
-        {locating ? <ActivityIndicator accessibilityLabel={t('Obtendo localização')} color={color.green} /> :
-          <IconButton name="crosshairs-gps" label={t('Usar minha localização')} onPress={() => void locate()} />}
-      </View>;
-
-  return <>
+  return renderPage(<>
 
     <Panel>
 
@@ -118,11 +122,7 @@ export function Explore({ open, filters, change, chooseCity, locate, locating, l
         style={{ width: screenWidth < 600 ? 76 : 136, height: screenWidth < 600 ? 110 : 154, flexShrink: 0 }} />
       </View>
 
-      {locationControls}
-
-      {filters.point && <Text accessibilityLiveRegion="polite" style={ui.small}>{t('Usando sua localização atual.')}</Text>}
-
-      <ErrorText>{locationError}</ErrorText>
+      <DiscoveryLocationField location={location} />
 
     </Panel>
 
@@ -134,25 +134,28 @@ export function Explore({ open, filters, change, chooseCity, locate, locating, l
 
     </View>
 
-    <ExploreFilters filters={filters} change={change} showDistance={!inDf || !!region}
+    <ExploreFilters filters={filters} change={change} showDistance={showDistance}
       expanded={filtering} toggle={() => setFiltering(value => !value)} />
 
     <NetworkState {...result} retry={result.reload} />
 
-    {!result.loading && !result.error && markets.length === 0 && <Empty title={t('Nenhuma feira encontrada')}
-
-      body={t(filters.point && !filters.city
-        ? 'Nenhuma feira perto da sua localização. Você pode escolher uma cidade manualmente.'
-        : inDf ? 'Escolha outra região, data ou categoria.' : 'Escolha outra cidade, data ou categoria.')} />}
+    {!location.waitingForLocation && !result.loading && !result.error && markets.length === 0 && <>
+      <Empty title={t('Nenhuma feira encontrada')} body={t(nextRadius
+        ? 'Aumente a distância ou escolha outra localização.'
+        : inDf ? 'Escolha outra região, data ou categoria.' : 'Escolha outra cidade, data ou categoria.')} />
+      {nextRadius && <Button variant="secondary" onPress={() => change(current => ({ ...current, radius: nextRadius }))}>
+        {t('Aumentar distância para {0}', displayDistance(nextRadius, 0))}
+      </Button>}
+      {hasFilters && <Button variant="secondary" onPress={() => change(current => ({ ...current, day: '', categories: [] }))}>
+        {t('Limpar data e categorias')}
+      </Button>}
+    </>}
 
     {view === 'map' && (centerCity || filters.point) && <MapPicker
       key={key + '/' + markers.map(marker => marker.id).join(',')} city={centerCity} point={centerPoint} markers={markers} />}
 
     <NetworkState loading={false} error={coverError} retry={retryCovers} />
 
-    {view === 'map' && selectedMap && <EntityCard item={{ ...selectedMap, cover: covers.get(selectedMap.id) ?? selectedMap.cover }}
-      subtitle={selectedMap.next_day ? dateAndTime(selectedMap.next_day, selectedMap.starts ?? '', selectedMap.ends ?? '') : undefined}
-      onPress={() => open('market', selectedMap.id)} />}
 
     {view === 'map' && markets.length > 0 && markers.length === 0 && <Text style={ui.body}>{t('As feiras encontradas ainda não têm pontos no mapa.')}</Text>}
 
@@ -163,7 +166,14 @@ export function Explore({ open, filters, change, chooseCity, locate, locating, l
 
     <ErrorText>{result.moreError}</ErrorText>
 
-  </>;
+  </>, {
+    floatingAction: view === 'map' && selectedMap ? <View style={{ width: Math.min(screenWidth - 24, 440) }}>
+      <EntityCard item={{ ...selectedMap, cover: covers.get(selectedMap.id) ?? selectedMap.cover }}
+        label={t('Ver feira {0}', selectedMap.name)}
+        subtitle={selectedMap.next_day ? dateAndTime(selectedMap.next_day, selectedMap.starts ?? '', selectedMap.ends ?? '') : undefined}
+        onPress={() => open('market', selectedMap.id)} />
+    </View> : undefined,
+  });
 
 }
 
@@ -230,6 +240,7 @@ function ExploreFilters({ filters, change, showDistance, expanded, toggle }: {
   showDistance: boolean; expanded: boolean; toggle: () => void;
 }) {
   const selected = filters.categories ?? [];
+  const distanceOptions = [...new Set([...marketRadii(), filters.radius])].sort((a, b) => a - b);
   const categorySummary = selected.length
     ? selected.slice(0, 2).map(category => t(categories[category])).join(', ') +
       (selected.length > 2 ? ' +' + (selected.length - 2) : '')
@@ -266,11 +277,11 @@ function ExploreFilters({ filters, change, showDistance, expanded, toggle }: {
         {categoryKeys.map(category => <Chip key={category} label={t(categories[category])} icon={categoryIcons[category]}
           selected={selected.includes(category)} onPress={() => toggleCategory(category)} />)}
       </View>
-      <DateField label={t('Data da feira')} value={filters.day ?? ''} min={today(filters.city)} optional selectImmediately
+      <DateField label={t('Data da feira')} value={filters.day ?? ''} min={today(filters.city, !!filters.point)} optional selectImmediately
         onChange={day => change(current => ({ ...current, day }))} />
       {showDistance && <>
         <Text style={ui.label}>{t('Distância máxima')}</Text>
-        <View style={circuit.row}>{marketRadii().map(radius => <Chip key={radius} label={displayDistance(radius, 0)}
+        <View style={circuit.row}>{distanceOptions.map(radius => <Chip key={radius} label={displayDistance(radius, 0)}
           selected={filters.radius === radius} onPress={() => change(current => current.radius === radius ? current : { ...current, radius })} />)}
         </View>
       </>}
@@ -397,7 +408,9 @@ export function EntityDetail({ kind, id, signedIn, revision, login, open, edit, 
   const [chosen, setChosen] = useState(initialDateId);
 
   const [showAllDates, setShowAllDates] = useState(false);
-  const [marketTab, setMarketTab] = useState<'info' | 'about' | 'dates' | 'gallery' | 'reviews'>(initialTab ?? 'info');
+  const [showLaterDates, setShowLaterDates] = useState(false);
+  const [marketTab, setMarketTab] = useState<ProfileTab>(initialTab ?? 'info');
+  const profileTabsId = useId();
   const [showAllAppearances, setShowAllAppearances] = useState(false);
 
   const [removing, setRemoving] = useState<{ date: string; vendor: string; category: OpeningCategory }>();
@@ -438,9 +451,12 @@ export function EntityDetail({ kind, id, signedIn, revision, login, open, edit, 
 
   const market = kind === 'market' ? profile as Market | null | undefined : undefined;
   const dates = market?.dates ?? [];
+  const datesThrough = market?.dates_through ?? addCalendarMonths(today(market?.city), 3);
+  const upcomingDates = dates.filter(item => item.day <= datesThrough);
+  const laterDates = dates.filter(item => item.day > datesThrough);
   const dateId = roster ? roster.dateId : chosen;
   const date = dates.find(item => item.id === dateId || item.day === roster?.day) ??
-    (roster ? dates.find(item => !item.canceled) : undefined) ?? dates[0];
+    (roster ? upcomingDates.find(item => !item.canceled) : undefined) ?? upcomingDates[0];
 
   const lineupDate = market?.lineups_deferred && !date?.canceled ? date?.id : undefined;
   const lineupResult = useMarketLineup(lineupDate, revision);
@@ -458,9 +474,10 @@ export function EntityDetail({ kind, id, signedIn, revision, login, open, edit, 
 
     {!result.loading && !result.error && <Empty title={t('Perfil indisponível')} body={t('Este cadastro não está disponível.')} />}</>);
 
-  const firstDates = dates.slice(0, 4);
+  const firstDates = showAllDates ? upcomingDates : upcomingDates.slice(0, 4);
 
-  const visibleDates = showAllDates ? dates : date && !firstDates.includes(date) ? [...firstDates.slice(0, 3), date] : firstDates;
+  const visibleDates = date && !firstDates.includes(date) && !(showLaterDates && laterDates.includes(date))
+    ? [...(showAllDates ? firstDates : firstDates.slice(0, 3)), date] : firstDates;
 
   const vendor = kind === 'vendor' ? profile as Vendor : undefined;
 
@@ -512,20 +529,23 @@ export function EntityDetail({ kind, id, signedIn, revision, login, open, edit, 
     if (roster.section === 'dates') return renderPage(<>
       <Text accessibilityRole="header" style={ui.sectionTitle}>{market.name}</Text>
       <Button variant="secondary" style={rosterStyles.menuButton} icon="calendar-sync"
-        onPress={() => manage('schedule', market)}>{t('Configurar agenda semanal')}</Button>
+        onPress={() => manage('schedule', market)}>{t('Configurar agenda')}</Button>
       <Button variant="secondary" style={rosterStyles.menuButton} icon="calendar-plus"
         onPress={() => manage('date', market)}>{t('Adicionar data')}</Button>
-      {date ? <Panel>
-        <RosterDatePicker dates={dates} date={date} chooseDate={roster.chooseDate} />
-        {date.canceled ? <StatusTag warning>{t('Data cancelada')}</StatusTag> :
+      {dates.length > 0 && <Panel>
+        <RosterDatePicker dates={dates} through={datesThrough} date={date} chooseDate={roster.chooseDate} />
+        {date && (date.canceled ? <StatusTag warning>{t('Data cancelada')}</StatusTag> :
           <Button variant="secondary" style={rosterStyles.menuButton} icon="calendar-edit"
-            onPress={() => manage('date', market, date)}>{t('Editar data')}</Button>}
-      </Panel> : <Text style={ui.body}>{t('Nenhuma data futura cadastrada.')}</Text>}
+            onPress={() => manage('date', market, date)}>{t('Editar data')}</Button>)}
+      </Panel>}
+      {!date && <Text style={ui.body}>{market.schedule && market.schedule.first_day > datesThrough
+        ? t('A agenda começa em {0}.', displayDate(market.schedule.first_day))
+        : t('Nenhuma data agendada para os próximos 3 meses.')}</Text>}
     </>);
     return renderPage(<>
       <Text style={ui.label}>{market.name}</Text>
+      {dates.length > 0 && <RosterDatePicker dates={dates} through={datesThrough} date={date} chooseDate={roster.chooseDate} />}
       {date ? <>
-        <RosterDatePicker dates={dates} date={date} chooseDate={roster.chooseDate} />
         {date.canceled && <StatusTag warning>{t('Data cancelada')}</StatusTag>}
         {!date.canceled && date.ended && <StatusTag>{t('Data encerrada')}</StatusTag>}
         <DateRoster date={date} city={market.city} revision={revision} details={roster.details}
@@ -566,12 +586,13 @@ export function EntityDetail({ kind, id, signedIn, revision, login, open, edit, 
         <Icon name={categoryIcons[profile.category]} size={64} tint={color.green} />
         {market && <Text style={marketProfileStyles.heroPlaceholderText}>{t(categories[profile.category])}</Text>}
       </View>}
-    <View style={[marketProfileStyles.heroShare, compact && marketProfileStyles.compactHeroShare]}>
+    {profile.published && (market || (profile.can_share ?? !!vendor?.appearances?.length)) && <View
+      style={[marketProfileStyles.heroShare, compact && marketProfileStyles.compactHeroShare]}>
       <IconButton name="share-variant-outline" label={t('Compartilhar')} onPress={() => void Share.share({
         title: profile.name,
         message: `${profile.name} — ${profile.city.name}, ${profile.city.state}\n${profileShareLink(kind, profile.id)}`,
       }).catch(() => undefined)} />
-    </View>
+    </View>}
     {heroIndex !== undefined && <ProfileAlbum kind={kind} id={id} album="hero" revision={revision}
       viewer={{ index: heroIndex, close: () => setHeroIndex(undefined) }} />}
   </View>;
@@ -607,14 +628,19 @@ export function EntityDetail({ kind, id, signedIn, revision, login, open, edit, 
 
     const agenda = <>
       {market.owned && <View style={circuit.row}>
-        <Button variant="secondary" icon="calendar-sync" onPress={() => manage('schedule', market)}>{t('Configurar agenda semanal')}</Button>
+        <Button variant="secondary" icon="calendar-sync" onPress={() => manage('schedule', market)}>{t('Configurar agenda')}</Button>
         <Button variant="secondary" icon="calendar-plus" onPress={() => manage('date', market)}>{t('Adicionar data')}</Button>
       </View>}
       <View style={circuit.row}>{visibleDates.map(item => <Chip key={item.id} selected={item.id === date?.id}
         label={dateAndTime(item.day, item.starts, item.ends) + (item.canceled ? t(' · Cancelada') : '')} onPress={() => setChosen(item.id)} />)}</View>
-      {dates.length > 4 && <Button variant="secondary" onPress={() => setShowAllDates(value => !value)}>
+      {upcomingDates.length > 4 && <Button variant="secondary" onPress={() => setShowAllDates(value => !value)}>
         {showAllDates ? t('Ver menos datas') : t('Ver mais datas')}
       </Button>}
+      {laterDates.length > 0 && <Button variant="secondary" onPress={() => setShowLaterDates(value => !value)}>
+        {showLaterDates ? t('Ocultar datas posteriores') : t('Datas posteriores')}
+      </Button>}
+      {showLaterDates && <View style={circuit.row}>{laterDates.map(item => <Chip key={item.id} selected={item.id === date?.id}
+        label={dateAndTime(item.day, item.starts, item.ends) + (item.canceled ? t(' · Cancelada') : '')} onPress={() => setChosen(item.id)} />)}</View>}
       {date ? <View style={marketProfileStyles.flatSection}>
         <View style={marketProfileStyles.dateHeading}>
           <View style={marketProfileStyles.dataIcon}><Icon name="calendar-blank-outline" size={20} tint={color.green} /></View>
@@ -654,13 +680,9 @@ export function EntityDetail({ kind, id, signedIn, revision, login, open, edit, 
         <View style={marketProfileStyles.locationLine}><Icon name="map-marker-outline" size={17} tint={color.muted} />
           <Text style={ui.body}>{cityLabel(market.city)}</Text></View>
         {primaryActions}
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={marketProfileStyles.tabs}>
-          {tabs.map(item => <Pressable key={item.id} accessibilityRole="tab" accessibilityState={{ selected: marketTab === item.id }}
-            onPress={() => setMarketTab(item.id)} style={[marketProfileStyles.tab, marketTab === item.id && marketProfileStyles.tabActive]}>
-            <Text style={[marketProfileStyles.tabText, marketTab === item.id && marketProfileStyles.tabTextActive]}>{item.label}</Text>
-          </Pressable>)}
-        </ScrollView>
-        <View style={marketProfileStyles.tabContent}>
+        <ProfileTabBar id={profileTabsId} tabs={tabs} selected={marketTab} select={setMarketTab} />
+        <View role="tabpanel" nativeID={profileTabsId + '-panel'} aria-labelledby={profileTabsId + '-' + marketTab}
+          style={marketProfileStyles.tabContent}>
           {marketTab === 'info' && <>
             {date && <View style={marketProfileStyles.lineupDate}>
               <Icon name="calendar-month-outline" size={24} />
@@ -691,13 +713,15 @@ export function EntityDetail({ kind, id, signedIn, revision, login, open, edit, 
       <RatingSummary value={profile.rating} />
       <View style={marketProfileStyles.locationLine}><Icon name="map-marker-outline" size={17} tint={color.muted} /><Text style={ui.body}>{cityLabel(profile.city)}</Text></View>
       <CategoryTags values={profile.categories ?? [profile.category]} />
+      {profile.owned && profile.published && !(profile.can_share ?? !!vendor.appearances?.length) && <Text style={ui.small}>
+        {t('Seu link público estará disponível após a confirmação de uma participação em feira.')}
+      </Text>}
       {vendor.instagram && signedIn && <Button variant="secondary" social="instagram" onPress={() => openUrl(instagramUrl(vendor.instagram!))}>@{vendor.instagram}</Button>}
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={marketProfileStyles.tabs}>
-        {([{ id: 'info', label: t('Informações') }, { id: 'dates', label: t('Agenda') }, { id: 'gallery', label: t('Galeria') }, { id: 'reviews', label: t('Avaliações') }] as const).map(item =>
-          <Pressable key={item.id} accessibilityRole="tab" accessibilityState={{ selected: marketTab === item.id }} onPress={() => setMarketTab(item.id)}
-            style={[marketProfileStyles.tab, marketTab === item.id && marketProfileStyles.tabActive]}><Text style={[marketProfileStyles.tabText, marketTab === item.id && marketProfileStyles.tabTextActive]}>{item.label}</Text></Pressable>)}
-      </ScrollView>
-      <View style={marketProfileStyles.tabContent}>
+      <ProfileTabBar id={profileTabsId} selected={marketTab} select={setMarketTab}
+        tabs={[{ id: 'info', label: t('Informações') }, { id: 'dates', label: t('Agenda') },
+          { id: 'gallery', label: t('Galeria') }, { id: 'reviews', label: t('Avaliações') }]} />
+      <View role="tabpanel" nativeID={profileTabsId + '-panel'} aria-labelledby={profileTabsId + '-' + marketTab}
+        style={marketProfileStyles.tabContent}>
         {marketTab === 'info' && <View style={marketProfileStyles.flatSection}><Text style={ui.label}>{t('Sobre o expositor')}</Text><Text style={ui.body}>{profile.description || t('Este expositor ainda não adicionou uma descrição.')}</Text></View>}
         {marketTab === 'info' && <VendorSubcategoryTags value={profile.subcategories} />}
         {marketTab === 'info' && (profile.photos_deferred ? <ProfileAlbum kind="vendor" id={id} album="products" revision={revision} /> :
@@ -715,6 +739,41 @@ export function EntityDetail({ kind, id, signedIn, revision, login, open, edit, 
         {marketTab === 'reviews' && <Feedback profile={profile} kind="vendor" signedIn={signedIn} login={login} reload={result.reload} />}
       </View>
     </View>, { profileHero });
+}
+
+type ProfileTab = 'info' | 'about' | 'dates' | 'gallery' | 'reviews';
+
+function ProfileTabBar({ id, tabs, selected, select }: {
+  id: string; tabs: readonly { id: ProfileTab; label: string }[];
+  selected: ProfileTab; select: (tab: ProfileTab) => void;
+}) {
+  function moveFocus(event: Parameters<NonNullable<PressableProps['onKeyDown']>>[0], index: number) {
+    let next: number;
+    switch ((event as unknown as Pick<KeyboardEvent, 'key'>).key) {
+      case 'ArrowLeft': next = (index + tabs.length - 1) % tabs.length; break;
+      case 'ArrowRight': next = (index + 1) % tabs.length; break;
+      case 'Home': next = 0; break;
+      case 'End': next = tabs.length - 1; break;
+      default: return;
+    }
+    event.preventDefault();
+    const tab = tabs[next].id;
+    select(tab);
+    document.getElementById(id + '-' + tab)?.focus();
+  }
+
+  return <ScrollView horizontal showsHorizontalScrollIndicator={false} accessibilityRole="tablist"
+    accessibilityLabel={t('Abas do perfil')} contentContainerStyle={marketProfileStyles.tabs}>
+    {tabs.map((tab, index) => {
+      const active = selected === tab.id;
+      const keyboard = Platform.OS === 'web' ? { onKeyDown: (event: Parameters<NonNullable<PressableProps['onKeyDown']>>[0]) => moveFocus(event, index) } : {};
+      return <Pressable key={tab.id} nativeID={id + '-' + tab.id} accessibilityRole="tab" aria-selected={active}
+        aria-controls={id + '-panel'} tabIndex={active ? 0 : -1} {...keyboard} onPress={() => select(tab.id)}
+        style={[marketProfileStyles.tab, active && marketProfileStyles.tabActive]}>
+        <Text style={[marketProfileStyles.tabText, active && marketProfileStyles.tabTextActive]}>{tab.label}</Text>
+      </Pressable>;
+    })}
+  </ScrollView>;
 }
 
 const marketProfileStyles = StyleSheet.create({
@@ -848,18 +907,34 @@ const rosterFilters: { status: RosterFilter['status']; label: string; empty: str
   { status: 'canceled', label: 'Canceladas', empty: 'Nenhuma vaga ou participação cancelada para esta data.' },
 ];
 
-function RosterDatePicker({ dates, date, chooseDate, showEnded = false }: {
-  dates: MarketDate[]; date: MarketDate; chooseDate: (id: string) => void; showEnded?: boolean;
+function RosterDatePicker({ dates, through, date, chooseDate, showEnded = false }: {
+  dates: MarketDate[]; through: string; date?: MarketDate; chooseDate: (id: string) => void; showEnded?: boolean;
 }) {
   const [choosing, setChoosing] = useState(false);
+  const [showLater, setShowLater] = useState(false);
+  const [showPast, setShowPast] = useState(false);
+  const upcoming = dates.filter(item => item.day <= through && !(showEnded && item.ended));
+  const later = dates.filter(item => item.day > through);
+  const past = showEnded ? dates.filter(item => item.ended) : [];
   const label = (item: MarketDate) => dateAndTime(item.day, item.starts, item.ends) +
     (item.canceled ? t(' · Cancelada') : showEnded && item.ended ? ' · ' + t('Data encerrada') : '');
+  const option = (item: MarketDate) => <Button key={item.id}
+    variant={item.id === date?.id ? 'primary' : item.canceled ? 'danger' : 'secondary'}
+    onPress={() => { chooseDate(item.id); setChoosing(false); }}>{label(item)}</Button>;
   return <>
     <Text style={ui.label}>{t('Data da feira')}</Text>
-    <PickerField icon="calendar-blank-outline" value={label(date)} expanded={choosing} onPress={() => setChoosing(true)} />
+    <PickerField icon="calendar-blank-outline" value={date ? label(date) : t('Escolher data da feira')}
+      expanded={choosing} onPress={() => { setShowLater(false); setShowPast(false); setChoosing(true); }} />
     {choosing && <Sheet title={t('Escolher data da feira')} onClose={() => setChoosing(false)}>
-      {dates.map(item => <Button key={item.id} variant={item.id === date.id ? 'primary' : item.canceled ? 'danger' : 'secondary'}
-        onPress={() => { chooseDate(item.id); setChoosing(false); }}>{label(item)}</Button>)}
+      {upcoming.map(option)}
+      {later.length > 0 && <Button variant="secondary" onPress={() => setShowLater(value => !value)}>
+        {showLater ? t('Ocultar datas posteriores') : t('Datas posteriores')}
+      </Button>}
+      {showLater && later.map(option)}
+      {past.length > 0 && <Button variant="secondary" onPress={() => setShowPast(value => !value)}>
+        {showPast ? t('Ocultar datas anteriores') : t('Datas anteriores')}
+      </Button>}
+      {showPast && past.map(option)}
     </Sheet>}
   </>;
 }
@@ -936,7 +1011,8 @@ function MarketSummary({ market, initialDateId, revision }: { market: Market; in
   const loadDates = useCallback((signal: AbortSignal) => api.marketSummaryDates(market.id, signal), [market.id]);
   const datesResult = useResource(loadDates, revision);
   const dates = datesResult.value ?? [];
-  const date = dates.find(item => item.id === selectedId) ?? dates[0];
+  const through = market.dates_through ?? addCalendarMonths(today(market.city), 3);
+  const date = dates.find(item => item.id === selectedId) ?? dates.find(item => !item.ended && item.day <= through);
   const dateId = date?.id;
   const loadSummary = useCallback((signal: AbortSignal) => dateId ? api.marketDateSummary(dateId, signal) : Promise.resolve(null), [dateId]);
   const summaryResult = useResource(loadSummary, revision, !!dateId);
@@ -953,7 +1029,7 @@ function MarketSummary({ market, initialDateId, revision }: { market: Market; in
   return <>
     <Text accessibilityRole="header" style={ui.sectionTitle}>{market.name}</Text>
     <NetworkState {...datesResult} retry={datesResult.reload} />
-    {date ? <RosterDatePicker dates={dates} date={date} chooseDate={setSelectedId} showEnded /> :
+    {dates.length > 0 ? <RosterDatePicker dates={dates} through={through} date={date} chooseDate={setSelectedId} showEnded /> :
       datesResult.value && <Empty icon="calendar-blank-outline" title={t('Nenhuma data cadastrada')} body={t('Cadastre uma data para acompanhar o resumo.')} />}
     <NetworkState {...summaryResult} retry={summaryResult.reload} />
     {summary && <>
@@ -1282,7 +1358,7 @@ function Feedback({ kind, profile, signedIn, login, reload }: {
         <Button busy={busy} disabled={reason.trim().length < 5} onPress={() => void submit('report')}>{t('Enviar denúncia')}</Button>
       </>}
       {blocking ? <>
-        <Text style={ui.body}>{t('As publicações deste perfil ficarão ocultas. Você pode desbloqueá-lo em Conta.')}</Text>
+        <Text style={ui.body}>{t('O bloqueio oculta todos os perfis desta conta. Você pode desbloquear a conta em Conta.')}</Text>
         <Button variant="danger" busy={busy} onPress={() => void submit('block')}>{t('Confirmar bloqueio')}</Button>
         <Button variant="secondary" disabled={busy} onPress={() => setBlocking(false)}>{t('Cancelar')}</Button>
       </> : <Button variant="secondary" disabled={busy} onPress={() => {
@@ -1321,7 +1397,6 @@ function ReviewReportSheet({ kind, reviewId, close, sent }: { kind: 'vendor' | '
   </Sheet>;
 }
 
-type RegistrationStep = 'identity' | 'details' | 'schedule' | 'photos' | 'review';
 type ProfileSection = 'identity' | 'details' | 'photos';
 const profileSections: readonly ProfileSection[] = ['identity', 'details', 'photos'];
 const vendorRegistrationSteps: readonly RegistrationStep[] = ['identity', 'details', 'photos', 'review'];
@@ -1333,13 +1408,10 @@ const registrationTitles = {
 const registrationInstructions = {
   identity: 'Informe o nome e o WhatsApp com DDD. A foto de perfil é opcional.',
   details: 'Escolha a cidade e pelo menos uma categoria.',
-  schedule: 'Escolha uma agenda semanal ou datas específicas e informe os horários da feira.',
+  schedule: 'Escolha a frequência e os horários da feira.',
   photos: 'Adicione fotos para apresentar seu perfil. Você pode pular esta etapa.',
   review: 'Confira os dados antes de publicar. Use Editar para corrigir uma seção.',
 };
-const weekDays = () => getLanguage() === 'en' ? ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
-  : ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
-
 type ProfileEditorProps = {
   kind: Kind; initial?: Profile; done: (id: string, city: City) => void; cancel: () => void; scrollToTop: () => void;
   renderPage: RenderPage;
@@ -1365,65 +1437,86 @@ export function ExistingProfileEditor({ id, kind, ...props }: Omit<ProfileEditor
   return <ProfileEditor {...props} kind={kind} initial={result.value} />;
 }
 
-export function ProfileEditor({ kind, initial, done, cancel, scrollToTop, renderPage }: ProfileEditorProps) {
+export function ProfileEditor(props: ProfileEditorProps & { draftKey?: string }) {
+  const { draftKey, renderPage } = props;
+  const load = useCallback(() => draftKey ? loadRegistrationDraft(draftKey) : Promise.resolve(undefined), [draftKey]);
+  const { value, loading } = useResource(load, 0, !!draftKey);
+  if (loading) return renderPage(<NetworkState loading retry={() => {}} />);
+  return <ProfileEditorForm {...props} savedDraft={value?.draft} savedPhotos={value?.photos} />;
+}
+
+function ProfileEditorForm({ kind, initial, done, cancel, scrollToTop, renderPage, draftKey, savedDraft, savedPhotos }:
+  ProfileEditorProps & { draftKey?: string; savedDraft?: RegistrationDraft; savedPhotos?: RegistrationPhotos }) {
 
   const market = kind === 'market';
   const base = initial as Market | undefined;
 
-  const [name, setName] = useState(initial?.name ?? '');
+  const [name, setName] = useState(savedDraft?.name ?? initial?.name ?? '');
 
-  const [ownerName, setOwnerName] = useState(initial?.owner_name ?? '');
+  const [ownerName, setOwnerName] = useState(savedDraft?.ownerName ?? initial?.owner_name ?? '');
 
-  const [description, setDescription] = useState(initial?.description ?? '');
+  const [description, setDescription] = useState(savedDraft?.description ?? initial?.description ?? '');
 
-  const [profileCategories, setProfileCategories] = useState<Category[]>(initial?.categories ?? (initial ? [initial.category] : []));
-  const [subcategories, setSubcategories] = useState<VendorSubcategories>(initial?.subcategories ?? {});
+  const [profileCategories, setProfileCategories] = useState<Category[]>(savedDraft?.categories ?? initial?.categories ?? (initial ? [initial.category] : []));
+  const [subcategories, setSubcategories] = useState<VendorSubcategories>(savedDraft?.subcategories ?? initial?.subcategories ?? {});
   const [categoriesOpen, setCategoriesOpen] = useState(false);
 
   const defaultCity = useDefaultCity();
-  const [city, setCity] = useState<City | undefined>(initial?.city ?? defaultCity);
+  const [city, setCity] = useState<City | undefined>(savedDraft ? savedDraft.city : initial?.city ?? defaultCity);
 
-  const [address, setAddress] = useState(base?.address ?? '');
+  const [address, setAddress] = useState(savedDraft?.address ?? base?.address ?? '');
 
-  const [point, setPoint] = useState<Point | null>(base && market ? marketPoint(base) : null);
+  const [point, setPoint] = useState<Point | null>(savedDraft?.point ?? (base && market ? marketPoint(base) : null));
   const [locationBusy, setLocationBusy] = useState(false);
   const [locationError, setLocationError] = useState('');
   const [lookupPoint, setLookupPoint] = useState<Point>();
   const [addressSearch, setAddressSearch] = useState('');
   const [mapVersion, setMapVersion] = useState(0);
   const locationRevision = useRef(0);
-  const locationStarted = useRef(false);
 
   const locateMarket = useCallback(async () => {
     const revision = ++locationRevision.current;
     setLocationBusy(true); setLocationError('');
     setAddressSearch('');
+    setLookupPoint(undefined);
     try {
       const found = await readDevicePoint();
       if (revision !== locationRevision.current) return;
       setPoint(found); setLookupPoint(found); setMapVersion(value => value + 1);
     } catch (failure) {
-      if (revision === locationRevision.current) setLocationError(failure instanceof Error ? failure.message : t('Informe o endereço ou marque o ponto no mapa.'));
-    } finally { if (revision === locationRevision.current) setLocationBusy(false); }
+      if (revision === locationRevision.current) {
+        setLocationError(failure instanceof Error ? failure.message : t('Informe o endereço ou marque o ponto no mapa.'));
+        setLocationBusy(false);
+      }
+    }
   }, []);
 
   useEffect(() => {
     if (!lookupPoint) return;
     const revision = locationRevision.current;
     const controller = new AbortController();
-    const timer = setTimeout(() => {
-      reverseAddress(lookupPoint, controller.signal).then(found => {
-        if (revision !== locationRevision.current || controller.signal.aborted) return;
-        if (found.address) setAddress(found.address);
-        else setLocationError(t('Ponto selecionado. Complete o endereço da feira.'));
-        if (found.city) setCity(found.city);
-        else setLocationError(t('Confira a cidade e o endereço do ponto selecionado.'));
-      }).catch(() => {
-        if (!controller.signal.aborted && revision === locationRevision.current)
-          setLocationError(t('Ponto selecionado. Não foi possível buscar o endereço; preencha-o manualmente.'));
-      });
-    }, 700);
-    return () => { clearTimeout(timer); controller.abort(); };
+    let active = true;
+    const isCurrent = () => active && revision === locationRevision.current;
+    const delay = setTimeout(() => void (async () => {
+      const timeout = setTimeout(() => controller.abort(), 9_000);
+      try {
+        const found = await reverseAddress(lookupPoint, controller.signal);
+        if (!isCurrent()) return;
+        setCity(found.city);
+        setAddress(found.address);
+        if (!found.city) setLocationError(t('Selecione a cidade do endereço da feira.'));
+        else if (!found.address) setLocationError(t('Ponto selecionado. Complete o endereço da feira.'));
+      } catch {
+        if (!isCurrent()) return;
+        setCity(undefined);
+        setAddress('');
+        setLocationError(t('Não foi possível buscar o endereço. Informe o endereço e a cidade da feira.'));
+      } finally {
+        clearTimeout(timeout);
+        if (isCurrent()) setLocationBusy(false);
+      }
+    })(), 700);
+    return () => { active = false; clearTimeout(delay); controller.abort(); };
   }, [lookupPoint]);
 
   useEffect(() => {
@@ -1446,7 +1539,7 @@ export function ProfileEditor({ kind, initial, done, cancel, scrollToTop, render
     return () => { clearTimeout(timer); controller.abort(); };
   }, [addressSearch, city, kind]);
 
-  const [phone, setPhone] = useState(initial?.phone ?? '');
+  const [phone, setPhone] = useState(savedDraft?.phone ?? initial?.phone ?? '');
 
   useEffect(() => {
 
@@ -1464,33 +1557,54 @@ export function ProfileEditor({ kind, initial, done, cancel, scrollToTop, render
 
   }, [initial]);
 
-  const [photos, setPhotos] = useState(initial?.photos ?? []);
-  const [heroPhotos, setHeroPhotos] = useState(initial?.hero_photos ?? (market ? initial?.photos ?? [] : []));
+  const [photos, setPhotos] = useState(savedPhotos?.photos ?? initial?.photos ?? []);
+  const [heroPhotos, setHeroPhotos] = useState(savedPhotos?.heroPhotos ?? initial?.hero_photos ?? (market ? initial?.photos ?? [] : []));
   const [profileSection, setProfileSection] = useState<ProfileSection>();
-  const [registrationStep, setRegistrationStep] = useState<RegistrationStep>('identity');
-  const [returnToReview, setReturnToReview] = useState(false);
+  const [registrationStep, setRegistrationStep] = useState<RegistrationStep>(savedDraft?.step ?? 'identity');
+  const [returnToReview, setReturnToReview] = useState(savedDraft?.returnToReview ?? false);
   const [showValidation, setShowValidation] = useState(false);
-  const [productDescriptions, setProductDescriptions] = useState(initial?.product_descriptions ?? []);
+  const [productDescriptions, setProductDescriptions] = useState(savedDraft?.productDescriptions ?? initial?.product_descriptions ?? []);
 
   const [photoBusy, setPhotoBusy] = useState(false);
 
-  const [avatar, setAvatar] = useState(initial?.cover ?? null);
+  const [avatar, setAvatar] = useState(savedPhotos?.avatar ?? initial?.cover ?? null);
 
   const [avatarBusy, setAvatarBusy] = useState(false);
 
-  const [instagram, setInstagram] = useState(initial?.instagram ?? '');
+  const [instagram, setInstagram] = useState(savedDraft?.instagram ?? initial?.instagram ?? '');
 
   const [busy, setBusy] = useState(false);
 
   const [error, setError] = useState('');
 
-  const [dateMode, setDateMode] = useState<'weekly' | 'custom'>('weekly');
-  const [firstDay, setFirstDay] = useState(today(city));
-  const [lastDay, setLastDay] = useState('');
-  const [weekdays, setWeekdays] = useState([6]);
-  const [customDays, setCustomDays] = useState([today(city)]);
-  const [starts, setStarts] = useState('09:00');
-  const [ends, setEnds] = useState('17:00');
+  const [schedule, setSchedule] = useState(() => savedDraft?.schedule ?? marketScheduleDraft(today(city)));
+  const changeSchedule = (values: Partial<MarketScheduleDraft>) => setSchedule(current => ({ ...current, ...values }));
+  const saved = useRef(false);
+  const [draftError, setDraftError] = useState('');
+  const savedAnyPhotos = useRef(!!savedPhotos);
+
+  useEffect(() => {
+    if (!draftKey || saved.current) return;
+    let active = true;
+    void saveRegistrationDraft(draftKey, {
+      name, ownerName, phone, instagram, description, categories: profileCategories, subcategories, city, address, point,
+      schedule, step: registrationStep, returnToReview, productDescriptions,
+    }).then(ok => {
+      if (active && !ok) setDraftError('Não foi possível salvar o rascunho neste navegador.');
+    });
+    return () => { active = false; };
+  }, [address, city, description, draftKey, instagram, name, ownerName, phone, point, productDescriptions,
+    profileCategories, registrationStep, returnToReview, schedule, subcategories]);
+
+  useEffect(() => {
+    if (!draftKey || saved.current || (!savedAnyPhotos.current && !photos.length && !heroPhotos.length && !avatar)) return;
+    savedAnyPhotos.current = true;
+    let active = true;
+    void saveRegistrationPhotos(draftKey, { photos, heroPhotos, avatar }).then(ok => {
+      if (active && !ok) setDraftError('Não foi possível salvar as fotos do rascunho.');
+    });
+    return () => { active = false; };
+  }, [avatar, draftKey, heroPhotos, photos]);
 
   const formBusy = busy || photoBusy || avatarBusy;
   const registrationSteps = market ? marketRegistrationSteps : vendorRegistrationSteps;
@@ -1517,13 +1631,6 @@ export function ProfileEditor({ kind, initial, done, cancel, scrollToTop, render
     scrollToTop();
   }, [scrollToTop]);
 
-  useEffect(() => {
-    if (!initial && market && registrationStep === 'details' && !locationStarted.current) {
-      locationStarted.current = true;
-      void locateMarket();
-    }
-  }, [initial, locateMarket, market, registrationStep]);
-
   const goBack = useCallback(() => {
     if (formBusy) return;
     if (initial) {
@@ -1548,28 +1655,12 @@ export function ProfileEditor({ kind, initial, done, cancel, scrollToTop, render
       if (!market && instagram.trim() && !handle) return errorMessage({ message: 'invalid_instagram' });
     }
     if (step === 'details') {
+      if (market && locationBusy) return t('Aguarde a busca do endereço.');
       if (!city) return t('Selecione o estado e a cidade em Escolher cidade.');
       if (market && address.trim().length < 2) return t('Informe o endereço da feira.');
       if (!profileCategories.length) return t('Selecione pelo menos uma categoria.');
     }
-    if (step === 'schedule' && market && !initial) {
-      if (!validTime(starts) || !validTime(ends)) return t('Use o formato HH:MM para os horários. Exemplo: 09:00.');
-      if (starts >= ends) return t('O horário de término precisa ser depois do início.');
-      const minimumDay = today(city);
-      if (dateMode === 'custom') {
-        if (!customDays.length || customDays.some(day => !day || day < minimumDay)) return t('Escolha todas as datas da feira a partir de hoje.');
-        if (new Set(customDays).size !== customDays.length) return t('Selecione uma data diferente para cada ocorrência.');
-        return '';
-      }
-      if (!firstDay || firstDay < minimumDay) return t('Escolha uma data inicial a partir de hoje.');
-      if (!weekdays.length) return t('Selecione pelo menos um dia da semana.');
-      if (lastDay && (lastDay < firstDay || lastDay > addDays(firstDay, 365))) return t('A data final deve estar até 365 dias após a data inicial.');
-      if (lastDay) {
-        const firstWeekday = new Date(firstDay + 'T00:00:00Z').getUTCDay();
-        const nextOccurrence = Math.min(...weekdays.map(day => (day - firstWeekday + 7) % 7));
-        if (addDays(firstDay, nextOccurrence) > lastDay) return t('O período precisa incluir pelo menos um dos dias da semana selecionados.');
-      }
-    }
+    if (step === 'schedule' && market && !initial) return marketScheduleError(schedule, today(city));
     return '';
   }
 
@@ -1623,9 +1714,12 @@ export function ProfileEditor({ kind, initial, done, cancel, scrollToTop, render
     };
 
     try {
-      const id = market && !initial ? await api.registerMarket(values, {
-        mode: dateMode, first_day: firstDay, last_day: lastDay, weekdays, days: customDays, starts, ends,
-      }) : await api.saveProfile(kind, initial?.id ?? null, values, initial);
+      const id = market && !initial ? await api.registerMarket(values, marketScheduleInput(schedule))
+        : await api.saveProfile(kind, initial?.id ?? null, values, initial);
+      if (draftKey) {
+        saved.current = true;
+        clearRegistrationDraft(draftKey);
+      }
       done(id, city);
     } catch (failure) {
       if (!initial && market && typeof failure === 'object' && failure && 'message' in failure &&
@@ -1687,6 +1781,7 @@ export function ProfileEditor({ kind, initial, done, cancel, scrollToTop, render
         if (value?.id !== city?.id) setPoint(null);
         setMapVersion(version => version + 1);
         setLookupPoint(undefined);
+        setAddressSearch('');
       }} />
       {market && <>
         <Field icon="map-marker-outline" label={t('Endereço da feira')} value={address} maxLength={160} onChangeText={value => {
@@ -1704,7 +1799,7 @@ export function ProfileEditor({ kind, initial, done, cancel, scrollToTop, render
         <ErrorText>{t(locationError)}</ErrorText>
         {(city || point) && <MapPicker key={(city?.id ?? 'gps') + '/' + mapVersion} city={city} point={point} onChange={value => {
           ++locationRevision.current;
-          setLocationBusy(false);
+          setLocationBusy(true);
           setLocationError('');
           setAddressSearch('');
           setPoint(value);
@@ -1748,37 +1843,7 @@ export function ProfileEditor({ kind, initial, done, cancel, scrollToTop, render
   }
 
   function renderSchedule() {
-    const minimumDay = today(city);
-    const startDay = firstDay || minimumDay;
-    return <>
-      <View style={circuit.row}>
-        <Chip label={t('Agenda semanal')} icon="calendar-sync" selected={dateMode === 'weekly'} onPress={() => setDateMode('weekly')} />
-        <Chip label={t('Datas personalizadas')} icon="calendar-plus" selected={dateMode === 'custom'} onPress={() => setDateMode('custom')} />
-      </View>
-      {dateMode === 'weekly' ? <>
-        <DateField label={t('Primeira data')} min={minimumDay} value={firstDay} onChange={setFirstDay} />
-        <DateField label={t('Última data (opcional)')} optional min={startDay} max={addDays(startDay, 365)}
-          value={lastDay} onChange={setLastDay} />
-        {!lastDay && <Text style={ui.small}>{t('Sem data de término. As datas dos próximos 12 meses serão geradas.')}</Text>}
-        <SectionHeading>{t('Dias da semana')}</SectionHeading>
-        <View style={circuit.row}>{weekDays().map((label, day) => <Chip key={day} label={label} selected={weekdays.includes(day)}
-          onPress={() => setWeekdays(current => current.includes(day) ? current.filter(value => value !== day) : [...current, day])} />)}</View>
-      </> : <>
-        {customDays.map((day, index) => <View key={index} style={ui.field}>
-          <DateField label={t('Data ') + (index + 1)} min={minimumDay} value={day}
-            onChange={value => setCustomDays(current => current.map((item, at) => at === index ? value : item))} />
-          {customDays.length > 1 && <Button variant="danger" onPress={() => setCustomDays(current => current.filter((_, at) => at !== index))}>
-            {t('Remover data ') + (index + 1)}
-          </Button>}
-        </View>)}
-        <Button variant="secondary" icon="calendar-plus" disabled={customDays.length >= 60} onPress={() => setCustomDays(current => [...current, ''])}>
-          {t('Adicionar data')}
-        </Button>
-      </>}
-      <SectionHeading>{t('Horários')}</SectionHeading>
-      <Field icon="clock-outline" label={t('Início (HH:MM)')} value={starts} onChangeText={setStarts} maxLength={5} />
-      <Field icon="clock-outline" label={t('Fim (HH:MM)')} value={ends} onChangeText={setEnds} maxLength={5} />
-    </>;
+    return <MarketScheduleFields draft={schedule} change={changeSchedule} minimumDay={today(city)} />;
   }
 
   function renderReview<Step extends RegistrationStep>(sections: readonly Step[], editSection: (step: Step) => void) {
@@ -1799,16 +1864,7 @@ export function ProfileEditor({ kind, initial, done, cancel, scrollToTop, render
         {!market && <VendorSubcategoryTags value={selectedSubcategories} />}
         {!!description.trim() && <Text style={ui.body}>{description.trim()}</Text>}
       </>,
-      schedule: market ? <>
-        {dateMode === 'weekly' ? <>
-          <Text style={ui.label}>{t('Agenda semanal ·') + ' '}{weekDays().filter((_, day) => weekdays.includes(day)).join(', ')}</Text>
-          <Text style={ui.body}>{t('A partir de') + ' '}{displayDate(firstDay)}{lastDay ? t(' até ') + displayDate(lastDay) : t(' · sem data de término')}</Text>
-        </> : <>
-          <Text style={ui.label}>{t('Datas personalizadas')}</Text>
-          <Text style={ui.body}>{[...customDays].sort().map(displayDate).join(' · ')}</Text>
-        </>}
-        <Text style={ui.body}>{starts}–{ends}</Text>
-      </> : null,
+      schedule: market ? <MarketScheduleSummary draft={schedule} /> : null,
       photos: <>
         {heroPhotos.length || photos.length ? <>
           <Text style={ui.body}>{heroPhotos.length}{' ' + t('na capa ·') + ' '}{photos.length} {market ? t('na galeria') : t('de produtos')}</Text>
@@ -1864,9 +1920,10 @@ export function ProfileEditor({ kind, initial, done, cancel, scrollToTop, render
           ? t('Informe a cidade e o endereço da feira e escolha pelo menos uma categoria.')
           : t(registrationInstructions[registrationStep])}</Text>
         {fields[registrationStep]()}
+        {!!draftError && <Text style={ui.small}>{t(draftError)}</Text>}
         <ErrorText>{(showValidation && validationFor(registrationStep)) || error}</ErrorText>
         <Button icon={review ? 'check' : 'arrow-right'} busy={busy} disabled={photoBusy || avatarBusy}
-          onPress={review ? () => void save() : nextStep}>{nextLabel}</Button>
+          onPress={review ? () => void save() : nextStep}>{busy ? t('Publicando…') : nextLabel}</Button>
       </Panel>
       {categoryMenu}
     </>, { back: { onPress: goBack, disabled: formBusy } });
@@ -1912,23 +1969,17 @@ const registrationStyles = StyleSheet.create({
   editLabel: { color: color.green, fontWeight: '700' },
 });
 
-export function ScheduleEditor({ market, date, repeating, done, cancel }: {
+export function ScheduleEditor({ market, date, configureSchedule, done, cancel }: {
 
-  market: Market; date?: MarketDate; repeating: boolean; done: () => void; cancel: () => void;
+  market: Market; date?: MarketDate; configureSchedule: boolean; done: () => void; cancel: () => void;
 
 }) {
 
-  const schedule = repeating ? market.schedule : null;
-
-  const [from, setFrom] = useState(date?.day ?? schedule?.first_day ?? '');
-
-  const [until, setUntil] = useState(schedule?.last_day ?? '');
-
-  const [start, setStart] = useState(time(date?.starts ?? schedule?.starts) || '09:00');
-
-  const [end, setEnd] = useState(time(date?.ends ?? schedule?.ends) || '17:00');
-
-  const [days, setDays] = useState(schedule?.weekdays ?? [6]);
+  const schedule = configureSchedule ? market.schedule : null;
+  const minimumDay = today(market.city);
+  const [draft, setDraft] = useState(() => marketScheduleDraft(minimumDay, schedule, date, market.dates));
+  const unavailableDays = market.dates?.filter(item => item.canceled || item.ended).map(item => item.day);
+  const change = (values: Partial<MarketScheduleDraft>) => setDraft(current => ({ ...current, ...values }));
 
   const [confirmCancel, setConfirmCancel] = useState(false);
 
@@ -1938,19 +1989,16 @@ export function ScheduleEditor({ market, date, repeating, done, cancel }: {
 
   async function save(cancelDate = false) {
 
-    if (!cancelDate && (!from || !validTime(start) || !validTime(end) || start >= end || (repeating && (!days.length || (until && until < from))))) {
-
-      return setError(t('Confira as datas, os dias e os horários.'));
-
-    }
+    if (busy) return;
+    const validation = cancelDate ? '' : marketScheduleError(draft, minimumDay, schedule?.first_day, !configureSchedule);
+    if (validation) return setError(validation);
 
     setBusy(true); setError('');
 
     try {
 
-      if (repeating) await api.schedule(market.id, { weekdays: days, first_day: from, last_day: until, starts: start, ends: end });
-
-      else await api.saveDate(market.id, date?.id ?? null, { day: from, starts: start, ends: end }, cancelDate);
+      if (configureSchedule) await api.saveMarketSchedule(market.id, marketScheduleInput(draft));
+      else await api.saveDate(market.id, date?.id ?? null, { day: draft.day, starts: draft.starts, ends: draft.ends }, cancelDate);
 
       done();
 
@@ -1962,31 +2010,8 @@ export function ScheduleEditor({ market, date, repeating, done, cancel }: {
 
   return <>
 
-    <SectionHeading>{t('Datas')}</SectionHeading>
-    <DateField label={repeating ? t('Primeira data') : t('Data da feira')} min={today(market.city)} value={from} onChange={setFrom} />
-
-    {repeating && <>
-
-      <DateField label={t('Última data (opcional)')} min={from && from > today(market.city) ? from : today(market.city)} value={until} onChange={setUntil} />
-      {!!until && <Button variant="secondary" onPress={() => setUntil('')}>{t('Sem data de término')}</Button>}
-      {!until && <Text style={ui.small}>{t('Sem data de término. As datas dos próximos 12 meses serão geradas.')}</Text>}
-
-      <SectionHeading>{t('Dias da semana')}</SectionHeading>
-
-      <View style={circuit.row}>{weekDays().map((name, index) =>
-
-        <Chip key={name} label={name} selected={days.includes(index)}
-
-          onPress={() => setDays(value => value.includes(index) ? value.filter(day => day !== index) : [...value, index])} />)}</View>
-
-      <Text style={ui.small}>{t('Datas com vagas e alterações individuais são mantidas. Edite essas datas no perfil da feira.')}</Text>
-
-    </>}
-
-    <SectionHeading>{t('Horários')}</SectionHeading>
-    <Field icon="clock-outline" label={t('Início (HH:MM)')} value={start} onChangeText={setStart} maxLength={5} />
-
-    <Field icon="clock-outline" label={t('Fim (HH:MM)')} value={end} onChangeText={setEnd} maxLength={5} />
+    <MarketScheduleFields draft={draft} change={change} minimumDay={minimumDay}
+      chooseMode={configureSchedule} schedule={schedule} unavailableDays={unavailableDays} />
 
     {date && (confirmCancel ? <>
 

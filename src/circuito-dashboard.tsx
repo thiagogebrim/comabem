@@ -2,7 +2,8 @@ import { t } from './circuito-language';
 import { type ReactNode } from 'react';
 import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
 import { api } from './circuito-api';
-import { CardList, dateAndTime, NetworkState, RatingSummary, usePagedResource, useResource } from './circuito-ui';
+import { addCalendarMonths } from './calendar';
+import { CardList, dateAndTime, NetworkState, RatingSummary, today, usePagedResource, useResource } from './circuito-ui';
 import { Avatar, Button, color, ErrorText, Icon, styles as ui, type IconName } from './ui';
 
 export type DashboardSection = 'profiles' | 'events';
@@ -51,8 +52,11 @@ async function loadUpcomingMarkets(offset: number, signal: AbortSignal) {
   if (page) return page;
   const { markets } = await api.mine(signal);
   const details = await Promise.all(markets.map(async market => ({ market, details: await api.marketManagement(market.id, signal) })));
-  const all = details.flatMap(({ market, details }) => details?.owned ? (details.dates ?? [])
-    .filter(date => !date.canceled && !date.ended).map(date => ({ market, date })) : [])
+  const all = details.flatMap(({ market, details }) => {
+    if (!details?.owned) return [];
+    const through = details.dates_through ?? addCalendarMonths(today(market.city), 3);
+    return (details.dates ?? []).filter(date => !date.canceled && !date.ended && date.day <= through).map(date => ({ market, date }));
+  })
     .sort((a, b) => a.date.day.localeCompare(b.date.day) || a.date.starts.localeCompare(b.date.starts));
   return { items: all.slice(offset, offset + limit), more: all.length > offset + limit };
 }

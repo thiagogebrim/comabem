@@ -1,16 +1,17 @@
-import { displayDate, locale, t } from './circuito-language';
+import { displayDate, displayDistance, locale, t } from './circuito-language';
+import type { DiscoveryLocation } from './circuito-discovery-location';
 import { useDefaultCity } from './circuito-preferences';
 import { useCoverWindow, useMarketCovers } from './discovery-covers';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import { BackHandler, Image, Pressable, StyleSheet, Text, View, type ViewProps } from 'react-native';
 import Animated, { cubicBezier, useReducedMotion } from 'react-native-reanimated';
 
-import { api, categories, errorMessage, openingCategoryMismatchMessage, type Category, type MarketDate, type Opening, type OpeningCategory, type Participation,
+import { api, categories, errorMessage, openingCategoryMismatchMessage, type ApplicationAlertDate, type Category, type MarketDate, type Opening, type OpeningCategory, type Participation,
 
   type ParticipationFilter } from './circuito-api';
 
-import { CardList, categoryIcons, CategoryField, CategoryTags, CityField, dateAndTime, feeLabel, FormActions, NetworkState, openUrl, Panel, ProfileSummary, RatingSummary, styles as circuit,
+import { CardList, categoryIcons, CategoryField, CategoryTags, dateAndTime, DiscoveryLocationField, feeLabel, FormActions, NetworkState, openUrl, Panel, ProfileSummary, RatingSummary, styles as circuit,
 
   today, usePagedResource, useResource, type RenderPage } from './circuito-ui';
 
@@ -87,12 +88,19 @@ export function OrganizerApprovals({ marketId, day, category, revision, onChange
   </>;
 }
 
-export function ParticipationHub({ marketId, initialSection = 'entries', listingId, listingDay, approvalVendorId, initialPending, vendorMode, revision,
+export type ApplicationDecisionAlert = {
+  status: 'pending' | 'confirmed' | 'declined';
+  vendorId?: string;
+  dates?: ApplicationAlertDate[];
+};
+
+export function ParticipationHub({ marketId, initialSection = 'entries', listingId, listingDay, decisionAlert, initialPending, vendorMode, revision, discoveryLocation, discoveryRadius,
   editOpening, openVendor, openMarket, applyOpening, onChange, addVendor, renderPage }: {
 
   marketId?: string; initialSection?: 'openings' | 'entries'; revision: number;
 
-  listingId?: string; listingDay?: string; approvalVendorId?: string | null; initialPending?: boolean;
+  listingId?: string; listingDay?: string; decisionAlert?: ApplicationDecisionAlert; initialPending?: boolean;
+  discoveryLocation?: DiscoveryLocation; discoveryRadius: number;
 
   openMarket: (id: string) => void; vendorMode: boolean; openVendor: (id: string) => void;
 
@@ -101,9 +109,12 @@ export function ParticipationHub({ marketId, initialSection = 'entries', listing
 
 }) {
 
-  const [page, setPage] = useState(0);
   const fromAgenda = vendorMode && !!listingId && initialSection === 'entries';
-  const fromApprovalAlert = vendorMode && !!listingId && approvalVendorId !== undefined;
+  const alertDecision = listingId ? decisionAlert : undefined;
+  const fromApprovalAlert = vendorMode && alertDecision?.status === 'confirmed';
+  const [showAllAlertDates, setShowAllAlertDates] = useState(false);
+  const alertDates = alertDecision?.dates?.length ? alertDecision.dates : undefined;
+  const focusAlertDates = !!alertDates && !showAllAlertDates;
   const [detailTab, setDetailTab] = useState<'details' | 'applications' | undefined>(listingId && initialSection === 'entries' ? 'applications' : undefined);
   const [applicationFilter, setApplicationFilter] = useState<'pending' | 'confirmed' | 'declined' | 'all' | undefined>(initialPending ? 'pending' : undefined);
   const [categoryFilter, setCategoryFilter] = useState<Category>();
@@ -112,33 +123,42 @@ export function ParticipationHub({ marketId, initialSection = 'entries', listing
   const [requestedSection, setSection] = useState(initialSection);
 
   const defaultCity = useDefaultCity();
-  const [range, setRange] = useState(() => {
-    const start = marketId ? '' : today(defaultCity);
-    return { start, end: defaultEndDate(start) };
-  });
+  const browseLocation = requestedSection === 'openings' ? discoveryLocation : undefined;
+  const filterCity = browseLocation ? browseLocation.city : defaultCity;
+  const point = browseLocation?.point;
+  const nearby = useMemo(() => point ? { point, radius: discoveryRadius } : undefined, [discoveryRadius, point]);
+  const waitingForLocation = !!browseLocation?.waitingForLocation;
+  const locationKey = nearby ? `${nearby.point.lat}/${nearby.point.lng}/${nearby.radius}`
+    : `${browseLocation?.city?.id ?? ''}/${browseLocation?.city?.dfRegionId ?? ''}`;
+  const [pagination, setPagination] = useState<{ locationKey: string; page: number }>();
+  const page = pagination?.locationKey === locationKey ? pagination.page : 0;
+  function setPage(next: number) { setPagination({ locationKey, page: next }); }
+
+  const [customRange, setRange] = useState<{ start: string; end: string }>();
+  const defaultStart = marketId ? '' : today(filterCity, !!point);
+  const range = customRange ?? { start: defaultStart, end: defaultEndDate(defaultStart) };
 
   const [statusFilter, setStatusFilter] = useState<ParticipationFilter | undefined>(initialPending ? 'pending' : 'open');
 
 
-  const [cityOverride, setCityOverride] = useState<{ city?: City; defaultCity?: City }>();
-  const filterCity = cityOverride && cityOverride.defaultCity?.id === defaultCity?.id
-    && cityOverride.defaultCity?.dfRegionId === defaultCity?.dfRegionId ? cityOverride.city : defaultCity;
-  function setFilterCity(city?: City) { setCityOverride({ city, defaultCity }); }
-  const [filterMarket, setFilterMarket] = useState<string | null>();
+  const [filterMarket, setFilterMarket] = useState<{ id: string; name: string } | null>();
   const [choosingMarket, setChoosingMarket] = useState(false);
   const [marketPickerUsed, setMarketPickerUsed] = useState(false);
   const needsMarketOptions = !listingId && !marketId && (!vendorMode || marketPickerUsed);
-  const marketOptionsCity = vendorMode ? filterCity?.id : undefined;
-  const marketOptionsRegion = vendorMode ? filterCity?.dfRegionId : undefined;
+  const marketOptionsCity = vendorMode && !nearby ? filterCity?.id : undefined;
+  const marketOptionsRegion = vendorMode && !nearby ? filterCity?.dfRegionId : undefined;
   const loadMarkets = useCallback((signal: AbortSignal) => needsMarketOptions
-    ? api.listingMarkets(signal, marketOptionsCity, marketOptionsRegion) : Promise.resolve([]),
-    [needsMarketOptions, marketOptionsCity, marketOptionsRegion]);
-  const marketOptions = useResource(loadMarkets, revision);
+    ? api.listingMarkets(signal, marketOptionsCity, marketOptionsRegion, nearby) : Promise.resolve([]),
+    [needsMarketOptions, marketOptionsCity, marketOptionsRegion, nearby]);
+  const refreshRevision = revision + (browseLocation?.refreshRevision ?? 0);
+  const marketOptions = useResource(loadMarkets, refreshRevision, !waitingForLocation);
   const defaultAdminMarket = !vendorMode && requestedSection === 'openings' ? marketOptions.value?.[0]?.id : undefined;
-  const effectiveMarket = marketId ?? (filterMarket === undefined ? defaultAdminMarket : filterMarket ?? undefined);
+  const effectiveMarket = marketId ?? (filterMarket === undefined ? defaultAdminMarket : filterMarket?.id);
   const [openingStatus, setOpeningStatus] = useState<'open' | 'closed'>('open');
-  const allMarketsLabel = vendorMode && requestedSection === 'openings' && filterCity ? t('Todas as feiras em {0}', cityDisplayName(filterCity)) : t('Todas as feiras');
+  const allMarketsLabel = nearby ? t('Feiras em até {0}', displayDistance(nearby.radius, 0))
+    : vendorMode && requestedSection === 'openings' && filterCity ? t('Todas as feiras em {0}', cityDisplayName(filterCity)) : t('Todas as feiras');
   const visibleMarkets = marketOptions.value ?? [];
+  const marketLabel = visibleMarkets.find(item => item.id === effectiveMarket)?.name ?? filterMarket?.name ?? allMarketsLabel;
 
   const entryStatus = !listingId && requestedSection === 'entries' ? statusFilter : undefined;
 
@@ -154,27 +174,40 @@ export function ParticipationHub({ marketId, initialSection = 'entries', listing
   const marketAdsId = !listingId ? marketId : undefined;
   const loadMarketHeader = useCallback((signal: AbortSignal) => marketAdsId ? api.marketPage(marketAdsId, signal, true) : Promise.resolve(null), [marketAdsId]);
   const marketHeader = useResource(loadMarketHeader, revision);
-  const cityId = !listingId && !marketId && vendorMode && requestedSection === 'openings' ? filterCity?.id : undefined;
+  const cityId = browseLocation && !nearby ? filterCity?.id : undefined;
   const dfRegionId = cityId != null ? filterCity?.dfRegionId : undefined;
+  const nearbySearch = effectiveMarket ? undefined : nearby;
   const load = useCallback((signal: AbortSignal) => api.dashboard({
     section: listingId ? 'both' : requestedSection, offset: page * 60, marketId: effectiveMarket,
     status: entryStatus, openingId: listingId, openingStatus, openingDay, openingEnd, cityId,
-    category: activeCategory, dfRegionId, signal,
-  }), [activeCategory, cityId, dfRegionId, effectiveMarket, entryStatus, listingId, openingDay, openingEnd, openingStatus, page, requestedSection]);
+    category: activeCategory, dfRegionId, nearby: nearbySearch, signal,
+  }), [activeCategory, cityId, dfRegionId, effectiveMarket, entryStatus, listingId, nearbySearch, openingDay, openingEnd, openingStatus, page, requestedSection]);
 
-  const result = useResource(load, revision);
+  const result = useResource(load, refreshRevision, !waitingForLocation);
 
   const openings = result.value?.openings ?? [];
 
   const allEntries = result.value?.entries ?? [];
-  const entries = fromApprovalAlert && approvalVendorId ? allEntries.filter(item => item.vendor_id === approvalVendorId) : allEntries;
+  const vendorEntries = alertDecision?.vendorId && !showAllAlertDates
+    ? allEntries.filter(item => item.vendor_id === alertDecision.vendorId) : allEntries;
+  const entries = focusAlertDates
+    ? vendorEntries.filter(item => alertDates.some(date => date.participation_id === item.id))
+      .map(item => item.canceled ? { ...item, status: 'canceled' as const } : item)
+    : vendorEntries;
   const pendingEntries = entries.filter(item => item.status === 'applied' || item.status === 'invited');
   const activeDetailTab = detailTab ?? (pendingEntries.length > 0 ? 'applications' : 'details');
   const confirmedEntries = entries.filter(item => item.status === 'confirmed');
   const declinedEntries = entries.filter(item => item.status === 'declined');
-  const activeApplicationFilter = applicationFilter ?? (fromApprovalAlert ? 'confirmed' : !fromAgenda && pendingEntries.length ? 'pending' : 'all');
   const applicationEntries = { pending: pendingEntries, confirmed: confirmedEntries, declined: declinedEntries, all: entries };
+  const alertFilter = alertDecision && !showAllAlertDates
+    ? (fromApprovalAlert && !focusAlertDates) ||
+      (focusAlertDates && applicationEntries[alertDecision.status].length !== entries.length)
+      ? 'all' : alertDecision.status
+    : undefined;
+  const activeApplicationFilter = applicationFilter ?? alertFilter ?? (!fromAgenda && pendingEntries.length ? 'pending' : 'all');
   const filteredEntries = listingId ? applicationEntries[activeApplicationFilter] : entries;
+  const activeConfirmedDates = confirmedEntries.filter(item => !item.canceled && !item.ended);
+  const celebrateApproval = fromApprovalAlert && focusAlertDates && activeConfirmedDates.length === alertDates.length;
   const countApplications = (items: Participation[]) => new Set(items.map(item => item.date_selected ? item.id : item.vendor_id)).size;
 
   const groups = new Map<string, Participation[]>();
@@ -201,7 +234,7 @@ export function ParticipationHub({ marketId, initialSection = 'entries', listing
   const headerPhotoId = marketAdsPage && !marketHeader.loading && marketProfile && !headerPhoto ? marketAdsId ?? '' : '';
   const headerPhotos = useMarketCovers(headerPhotoId, revision, api.marketBannerPhotos);
   const marketPhoto = headerPhoto || headerPhotos.covers.get(headerPhotoId);
-  const minimumDay = today(marketHeader.value?.city ?? filterCity);
+  const minimumDay = today(marketHeader.value?.city ?? filterCity, !!point);
 
   const showOpeningResults = !vendorMode || !!marketId || rangeReady;
 
@@ -229,6 +262,11 @@ export function ParticipationHub({ marketId, initialSection = 'entries', listing
     setCategoryFilter(category);
     setPage(0);
     setChoosingCategory(false);
+  }
+
+  function resetMarketFilter() {
+    setFilterMarket(undefined);
+    setPage(0);
   }
 
   if (vendorMode && !listingId && result.value?.can_view_openings === false) return renderPage(<>
@@ -261,14 +299,20 @@ export function ParticipationHub({ marketId, initialSection = 'entries', listing
 
     {!listingId && !marketId && <>
       <SectionHeading>{t('Filtros')}</SectionHeading>
-      {vendorMode && requestedSection === 'openings' && <CityField city={filterCity} optional onChange={city => { setFilterCity(city); setFilterMarket(undefined); setPage(0); }} />}
-      <PickerField icon="storefront-outline" value={(marketOptions.value ?? []).find(item => item.id === effectiveMarket)?.name ?? allMarketsLabel}
+      {browseLocation && <DiscoveryLocationField location={browseLocation} onChoose={city => {
+        browseLocation.chooseCity(city);
+        resetMarketFilter();
+      }} onLocate={() => {
+        resetMarketFilter();
+        return browseLocation.locate();
+      }} />}
+      <PickerField icon="storefront-outline" value={marketLabel}
         expanded={choosingMarket} onPress={() => { setMarketPickerUsed(true); setChoosingMarket(true); }} />
       {needsMarketOptions && !choosingMarket && !vendorMode && <NetworkState {...marketOptions} retry={marketOptions.reload} />}
       {choosingMarket && <Sheet title={t('Filtrar por feira')} onClose={() => setChoosingMarket(false)}>
         <NetworkState {...marketOptions} retry={marketOptions.reload} />
         <Button variant="secondary" onPress={() => { setFilterMarket(null); setChoosingMarket(false); setPage(0); }}>{allMarketsLabel}</Button>
-        {visibleMarkets.map(item => <Button key={item.id} variant="secondary" onPress={() => { setFilterMarket(item.id); setChoosingMarket(false); setPage(0); }}>{item.name}</Button>)}
+        {visibleMarkets.map(item => <Button key={item.id} variant="secondary" onPress={() => { setFilterMarket(item); setChoosingMarket(false); setPage(0); }}>{item.name}</Button>)}
       </Sheet>}
     </>}
 
@@ -284,19 +328,28 @@ export function ParticipationHub({ marketId, initialSection = 'entries', listing
       <Text style={ui.body}>{marketId ? t('Selecione as duas datas para filtrar os anúncios desta feira.') :
         t('Selecione a data inicial e a data final para ver os anúncios.')}</Text>
       <DateField label={t('Data inicial')} value={range.start} min={minimumDay} onChange={start => {
-        setRange(current => ({ start, end: !current.end || !current.start || current.end === defaultEndDate(current.start) || current.end < start ? defaultEndDate(start) : current.end }));
+        setRange({ start, end: !range.end || !range.start || range.end === defaultEndDate(range.start) || range.end < start ? defaultEndDate(start) : range.end });
         setPage(0);
       }} />
       <DateField label={t('Data final')} value={range.end} min={range.start || minimumDay}
-        onChange={end => { setRange(current => ({ ...current, end })); setPage(0); }} />
+        onChange={end => { setRange({ ...range, end }); setPage(0); }} />
       {marketId && (range.start || range.end) && <Button variant="secondary" onPress={() => {
         setRange({ start: '', end: '' });
         setPage(0);
       }}>{t('Limpar filtro de datas')}</Button>}
     </>}
     <NetworkState {...result} retry={result.reload} />
-    {fromApprovalAlert && confirmedEntries.some(item => !item.canceled) && <ApplicationConfirmation />}
-    {listingId && openings[0] && <View style={circuit.row}>
+    {celebrateApproval && <ApplicationConfirmation />}
+    {result.value && fromApprovalAlert && !alertDates && <Text style={ui.body}>
+      {t('Alerta anterior. Confira a situação de cada data na inscrição.')}
+    </Text>}
+    {result.value && focusAlertDates && <View style={circuit.row}>
+      <Text style={ui.small}>{alertDates.map(date => displayDate(date.day)).join(' · ')}</Text>
+      <Button variant="secondary" onPress={() => { setShowAllAlertDates(true); setApplicationFilter('all'); }}>
+        {t('Ver todas as inscrições da vaga')}
+      </Button>
+    </View>}
+    {listingId && (openings[0] || alertDecision) && <View style={circuit.row}>
       <Chip label={t('Detalhes da vaga')} selected={activeDetailTab === 'details'} onPress={() => setDetailTab('details')} />
       <Chip label={t('Inscrições')} selected={activeDetailTab === 'applications'} onPress={() => setDetailTab('applications')} />
     </View>}
@@ -320,7 +373,7 @@ export function ParticipationHub({ marketId, initialSection = 'entries', listing
 
     </>}
 
-    {result.value && (listingId ? openings.length > 0 && activeDetailTab === 'applications' : section === 'entries') && <>
+    {result.value && (listingId ? (openings.length > 0 || !!alertDecision) && activeDetailTab === 'applications' : section === 'entries') && <>
 
       <Text accessibilityRole="header" style={ui.sectionTitle}>{t('Inscrições')}</Text>
       {listingId && <View style={circuit.row}>
@@ -348,8 +401,11 @@ export function ParticipationHub({ marketId, initialSection = 'entries', listing
 
       </View>}
 
-      {filteredEntries.length === 0 && <Text style={ui.body}>{t(fromApprovalAlert && activeApplicationFilter === 'confirmed'
-        ? 'Esta inscrição não está mais confirmada.' : 'Nenhuma inscrição para este filtro.')}</Text>}
+      {focusAlertDates && fromApprovalAlert && confirmedEntries.length === 0 && <Text style={ui.body}>
+        {t('Esta inscrição não está mais confirmada.')}
+      </Text>}
+      {filteredEntries.length === 0 && <Text style={ui.body}>{t(focusAlertDates && entries.length === 0
+        ? 'A inscrição deste alerta não está mais disponível.' : 'Nenhuma inscrição para este filtro.')}</Text>}
 
       <CardList>
         {[...groups].map(([key, items]) => <ParticipationCard key={key} items={items} saved={() => {
@@ -357,7 +413,8 @@ export function ParticipationHub({ marketId, initialSection = 'entries', listing
           refresh();
         }} openVendor={openVendor}
           focusDay={fromAgenda ? listingDay : undefined}
-          allowApproval={!listingId || (!openings[0].closed && !openings[0].ended && !openings[0].removed)} />)}
+          expandHistory={focusAlertDates || (!!listingId && activeApplicationFilter === 'declined')}
+          allowApproval={!listingId || (!!openings[0] && !openings[0].closed && !openings[0].ended && !openings[0].removed)} />)}
       </CardList>
 
     </>}
@@ -366,11 +423,11 @@ export function ParticipationHub({ marketId, initialSection = 'entries', listing
 
       <View style={circuit.row}>
 
-        {page > 0 && <Button variant="secondary" onPress={() => setPage(value => value - 1)}>{t('Página anterior')}</Button>}
+        {page > 0 && <Button variant="secondary" onPress={() => setPage(page - 1)}>{t('Página anterior')}</Button>}
 
         {(!listingId && section === 'openings' ? openings.length : groups.size) === 60 &&
 
-          <Button variant="secondary" onPress={() => setPage(value => value + 1)}>{t('Próxima página')}</Button>}
+          <Button variant="secondary" onPress={() => setPage(page + 1)}>{t('Próxima página')}</Button>}
 
       </View>
 
@@ -456,7 +513,7 @@ function OpeningCard({ opening, banner, marketContext, showTitle, onLayout, appl
     </Text>}
     <CategoryTags values={[opening.category]} />
     {opening.category === 'other' && <Text style={ui.small}>{t('Aceita qualquer categoria de expositor.')}</Text>}
-    {!marketContext && <ProfileSummary item={opening.market_profile} showCategories={false} showInstagram={false} />}
+    {!marketContext && <ProfileSummary item={opening.market_profile} distance={opening.distance} showCategories={false} showInstagram={false} />}
 
     <View style={participationStyles.entrySection}>
       <Text style={ui.body}>{weekday(day)} · {dateAndTime(day, opening.matched_starts ?? opening.starts, opening.matched_ends ?? opening.ends)}</Text>
@@ -569,10 +626,10 @@ export function PendingApprovalTag({ count }: { count: number }) {
 
 }
 
-function ParticipationCard({ items, saved, allowApproval, openVendor, marketContext, openListing, focusDay }: {
+function ParticipationCard({ items, saved, allowApproval, openVendor, marketContext, openListing, focusDay, expandHistory }: {
 
   items: Participation[]; saved: () => void; allowApproval: boolean; openVendor: (id: string) => void;
-  marketContext?: boolean; openListing?: () => void; focusDay?: string;
+  marketContext?: boolean; openListing?: () => void; focusDay?: string; expandHistory?: boolean;
 
 }) {
 
@@ -660,7 +717,8 @@ function ParticipationCard({ items, saved, allowApproval, openVendor, marketCont
 
     {confirmed.length > 0 && <StatusTag>{confirmed.length === 1 ? t('Confirmada') : confirmed.length + t(' datas confirmadas')}</StatusTag>}
 
-    {confirmed.length > 1 && manageDates && <>
+    {((confirmed.length > 1 && manageDates) ||
+      (confirmed.length === 1 && confirmed[0].recurring && !confirmed[0].date_selected)) && <>
 
       <Button variant="danger" onPress={() => setCancelAll(true)}>{t('Cancelar todas as participações')}</Button>
 
@@ -696,13 +754,13 @@ function ParticipationCard({ items, saved, allowApproval, openVendor, marketCont
 
     </View>)}
 
-    {history.length > 0 && !singleHistory && <Button variant="secondary" onPress={() => setShowHistory(value => !value)}>
+    {history.length > 0 && !singleHistory && !expandHistory && <Button variant="secondary" onPress={() => setShowHistory(value => !value)}>
 
       {showHistory ? t('Ocultar histórico') : t('Ver histórico (') + history.length + ')'}
 
     </Button>}
 
-    {(singleHistory || showHistory) && history.map(date => <View key={date.id} style={circuit.row}>
+    {(singleHistory || expandHistory || showHistory) && history.map(date => <View key={date.id} style={circuit.row}>
 
       <Text style={ui.small}>{displayDate(date.day)}</Text>
 
@@ -984,9 +1042,9 @@ export function ListingApplicationForm({ opening: initialOpening, cancel, done, 
   </>, { title: t('Inscrever negócio'), back: { onPress: cancel, disabled: busy } });
 }
 
-export function OpeningEditor({ date, marketId, marketName, existing, done, cancel, specificDateOnly = false, initialCategory }: {
+export function OpeningEditor({ date, marketId, marketName, marketCity, existing, done, cancel, specificDateOnly = false, initialCategory }: {
 
-  date: Pick<MarketDate, 'id' | 'day'>; marketId: string; marketName: string; existing?: Opening; done: () => void; cancel: () => void; specificDateOnly?: boolean;
+  date: Pick<MarketDate, 'id' | 'day'>; marketId: string; marketName: string; marketCity?: City; existing?: Opening; done: () => void; cancel: () => void; specificDateOnly?: boolean;
   initialCategory?: OpeningCategory;
 
 }) {
@@ -999,7 +1057,7 @@ export function OpeningEditor({ date, marketId, marketName, existing, done, canc
 
   const [selected, setSelected] = useState(existing?.selected_dates ?? [date.id]);
 
-  const [fee, setFee] = useState(existing?.fee_cents != null ? (existing.fee_cents / 100).toFixed(2).replace('.', ',') : '');
+  const [feeInput, setFee] = useState<string>();
 
   const [note, setNote] = useState(existing?.note ?? '');
 
@@ -1013,6 +1071,10 @@ export function OpeningEditor({ date, marketId, marketName, existing, done, canc
 
   const market = useResource(load);
 
+  const country = cityCountry(market.value?.city ?? marketCity ?? existing?.market_profile?.city);
+  const fee = feeInput ?? (existing?.fee_cents == null ? '' : new Intl.NumberFormat(country === 'US' ? 'en-US' : 'pt-BR', {
+    useGrouping: false, minimumFractionDigits: 2, maximumFractionDigits: 2,
+  }).format(existing.fee_cents / 100));
   const marketDates = market.value?.dates ?? [];
   const anchor = marketDates.find(item => item.id === date.id);
   const available = marketDates.filter(item => !item.canceled && !item.ended && (!existing || item.day >= date.day));
@@ -1023,9 +1085,9 @@ export function OpeningEditor({ date, marketId, marketName, existing, done, canc
 
     if (title.trim().length < 2) return setError(errorMessage({ message: 'invalid_opening_title' }));
 
-    const parsed = fee.trim() ? parsePrice(fee) : null;
+    const parsed = fee.trim() ? parsePrice(fee, country) : null;
 
-    if (fee.trim() && parsed == null) return setError(t('Informe uma taxa válida em reais.'));
+    if (fee.trim() && parsed == null) return setError(t(country === 'US' ? 'Informe uma taxa válida em dólares.' : 'Informe uma taxa válida em reais.'));
 
     setBusy(true); setError('');
 
@@ -1082,7 +1144,9 @@ export function OpeningEditor({ date, marketId, marketName, existing, done, canc
 
     </View>
 
-    {recurring ? <Text style={ui.body}>{t('O expositor se compromete com todas as datas já cadastradas a partir de') + ' '}{displayDate(date.day)}.</Text> :
+    {recurring ? <Text style={ui.body}>
+      {t('A vaga será oferecida nas datas da feira a partir de {0}. Os expositores podem se inscrever em cada data separadamente.', displayDate(date.day))}
+    </Text> :
 
       <>
 
@@ -1109,7 +1173,7 @@ export function OpeningEditor({ date, marketId, marketName, existing, done, canc
 
       <Chip key={option.id} label={option.name} selected={frequency===option.id} onPress={() => setFrequency(option.id)} />)}</View>
 
-    <Field icon="cash" label={t(cityCountry(market.value?.city) === 'US' ? 'Taxa de participação (US$, opcional)' : 'Taxa de participação (R$, opcional)')} value={fee} onChangeText={setFee} inputMode="decimal" />
+    <Field icon="cash" label={t(country === 'US' ? 'Taxa de participação (US$, opcional)' : 'Taxa de participação (R$, opcional)')} value={fee} onChangeText={setFee} inputMode="decimal" />
 
     <SectionHeading>{t('Informações adicionais')}</SectionHeading>
     <Field icon="note-text-outline" label={t('Observação (opcional)')} value={note} onChangeText={setNote} maxLength={600} multiline />

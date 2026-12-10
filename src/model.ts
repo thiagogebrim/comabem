@@ -4,7 +4,7 @@ import { dfRegion, federalDistrictCityId } from './df-regions';
 export type Country = 'BR' | 'US';
 export type City = { id: number; name: string; state: string; country?: Country; dfRegionId?: number | null };
 export const bostonCity: City = { id: 102507000, name: 'Boston', state: 'MA', country: 'US' };
-export const cityCountry = (city?: City | null): Country => city?.country ?? (city?.id === bostonCity.id ? 'US' : 'BR');
+export const cityCountry = (city?: City | null): Country => city?.country ?? (city && city.id >= 100_000_000 && city.id < 300_000_000 ? 'US' : 'BR');
 export type Point = { lat: number; lng: number };
 export type Location = { cityId: number; address: string; point: Point | null };
 export type Account = { id: string; email: string };
@@ -34,9 +34,20 @@ export function displayCircuitoPhone(value: string, country: Country = 'BR') {
     : displayBrazilianPhone(value);
 }
 
-export function validPoint(point: Point) {
+function coordinateBounds(country?: Country, maxLatitude = 90) {
+  return country === 'BR' ? { south: -35, north: 6, west: -75, east: -28 }
+    : { south: -maxLatitude, north: maxLatitude, west: -180, east: 180 };
+}
+
+export function validPoint(point: Point, country?: Country) {
+  const { south, north, west, east } = coordinateBounds(country);
   return Number.isFinite(point.lat) && Number.isFinite(point.lng) &&
-    point.lat >= -35 && point.lat <= 6 && point.lng >= -75 && point.lng <= -28;
+    point.lat >= south && point.lat <= north && point.lng >= west && point.lng <= east;
+}
+
+export function clampMapCenter(point: Point, country?: Country): Point {
+  const { south, north, west, east } = coordinateBounds(country, 85);
+  return { lat: Math.max(south, Math.min(north, point.lat)), lng: Math.max(west, Math.min(east, point.lng)) };
 }
 
 export function normalizeInstagram(input: string) {
@@ -52,18 +63,21 @@ export function mapsUrl(location: Location, cities: City[]) {
       encodeURIComponent(location.point.lat + ',' + location.point.lng);
   }
   const city = cities.find(item => item.id === location.cityId);
-  const query = [location.address, city?.name, city?.state, 'Brasil'].filter(Boolean).join(', ');
+  const country = cityCountry(city) === 'US' ? 'United States' : 'Brasil';
+  const query = [location.address, city?.name, city?.state, country].filter(Boolean).join(', ');
   return 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(query);
 }
 
 export function photoUri(photo: string) { return 'data:image/jpeg;base64,' + photo; }
 
-export function parsePrice(input: string): number | null {
-  const value = input.trim().replace(/^R\$\s*/i, '');
-  const match = /^(\d{1,7}|\d{1,3}(?:\.\d{3}){1,2})(?:,([0-9]{1,2}))?$/.exec(value) ??
-    /^(\d{1,7})\.([0-9]{1,2})$/.exec(value);
+export function parsePrice(input: string, country: Country = 'BR'): number | null {
+  const us = country === 'US';
+  const value = input.trim().replace(us ? /^(?:(?:US\s*)?\$|USD)\s*/i : /^R\$\s*/i, '');
+  const match = us
+    ? /^(\d{1,7}|\d{1,3}(?:,\d{3}){1,2})(?:\.([0-9]{1,2}))?$/.exec(value) ?? /^(\d{1,7}),([0-9]{1,2})$/.exec(value)
+    : /^(\d{1,7}|\d{1,3}(?:\.\d{3}){1,2})(?:,([0-9]{1,2}))?$/.exec(value) ?? /^(\d{1,7})\.([0-9]{1,2})$/.exec(value);
   if (!match) return null;
-  const cents = Number(match[1].replace(/\./g, '')) * 100 + Number((match[2] ?? '').padEnd(2, '0'));
+  const cents = Number(match[1].replace(us ? /,/g : /\./g, '')) * 100 + Number((match[2] ?? '').padEnd(2, '0'));
   return cents <= 999999999 ? cents : null;
 }
 

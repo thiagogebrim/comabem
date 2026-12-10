@@ -177,7 +177,7 @@ export function NotificationInbox({ onOpen, onClear, refreshRevision, renderPage
   const [cursors, setCursors] = useState<string[]>([]);
   const before = cursors.at(-1) ?? null;
   const [page, setPage] = useState<{ before: string | null; rows: AppNotification[] }>();
-  const [busy, setBusy] = useState<'read' | 'clear'>();
+  const [busy, setBusy] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [newAlerts, setNewAlerts] = useState(false);
   const [error, setError] = useState('');
@@ -238,44 +238,30 @@ export function NotificationInbox({ onOpen, onClear, refreshRevision, renderPage
 
   useEffect(() => () => { activeMutation.current?.abort(); activeMutation.current = null; }, []);
 
-  async function updateInbox(action: 'read' | 'clear', request: (signal: AbortSignal) => Promise<void>, onSuccess: () => void) {
+  async function clearAll() {
     if (activeMutation.current) return;
     activeRefresh.current?.abort();
     activeRefresh.current = null;
     setRefreshing(false);
     const controller = new AbortController();
     activeMutation.current = controller;
-    setBusy(action);
+    setBusy(true);
     setError('');
     try {
-      await request(controller.signal);
-      if (!controller.signal.aborted) onSuccess();
-    } catch (failure) {
-      if (!controller.signal.aborted) setError(errorMessage(failure));
-    } finally {
-      if (activeMutation.current === controller) activeMutation.current = null;
-      if (!controller.signal.aborted) setBusy(undefined);
-    }
-  }
-
-  function open(item: AppNotification) {
-    if (activeMutation.current) return;
-    if (item.read) { onOpen(item); return; }
-    void updateInbox('read', signal => api.readNotification(item.id, signal), () => {
-      setPage(current => current && { ...current, rows: current.rows.map(row => row.id === item.id ? { ...row, read: true } : row) });
-      onOpen(item);
-    });
-  }
-
-  function clearAll() {
-    void updateInbox('clear', api.clearNotifications, () => {
+      await api.clearNotifications(controller.signal);
+      if (controller.signal.aborted) return;
       newestSeen.current = undefined;
       setPage({ before: null, rows: [] });
       setNewAlerts(false);
       setCursors([]);
       setAttempt(value => value + 1);
       onClear();
-    });
+    } catch (failure) {
+      if (!controller.signal.aborted) setError(errorMessage(failure));
+    } finally {
+      if (activeMutation.current === controller) activeMutation.current = null;
+      if (!controller.signal.aborted) setBusy(false);
+    }
   }
 
   function navigate(nextCursors: string[]) {
@@ -291,18 +277,21 @@ export function NotificationInbox({ onOpen, onClear, refreshRevision, renderPage
     {!!rows && <ErrorText>{error}</ErrorText>}
     {Platform.OS === 'web' && <Button variant="secondary" busy={refreshing} disabled={!!busy}
       onPress={() => void refresh(true)}>{t('Atualizar alertas')}</Button>}
-    {items.length > 0 && <Button variant="secondary" busy={busy === 'clear'} disabled={busy === 'read'}
-      onPress={clearAll}>{t('Limpar todas')}</Button>}
+    {items.length > 0 && <Button variant="secondary" busy={busy} onPress={() => void clearAll()}>{t('Limpar todas')}</Button>}
     <CardList>{items.map(item => {
       const { title, message, icon } = notificationCopy(item);
+      const dates = 'application_dates' in item
+        ? [...new Set(item.application_dates?.map(date => date.day))].sort().map(displayDate).join(' · ')
+        : '';
       return <Pressable key={item.id} accessibilityRole="button"
-        accessibilityLabel={`${title}. ${message}${item.read ? '' : ' ' + t('Não lida') + '.'}`}
-        disabled={!!busy} onPress={() => open(item)}
+        accessibilityLabel={[title, message, dates, !item.read && t('Não lida')].filter(Boolean).join('. ')}
+        disabled={busy} onPress={() => { if (!activeMutation.current) onOpen(item); }}
         style={({ pressed }) => [styles.item, !item.read && styles.unread, pressed && ui.pressed]}>
         <Icon name={icon} size={22} />
         <View style={styles.copy}>
           <Text style={ui.label}>{title}</Text>
           <Text style={ui.body}>{message}</Text>
+          {!!dates && <Text style={ui.small}>{dates}</Text>}
           {item.kind === 'organizer_booking_canceled' && item.all_bookings && <Text style={ui.small}>
             {item.event_days.slice(0, 3).map(displayDate).join(' · ')}
             {item.event_days.length > 3 && ' · ' + t('Mais {0} datas', item.event_days.length - 3)}

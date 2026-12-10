@@ -1,4 +1,5 @@
-import { displayDate, locale, t } from './circuito-language';
+import { displayDate, displayDistance, locale, t } from './circuito-language';
+import type { DiscoveryLocation } from './circuito-discovery-location';
 import { PhotoGallery } from './gallery';
 import { Children, useCallback, useEffect, useRef, useState, type ReactElement, type ReactNode } from 'react';
 
@@ -6,12 +7,13 @@ import { ActivityIndicator, Image, Keyboard, Linking, Pressable, ScrollView, Sty
 
 import { categories, errorMessage, type Category, type OpeningCategory, type Profile, type Rating } from './circuito-api';
 
-import { localCities } from './locations';
+import { cityTimeZone, loadCityCatalog, localCities } from './locations';
+import { usStateNames } from './census-locality';
 import { dfRegion, dfRegions, federalDistrictCityId } from './df-regions';
 
 import { cityCountry, cityLabel, displayCircuitoPhone, normalizeSearch, photoUri, type City, type Country } from './model';
 
-import { Avatar, Button, Chip, color, ErrorText, Field, Icon, type IconName, PickerField, SectionHeading, Sheet, styles as ui, useCompactLayout } from './ui';
+import { Avatar, Button, Chip, color, ErrorText, Field, Icon, IconButton, type IconName, PickerField, SectionHeading, Sheet, styles as ui, useCompactLayout } from './ui';
 
 export type RenderPage = (body: ReactNode, header?: {
   title?: string;
@@ -47,9 +49,11 @@ const states: Record<string, string> = {
 };
 
 const stateOptions = Object.entries(states).sort((a, b) => a[1].localeCompare(b[1], 'pt-BR'));
+const usStateOptions = Object.entries(usStateNames).filter(([code]) => !['AS', 'GU', 'MP', 'VI'].includes(code))
+  .sort((a, b) => a[1].localeCompare(b[1], 'en-US'));
 
-export const today = (city?: City) => new Intl.DateTimeFormat('sv-SE', {
-  timeZone: cityCountry(city) === 'US' ? 'America/New_York' : 'America/Sao_Paulo',
+export const today = (city?: City, useDeviceTime = false) => new Intl.DateTimeFormat('sv-SE', {
+  timeZone: useDeviceTime ? undefined : cityTimeZone(city),
 }).format(new Date());
 
 export const time = (value = '') => value.slice(0, 5);
@@ -103,11 +107,11 @@ export function NetworkState({ loading, error, retry }: { loading: boolean; erro
 }
 
 export function usePagedResource<Page extends { items: unknown[]; more: boolean }>(
-  load: (offset: number, signal: AbortSignal) => Promise<Page>, refreshKey = 0,
+  load: (offset: number, signal: AbortSignal) => Promise<Page>, refreshKey = 0, enabled = true,
 ) {
   type Item = Page['items'][number];
   const loadFirst = useCallback((signal: AbortSignal) => load(0, signal), [load]);
-  const first = useResource(loadFirst, refreshKey);
+  const first = useResource(loadFirst, refreshKey, enabled);
   const base = first.value;
   const [extra, setExtra] = useState<{ base: Page; page: { items: Item[]; more: boolean } }>();
   const [status, setStatus] = useState<{ base: Page; busy: boolean; error?: string }>();
@@ -146,13 +150,12 @@ export function usePagedResource<Page extends { items: unknown[]; more: boolean 
   return { ...first, items, more, loadMore, moreBusy: current?.busy ?? false, moreError: current?.error };
 }
 
-export function PhoneField({ value, onChange, business = false, city }: {
+export function PhoneField({ value, onChange, business = false, city, country = cityCountry(city) }: {
 
-  value: string; onChange: (value: string) => void; business?: boolean; city?: City;
+  value: string; onChange: (value: string) => void; business?: boolean; city?: City; country?: Country;
 
 }) {
 
-  const country = cityCountry(city);
   return <Field label={country === 'US' ? t('Telefone (EUA)') : business ? t('WhatsApp com DDD') : t('Telefone com DDD')} icon="phone-outline"
 
     social={business && country === 'BR' ? 'whatsapp' : undefined} value={value} onChangeText={onChange}
@@ -165,22 +168,43 @@ export function PhoneField({ value, onChange, business = false, city }: {
 
 const cityPageSize = 25;
 
-export function CityField({ city, onChange, label = t('Cidade'), optional = false }: {
-  city?: City; onChange: (city?: City) => void; label?: string; optional?: boolean;
+export function DiscoveryLocationField({ location, onChoose = location.chooseCity, onLocate = location.locate, disabled = false, optional = true }: {
+  location: DiscoveryLocation; onChoose?: (city?: City) => void; onLocate?: () => Promise<void>; disabled?: boolean; optional?: boolean;
+}) {
+  const locating = location.locating || location.waitingForLocation;
+  const feedback = locating ? 'Obtendo localização' : location.locationUpdated ? 'Localização atualizada.'
+    : location.point ? 'Usando sua localização atual.' : '';
+  const place = location.localityName ?? (location.point ? t('Localização atual') : optional && location.allCities ? t('Todas as cidades') : undefined);
+  return <>
+    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+      <View style={{ flex: 1, minWidth: 0 }}>
+        <CityField city={location.city} label={place} optional={optional} disabled={disabled} onChange={onChoose} />
+      </View>
+      <IconButton name="crosshairs-gps" label={t('Usar minha localização')} busy={locating} disabled={disabled} onPress={() => void onLocate()} />
+    </View>
+    {!!feedback && <Text accessibilityLiveRegion="polite" aria-live="polite" style={ui.small}>{t(feedback)}</Text>}
+    <ErrorText>{t(location.locationError)}</ErrorText>
+  </>;
+}
+
+export function CityField({ city, onChange, label = t('Cidade'), optional = false, disabled = false }: {
+  city?: City; onChange: (city?: City) => void; label?: string; optional?: boolean; disabled?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const [country, setCountry] = useState<Country>();
   const [state, setState] = useState('');
   const [search, setSearch] = useState('');
   const [limit, setLimit] = useState(cityPageSize);
-  const stateName = country === 'US' ? (state === 'MA' ? 'Massachusetts' : undefined) : states[state];
-  const countryStates = country === 'US' ? [['MA', 'Massachusetts']] : stateOptions;
+  const stateName = country === 'US' ? usStateNames[state] : states[state];
+  const countryStates = country === 'US' ? usStateOptions : stateOptions;
   const query = normalizeSearch(search);
   const matchingUf = query.length === 2 && countryStates.some(([code]) => code === query.toUpperCase());
   const stateResults = open && country && !stateName ? countryStates.filter(([code, name]) => matchingUf
     ? code.toLowerCase() === query
     : normalizeSearch(name).includes(query) || code.toLowerCase().startsWith(query)) : [];
-  const availableCities = open && stateName ? localCities(state, country) : [];
+  const loadCatalog = useCallback(() => loadCityCatalog(country), [country]);
+  const catalog = useResource(loadCatalog, 0, open && !!stateName && country === 'US');
+  const availableCities = open && stateName && !catalog.loading && !catalog.error ? localCities(state, country) : [];
   const dfCity = country === 'BR' && state === 'DF'
     ? availableCities.find(item => item.id === federalDistrictCityId) : undefined;
   const selectedDf = city?.id === federalDistrictCityId;
@@ -218,7 +242,7 @@ export function CityField({ city, onChange, label = t('Cidade'), optional = fals
 
   return <View style={ui.field}>
     <PickerField icon="map-marker-outline" value={fieldLabel}
-      expanded={open} onPress={showPicker} />
+      expanded={open} disabled={disabled} onPress={showPicker} />
 
     {open && <Sheet title={dfCity ? t('Região administrativa') : stateName ? t('Escolher cidade') : country ? t('Escolher estado') : t('Escolher país')} onClose={() => setOpen(false)}
       contentKey={country + '/' + state}
@@ -253,7 +277,8 @@ export function CityField({ city, onChange, label = t('Cidade'), optional = fals
         {regionResults.map(item => <CityPickerOption key={item.id} name={item.name} selected={item.id === selectedRegion?.id}
           onPress={() => choose({ ...dfCity, dfRegionId: item.id })} />)}
       </> : stateName ? <>
-        {cityResults.length === 0 ? <Text accessibilityLiveRegion="polite" aria-live="polite" style={ui.body}>
+        {(catalog.loading || catalog.error) && <NetworkState {...catalog} retry={catalog.reload} />}
+        {catalog.loading || catalog.error ? null : cityResults.length === 0 ? <Text accessibilityLiveRegion="polite" aria-live="polite" style={ui.body}>
           {t('Nenhuma cidade encontrada neste estado.')}
         </Text> : <View>{cityResults.slice(0, limit).map(item =>
           <CityPickerOption key={item.id} name={item.name} selected={item.id === city?.id} onPress={() => choose(item)} />)}</View>}
@@ -333,8 +358,8 @@ export function PhotoStrip({ photos }: { photos?: string[] }) {
   </> : null;
 }
 
-export function ProfileSummary({ item, showCategories = true, showInstagram = true, photoClickable = false, nameAsHeading = false }: {
-  item: Profile; showCategories?: boolean; showInstagram?: boolean; photoClickable?: boolean; nameAsHeading?: boolean;
+export function ProfileSummary({ item, distance, showCategories = true, showInstagram = true, photoClickable = false, nameAsHeading = false }: {
+  item: Profile; distance?: number | null; showCategories?: boolean; showInstagram?: boolean; photoClickable?: boolean; nameAsHeading?: boolean;
 }) {
   const [viewingPhoto, setViewingPhoto] = useState(false);
   const galleryPhotos = [...(item.cover ? [item.cover] : []), ...(item.photos ?? [])];
@@ -345,7 +370,9 @@ export function ProfileSummary({ item, showCategories = true, showInstagram = tr
         <Text accessibilityRole={nameAsHeading ? 'header' : undefined} style={styles.profileName}>{item.name}</Text>
         <RatingSummary value={item.rating} />
         <View style={styles.profileMeta}>
-          <View style={styles.locationMeta}><Icon name="map-marker-outline" size={15} tint={color.muted} /><Text style={ui.small}>{cityLabel(item.city)}</Text></View>
+          <View style={styles.locationMeta}><Icon name="map-marker-outline" size={15} tint={color.muted} />
+            <Text style={ui.small}>{cityLabel(item.city)}{distance != null ? ' · ' + displayDistance(distance) : ''}</Text>
+          </View>
           {showCategories && <CategoryTags values={item.categories ?? [item.category]} />}
         </View>
         {showInstagram && !!item.instagram && <View style={styles.instagramMeta}><Icon name="instagram" size={15} tint="#9A2457" /><Text style={ui.small}>@{item.instagram}</Text></View>}
@@ -355,11 +382,11 @@ export function ProfileSummary({ item, showCategories = true, showInstagram = tr
   </View>;
 }
 
-export function EntityCard({ item, subtitle, onPress }: {
-  item: Profile; subtitle?: string; onPress: () => void;
+export function EntityCard({ item, subtitle, label, onPress }: {
+  item: Profile; subtitle?: string; label?: string; onPress: () => void;
 }) {
   const compact = useCompactLayout();
-  return <Pressable accessibilityRole="button" onPress={onPress}
+  return <Pressable accessibilityRole="button" accessibilityLabel={label} onPress={onPress}
     style={({ pressed }) => [styles.entity, compact && ui.compactSurface, pressed && { opacity: 0.72 }]}>
     <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
       <ProfileSummary item={item} />

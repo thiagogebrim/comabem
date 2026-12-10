@@ -1,5 +1,5 @@
-import { defaultMarketRadius, getLanguage, loadLanguagePreference, saveLanguagePreference, setLanguage, t, useLanguage, type Language } from './src/circuito-language';
-import { DefaultCityContext } from './src/circuito-preferences';
+import { defaultMarketRadius, loadLanguagePreference, saveLanguagePreference, setLanguage, t, useLanguage, type Language } from './src/circuito-language';
+import { DefaultCityContext, useDiscoveryLocationPreference, useProfileLocationPreference } from './src/circuito-preferences';
 import { PageScrollContext } from './src/discovery-covers';
 import { BookingRemovalDetails, NotificationBell, NotificationInbox, PushAlertSettings, useNotificationCount } from './src/circuito-notifications';
 import { disconnectPushAlerts, observeNotificationPush, notificationPushAvailable } from './src/rating-push';
@@ -21,7 +21,7 @@ import { scheduleOnRN } from 'react-native-worklets';
 
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 
-import { api, bostonQaEnabled, configured, errorMessage, googleLoginEnabled, guestPreview, type AccountRole, type CircuitoAccount, type Kind, type Market, type MarketDate, type NotificationTarget, type Opening, type OpeningCategory, type OrganizerBookingRemoval, type Profile, type VisitFilters } from './src/circuito-api';
+import { api, bostonQaEnabled, configured, errorMessage, guestPreview, type AccountRole, type AppNotification, type CircuitoAccount, type Kind, type Market, type MarketDate, type NotificationTarget, type Opening, type OpeningCategory, type OrganizerBookingRemoval, type Profile, type VisitFilters } from './src/circuito-api';
 import { AppleSignInButton } from './src/apple-sign-in';
 import { bostonQaCredentials, type BostonQaRole } from './src/boston-qa';
 import { AccountSafety } from './src/circuito-moderation';
@@ -30,20 +30,22 @@ import { OrganizerUpcoming, RoleDashboard, VendorUpcoming, type DashboardSection
 
 import { Explore, EntityDetail, ExistingProfileEditor, MyBusinesses, MyMarkets, ProfileEditor, ScheduleEditor, VendorAgenda, VendorConfiguration, type AgendaSelection, type ManageMarket, type RosterFilter, type RosterSection } from './src/circuito-markets';
 
-import { readDevicePoint } from './src/circuito-location';
-import { cityAtDevicePoint } from './src/locations';
+import { useDiscoveryLocation, type LocationPreference } from './src/circuito-discovery-location';
+import { cityForLocality } from './src/circuito-geocoding';
+import { loadCityCatalog } from './src/locations';
 
-import { ApplicationSent, ListingApplicationForm, OpeningEditor, ParticipationHub, type ApplicationReceipt } from './src/circuito-participation';
+import { ApplicationSent, ListingApplicationForm, OpeningEditor, ParticipationHub, type ApplicationDecisionAlert, type ApplicationReceipt } from './src/circuito-participation';
 
-import { CityField, openUrl, Panel, PhoneField, type RenderPage } from './src/circuito-ui';
+import { DiscoveryLocationField, NetworkState, openUrl, Panel, PhoneField, useResource, type RenderPage } from './src/circuito-ui';
 
-import { bostonCity, cityCountry, normalizeCircuitoPhone, type City } from './src/model';
+import { cityCountry, cityLabel, normalizeCircuitoPhone, validPoint, type City } from './src/model';
+import { clearRegistrationDraft } from './src/registration-draft';
 
 import { Button, color, Empty, ErrorText, Field, Icon, layout, SectionHeading, Sheet, styles as ui, useCompactLayout, type IconName } from './src/ui';
 
 type Tab = 'dashboard' | 'explore' | 'markets' | 'account' | 'calendar' | 'ads';
 type RosterPage = { type: 'roster'; kind: 'market'; id: string; section: RosterSection; filter?: RosterFilter };
-type PublishedProfilePage = { type: 'profilePublished'; kind: Kind; id: string };
+type ProfilePublicationPage = { type: 'profilePublication'; kind: Kind; id: string; city: City };
 type Navigation = { tab: Tab; stacks: Partial<Record<Tab, Page[]>> };
 
 type Page =
@@ -53,15 +55,15 @@ type Page =
   | RosterPage
 
   | { type: 'profile'; kind: Kind; profile?: Profile; profileId?: string }
-  | PublishedProfilePage
+  | ProfilePublicationPage
   | { type: 'vendorConfiguration'; id: string }
 
   | { type: 'schedule' | 'date'; market: Market; date?: MarketDate }
 
-  | { type: 'opening'; date: Pick<MarketDate, 'id' | 'day'>; marketId: string; marketName: string; opening?: Opening; specificDateOnly?: boolean; initialCategory?: OpeningCategory }
+  | { type: 'opening'; date: Pick<MarketDate, 'id' | 'day'>; marketId: string; marketName: string; marketCity?: City; opening?: Opening; specificDateOnly?: boolean; initialCategory?: OpeningCategory }
 
   | { type: 'participations'; marketId?: string; section: 'openings' | 'entries'; listingId?: string; listingDay?: string;
-    approvalVendorId?: string | null; initialPending?: boolean }
+    decisionAlert?: ApplicationDecisionAlert; initialPending?: boolean }
   | { type: 'listingApplication'; opening: Opening }
   | { type: 'applicationReceipt'; receipt: ApplicationReceipt }
   | { type: 'bookingRemoval'; notice: OrganizerBookingRemoval }
@@ -80,7 +82,6 @@ const languages = [
   { id: 'pt-BR', label: 'Português (Brasil)' },
   { id: 'en', label: 'English' },
 ] as const;
-const defaultCityForLanguage = (value: Language = getLanguage()) => value === 'en' ? bostonCity : undefined;
 const navBottom = 10;
 const headerMinHeight = 57;
 const headerFadeHeight = 30;
@@ -110,9 +111,9 @@ function currentPageTitle(tab: Tab, page: Page | undefined, role: AccountRole | 
     case 'profile':
       if (page.profile || page.profileId) return t('Editar perfil');
       return t(page.kind === 'market' ? 'Cadastrar feira' : 'Cadastrar expositor');
-    case 'profilePublished': return t(page.kind === 'market' ? 'Feira publicada!' : 'Perfil do expositor');
+    case 'profilePublication': return t(page.kind === 'market' ? 'Feira' : 'Perfil do expositor');
     case 'vendorConfiguration': return t('Configurar expositor');
-    case 'schedule': return t('Agenda semanal');
+    case 'schedule': return t('Agenda da feira');
     case 'date': return page.date ? t('Editar data da feira') : t('Nova data da feira');
     case 'opening': return page.opening ? t('Editar vaga') : t('Criar vaga para expositor');
     case 'participations': return page.listingId ? t('Vaga') : page.section === 'openings' || role === 'vendor' ? t('Anúncios') : t('Expositores');
@@ -131,13 +132,107 @@ function isEditingPage(page?: Page) {
     || page?.type === 'opening' || page?.type === 'listingApplication';
 }
 
-function initialProfilePages(): Page[] {
-  if (!configured || Platform.OS !== 'web' || typeof window === 'undefined') return [];
+function initialNavigation(): Navigation {
+  if (!configured || Platform.OS !== 'web' || typeof window === 'undefined') return { tab: 'explore', stacks: {} };
   const params = new URLSearchParams(window.location.search);
   const kind = params.get('profile');
   const id = params.get('id');
-  return (kind === 'market' || kind === 'vendor') && id && /^[0-9a-f-]{36}$/i.test(id)
-    ? [{ type: 'detail', kind, id }] : [];
+  const setup = params.get('setup');
+  const page: Page | undefined = (kind === 'market' || kind === 'vendor') && id && /^[0-9a-f-]{36}$/i.test(id)
+    ? { type: 'detail', kind, id }
+    : setup === 'market' || setup === 'vendor' ? { type: 'profile', kind: setup } : undefined;
+  const tab = tabs.find(item => item.id === params.get('tab'))?.id ?? (page?.type === 'profile' ? 'dashboard' : 'explore');
+  return { tab, stacks: page ? { [tab]: [page] } : {} };
+}
+
+function navigationUrl(navigation: Navigation) {
+  const url = new URL(window.location.href);
+  const page = navigation.stacks[navigation.tab]?.at(-1);
+  ['profile', 'id', 'setup', 'tab'].forEach(key => url.searchParams.delete(key));
+  if (navigation.tab !== 'explore') url.searchParams.set('tab', navigation.tab);
+  if (page?.type === 'detail') {
+    url.searchParams.set('profile', page.kind);
+    url.searchParams.set('id', page.id);
+  }
+  if (page?.type === 'profile' && !page.profile && !page.profileId) url.searchParams.set('setup', page.kind);
+  return url;
+}
+
+type HistoryEntry = { session: string; index: number; previous?: number };
+type NavigationUpdate = Navigation | ((current: Navigation) => Navigation);
+
+function useAppNavigation(scope?: string) {
+  const [navigation, setState] = useState(initialNavigation);
+  const current = useRef(navigation);
+  const entry = useRef<HistoryEntry | undefined>(undefined);
+  const nextIndex = useRef(0);
+  const scoped = useRef(scope);
+  const routes = useRef(new Map<number, { navigation: Navigation; scope?: string }>());
+  const web = Platform.OS === 'web' && typeof window !== 'undefined';
+
+  const setNavigation = useCallback((update: NavigationUpdate, mode: 'replace' | 'push' = 'replace') => {
+    const next = typeof update === 'function' ? update(current.current) : update;
+    if (next === current.current) return;
+    current.current = next;
+    if (web && entry.current) {
+      const previous = entry.current;
+      const state = mode === 'push'
+        ? { session: previous.session, index: ++nextIndex.current, previous: previous.index } : previous;
+      routes.current.set(state.index, { navigation: next, scope: scoped.current });
+      if (routes.current.size > 100) {
+        const oldest = routes.current.keys().next().value;
+        if (oldest !== undefined) routes.current.delete(oldest);
+      }
+      entry.current = state;
+      window.history[mode === 'push' ? 'pushState' : 'replaceState']({ comabem: state }, '', navigationUrl(next));
+    }
+    setState(next);
+  }, [web]);
+
+  useLayoutEffect(() => {
+    scoped.current = scope;
+    if (!web) return;
+    entry.current ??= { session: Math.random().toString(36).slice(2), index: 0 };
+    routes.current.set(entry.current.index, { navigation: current.current, scope });
+    window.history.replaceState({ comabem: entry.current }, '', navigationUrl(current.current));
+
+    function restore(event: PopStateEvent) {
+      const target: HistoryEntry | undefined = event.state?.comabem;
+      const currentEntry = entry.current;
+      if (!currentEntry) return;
+      const saved = target?.session === currentEntry.session ? routes.current.get(target.index) : undefined;
+      if (target && saved && saved.scope === scoped.current) {
+        current.current = saved.navigation;
+        entry.current = target;
+      } else {
+        current.current = initialNavigation();
+        entry.current = { session: currentEntry.session, index: ++nextIndex.current };
+        routes.current.set(nextIndex.current, { navigation: current.current, scope: scoped.current });
+        window.history.replaceState({ comabem: entry.current }, '', navigationUrl(current.current));
+      }
+      setState(current.current);
+    }
+    window.addEventListener('popstate', restore);
+    return () => window.removeEventListener('popstate', restore);
+  }, [scope, web]);
+
+  const back = useCallback(() => {
+    const { tab, stacks } = current.current;
+    const stack = stacks[tab];
+    if (!stack?.length) return;
+    const pages = stack.slice(0, -1);
+    const previous = entry.current?.previous;
+    const saved = previous === undefined ? undefined : routes.current.get(previous);
+    const previousPages = saved?.navigation.stacks[tab] ?? [];
+    if (web && saved && saved.scope === scoped.current && saved.navigation.tab === tab
+      && previousPages.length === pages.length && pages.every((page, index) => previousPages[index] === page)) {
+      window.history.back();
+      return;
+    }
+    setNavigation({ tab, stacks: { ...stacks, [tab]: pages } });
+  }, [setNavigation, web]);
+
+  return { navigation, setNavigation, back };
 }
 
 function AccountVersion() {
@@ -169,7 +264,6 @@ function ComaBem() {
   const [hasLanguagePreference, setHasLanguagePreference] = useState<boolean>();
   const [savingLanguage, setSavingLanguage] = useState<Language>();
 
-  const [navigation, setNavigation] = useState<Navigation>(() => ({ tab: 'explore', stacks: { explore: initialProfilePages() } }));
   const [marketDates, setMarketDates] = useState<Record<string, { id?: string; day?: string }>>({});
   const [agendaSelection, setAgendaSelection] = useState<AgendaSelection>({ status: 'roster' });
   const [dashboardSection, setDashboardSection] = useState<DashboardSection>('profiles');
@@ -177,6 +271,8 @@ function ComaBem() {
   const [modal, setModal] = useState<'login' | 'delete' | 'role'>();
 
   const [role, setRole] = useState<AccountRole | null>();
+  const historyScope = account ? account.id + '/' + (role ?? '') : undefined;
+  const { navigation, setNavigation, back } = useAppNavigation(historyScope);
 
   const [roleError, setRoleError] = useState('');
 
@@ -184,14 +280,6 @@ function ComaBem() {
 
   const [defaultCity, setDefaultCity] = useState<City>();
   const [filters, setFilters] = useState<VisitFilters>(() => ({ radius: defaultMarketRadius() }));
-
-  const [locating, setLocating] = useState(false);
-
-  const [locationError, setLocationError] = useState('');
-
-  const locationStarted = useRef(false);
-
-  const locationRequest = useRef(0);
 
   const [revision, setRevision] = useState(0);
 
@@ -216,11 +304,11 @@ function ComaBem() {
   const page = stack.at(-1);
   const editingProfile = page?.type === 'profile';
   const applyingToListing = page?.type === 'listingApplication';
-  const celebratingPublication = page?.type === 'profilePublished';
+  const showingPublication = page?.type === 'profilePublication';
 
   const needsRole = !!account && !role;
   const showHeader = configured && ready && !needsRole;
-  const showNavigation = showHeader && !isEditingPage(page) && !celebratingPublication;
+  const showNavigation = showHeader && !isEditingPage(page) && !showingPublication;
   const [androidKeyboardVisible, setAndroidKeyboardVisible] = useState(false);
   useEffect(() => {
     if (Platform.OS !== 'android') return;
@@ -232,53 +320,19 @@ function ComaBem() {
   const notificationScope = showHeader && hasDashboard && account ? `${account.id}/${role}` : undefined;
   const notifications = useNotificationCount(notificationScope, revision);
 
-  const exploreVisible = configured && ready && !needsRole && tab === 'explore' && !page;
-
-  const locate = useCallback(async () => {
-
-    locationStarted.current = true;
-
-    const request = ++locationRequest.current;
-
-    setLocationError('');
-
-    setLocating(true);
-
-    try {
-
-      const point = await readDevicePoint();
-
-      if (request === locationRequest.current) setFilters(current => ({ ...current, city: cityAtDevicePoint(point), point }));
-
-    } catch (failure) {
-
-      if (request === locationRequest.current) setLocationError(failure instanceof Error ? failure.message : t('Escolha uma cidade para encontrar feiras.'));
-
-    } finally {
-
-      if (request === locationRequest.current) setLocating(false);
-
-    }
-
-  }, []);
-
-  useEffect(() => {
-
-    if (exploreVisible && role !== 'vendor' && !filters.city && !locationStarted.current) void locate();
-
-  }, [exploreVisible, role, locate, filters.city]);
-
-  function chooseCity(city?: City) {
-
-    ++locationRequest.current;
-
-    setLocating(false);
-
-    setLocationError('');
-
-    setFilters(current => ({ ...current, city, point: undefined }));
-
-  }
+  const profileLocation = useProfileLocationPreference(account?.id);
+  const preferredLocation = profileLocation.preference;
+  const locationKey = JSON.stringify([account?.id, preferredLocation?.mode,
+    preferredLocation?.mode === 'gps' ? preferredLocation.point : preferredLocation?.mode === 'manual' ? defaultCity : undefined]);
+  const discoveryPreference = useDiscoveryLocationPreference(account?.id);
+  const locationReady = profileLocation.ready && discoveryPreference.ready;
+  const discoveryActive = showHeader && !page && !modal && (tab === 'explore' || (tab === 'ads' && role === 'vendor'));
+  const discovery = useDiscoveryLocation(locationReady && discoveryActive, defaultCity, {
+    preference: discoveryPreference.preference ?? preferredLocation, selectionKey: locationKey, remember: discoveryPreference.remember,
+  });
+  const location = { ...discovery, waitingForLocation: discovery.waitingForLocation || (discoveryActive && !locationReady) };
+  const marketFilters = useMemo(() => ({ ...filters, city: location.city, point: location.point }),
+    [filters, location.city, location.point]);
 
   useEffect(() => {
     let active = true;
@@ -286,7 +340,7 @@ function ComaBem() {
       if (!active) return;
       if (saved) {
         setLanguage(saved);
-        setFilters(current => ({ ...current, city: defaultCityForLanguage(saved), radius: defaultMarketRadius(saved) }));
+        setFilters(current => ({ ...current, radius: defaultMarketRadius(saved) }));
       }
       setHasLanguagePreference(saved !== null);
     });
@@ -298,8 +352,7 @@ function ComaBem() {
     setSavingLanguage(next);
     const saved = await saveLanguagePreference(next).then(() => true, () => false);
     setLanguage(next);
-    if (next === 'en') chooseCity(bostonCity);
-    if (next !== language) setFilters(current => ({ ...current, radius: defaultMarketRadius(next) }));
+    if (!hasLanguagePreference) setFilters(current => ({ ...current, radius: defaultMarketRadius(next) }));
     setHasLanguagePreference(true);
     setNotice(saved ? '' : t('Não foi possível salvar o idioma neste dispositivo.'));
     setSavingLanguage(undefined);
@@ -309,7 +362,7 @@ function ComaBem() {
     setLoginError(message);
     setNavigation({ tab: 'account', stacks: {} });
     setModal('login');
-  }, []);
+  }, [setNavigation]);
 
   const handleAccount = useCallback((current: CircuitoAccount | null) => {
 
@@ -323,10 +376,7 @@ function ComaBem() {
       setAgendaSelection({ status: 'roster' });
       setDashboardSection('profiles');
       setDefaultCity(undefined);
-      ++locationRequest.current;
-      setLocating(false);
-      setLocationError('');
-      setFilters({ radius: defaultMarketRadius(), city: defaultCityForLanguage() });
+      setFilters({ radius: defaultMarketRadius() });
 
       setRoleError('');
 
@@ -342,7 +392,7 @@ function ComaBem() {
     const message = api.consumeOAuthError();
     if (message && !current) showLoginError(t(message));
 
-  }, [showLoginError]);
+  }, [setNavigation, showLoginError]);
 
   useEffect(() => {
     if (!hasLanguagePreference) return;
@@ -366,17 +416,12 @@ function ComaBem() {
       const activeRole = value.name && value.phone ? value.role : null;
       setRole(activeRole);
       setDefaultCity(value.city ?? value.vendor_city ?? undefined);
-      if (value.city) chooseCity(value.city);
-      else if (activeRole === 'vendor' && value.vendor_city) {
-        const city = value.vendor_city;
-        setFilters(current => current.city || current.point ? current : { ...current, city });
-      } else if (activeRole === 'vendor' && value.vendor_city === undefined) {
+      if (!value.city && activeRole === 'vendor' && value.vendor_city === undefined) {
         // Older servers supply only the saved city in the account response.
         void api.mine(controller.signal).then(profiles => {
           if (!controller.signal.aborted && profiles.vendors[0]) {
             const city = profiles.vendors[0].city;
             setDefaultCity(current => current ?? city);
-            setFilters(current => current.city || current.point ? current : { ...current, city });
           }
         }).catch(() => {});
       }
@@ -404,17 +449,17 @@ function ComaBem() {
 
     return () => controller.abort();
 
-  }, [signedInId, roleAttempt]);
+  }, [setNavigation, signedInId, roleAttempt]);
 
-  const setStack = useCallback((update: (pages: Page[]) => Page[]) => {
-    setNavigation(current => ({
-      ...current,
-      stacks: { ...current.stacks, [current.tab]: update(current.stacks[current.tab] ?? []) },
-    }));
-  }, []);
-  const back = useCallback(() => setStack(values => values.slice(0, -1)), [setStack]);
+  const setStack = useCallback((update: (pages: Page[]) => Page[], mode: 'replace' | 'push' = 'replace') => {
+    setNavigation(current => {
+      const pages = current.stacks[current.tab] ?? [];
+      const next = update(pages);
+      return next === pages ? current : { ...current, stacks: { ...current.stacks, [current.tab]: next } };
+    }, mode);
+  }, [setNavigation]);
   const scrollToTop = useCallback(() => activeScrollReset.current?.(), []);
-  const finishProfilePublication = useCallback((publication: PublishedProfilePage) => {
+  const finishProfilePublication = useCallback((publication: ProfilePublicationPage) => {
     const { id, kind } = publication;
     const destination: Page = kind === 'market'
       ? { type: 'roster', kind, id, section: 'overview' }
@@ -427,13 +472,13 @@ function ComaBem() {
     if (!stack.length || editingProfile || applyingToListing) return;
 
     const listener = BackHandler.addEventListener('hardwareBackPress', () => {
-      if (!celebratingPublication) back();
+      if (!showingPublication) back();
       return true;
     });
 
     return () => listener.remove();
 
-  }, [back, stack.length, editingProfile, applyingToListing, celebratingPublication]);
+  }, [back, stack.length, editingProfile, applyingToListing, showingPublication]);
 
   const push = useCallback((next: Page) => {
     setNotice('');
@@ -444,7 +489,7 @@ function ComaBem() {
         if (previous >= 0) return pages.slice(0, previous + 1);
       }
       return [...pages, next];
-    });
+    }, 'push');
   }, [setStack]);
 
   const pushAlertRole = role === 'vendor' || role === 'admin' ? role : undefined;
@@ -457,11 +502,15 @@ function ComaBem() {
 
   const openNotificationTarget = useCallback((item: NotificationTarget) => {
     refreshNotifications();
-    if (item.kind === 'application_received' || item.kind === 'application_rejected') {
-      push({ type: 'participations', marketId: item.market_id, section: 'entries', listingId: item.listing_id });
-    } else if (item.kind === 'application_approved') {
+    if (item.kind === 'application_received') {
       push({ type: 'participations', marketId: item.market_id, section: 'entries', listingId: item.listing_id,
-        approvalVendorId: item.vendor_id ?? null });
+        decisionAlert: item.application_dates?.length
+          ? { status: 'pending', vendorId: item.vendor_id, dates: item.application_dates }
+          : undefined });
+    } else if (item.kind === 'application_approved' || item.kind === 'application_rejected') {
+      push({ type: 'participations', marketId: item.market_id, section: 'entries', listingId: item.listing_id,
+        decisionAlert: { status: item.kind === 'application_approved' ? 'confirmed' : 'declined',
+          vendorId: item.vendor_id, dates: item.application_dates ?? undefined } });
     } else if (item.kind === 'vendor_rating') {
       push({ type: 'detail', kind: 'vendor', id: item.vendor_id, initialTab: 'reviews' });
     } else if (item.kind === 'market_date_canceled') {
@@ -474,6 +523,12 @@ function ComaBem() {
       push({ type: 'detail', kind: 'market', id: item.market_id });
     }
   }, [push, refreshNotifications, showRoster]);
+
+  const openInboxNotification = useCallback((item: AppNotification) => {
+    openNotificationTarget(item);
+    if (!item.read) void api.readNotification(item.id).then(refreshNotifications).catch(() => {});
+  }, [openNotificationTarget, refreshNotifications]);
+
   useEffect(() => {
     if (!pushAlertRecipient || !pushAlertRole) return;
     let active = true;
@@ -510,26 +565,14 @@ function ComaBem() {
   }
 
   const manageMarket: ManageMarket = (action, market, date, specificDateOnly, initialCategory) => {
-    if (action === 'opening' && date) push({ type: 'opening', date, marketId: market.id, marketName: market.name, specificDateOnly, initialCategory });
+    if (action === 'opening' && date) push({ type: 'opening', date, marketId: market.id, marketName: market.name, marketCity: market.city, specificDateOnly, initialCategory });
     else if (action !== 'opening') push({ type: action, market, date });
   };
 
-  useEffect(() => {
-    if (!ready || !configured || Platform.OS !== 'web' || typeof window === 'undefined') return;
-    const params = new URLSearchParams(window.location.search);
-    const kind = params.get('profile');
-    const id = params.get('id');
-    if ((kind === 'market' || kind === 'vendor') && id && /^[0-9a-f-]{36}$/i.test(id)) {
-      const url = new URL(window.location.href);
-      url.searchParams.delete('profile');
-      url.searchParams.delete('id');
-      window.history.replaceState(null, '', url.pathname + url.search + url.hash);
-    }
-  }, [ready]);
-
   function changeTab(next: Tab) {
     setNotice('');
-    setNavigation(current => ({ tab: next, stacks: { ...current.stacks, [next]: [] } }));
+    setNavigation(current => current.tab === next && !current.stacks[next]?.length
+      ? current : { tab: next, stacks: { ...current.stacks, [next]: [] } }, 'push');
   }
 
   function openBooking(marketId: string, listingId: string, listingDay: string) {
@@ -543,9 +586,8 @@ function ComaBem() {
   function login() { setLoginError(''); setModal('login'); }
   function switchRole() { setModal('role'); }
 
-  function roleSelected(value: AccountRole, city?: City, vendorCity?: City) {
+  function roleSelected(value: AccountRole, city?: City, vendorCity?: City, firstSetup = false) {
     setDefaultCity(city ?? vendorCity);
-    chooseCity(city ?? vendorCity ?? defaultCityForLanguage());
 
     setRole(value);
     setMarketDates({});
@@ -554,7 +596,10 @@ function ComaBem() {
 
     setModal(undefined);
     setNotice('');
-    setNavigation({ tab: homeTab[value], stacks: {} });
+    const target = homeTab[value];
+    const registration: Page[] = firstSetup && value !== 'consumer'
+      ? [{ type: 'profile', kind: value === 'admin' ? 'market' : 'vendor' }] : [];
+    setNavigation({ tab: target, stacks: registration.length ? { [target]: registration } : {} });
 
     changed();
 
@@ -576,11 +621,12 @@ function ComaBem() {
       bottomClearance={showHeader && !isEditingPage(page) ? navHeight + navBottom + 16 : 0}>{body}</PageViewport>;
 
     function participations(marketId?: string, section?: 'openings' | 'entries', listingId?: string, listingDay?: string,
-      approvalVendorId?: string | null, initialPending?: boolean) {
+      decisionAlert?: ApplicationDecisionAlert, initialPending?: boolean) {
       return account ? <ParticipationHub key={(listingId ?? marketId ?? 'all') + '/' + (section ?? 'entries')}
         marketId={marketId} initialSection={section} vendorMode={role === 'vendor'}
+        discoveryLocation={role === 'vendor' && !marketId && !listingId ? location : undefined} discoveryRadius={filters.radius}
         openMarket={id => open('market', id)} openVendor={id => open('vendor', id)} listingId={listingId} listingDay={listingDay}
-        approvalVendorId={approvalVendorId} initialPending={initialPending}
+        decisionAlert={decisionAlert} initialPending={initialPending}
         revision={revision} onChange={changed} renderPage={renderPage} addVendor={() => push({ type: 'profile', kind: 'vendor' })}
         applyOpening={opening => push({ type: 'listingApplication', opening })}
         editOpening={opening => push({ type: 'opening', date: { id: opening.occurrence_id, day: opening.day },
@@ -597,7 +643,9 @@ function ComaBem() {
       <ErrorText>{roleError}</ErrorText>
       <Button variant="secondary" onPress={() => { setRoleError(''); setRoleAttempt(value => value + 1); }}>{t('Tentar novamente')}</Button>
       {account && <Button variant="danger" icon="delete-outline" onPress={() => setModal('delete')}>{t('Excluir minha conta')}</Button>}
-    </> : role === null ? <RolePicker signupLanguage={language} savedLanguage={account?.language} selected={roleSelected} /> : <ActivityIndicator color={color.green} />);
+    </> : role === null ? <RolePicker signupLanguage={language} savedLanguage={account?.language}
+      scrollToTop={scrollToTop} selected={(value, city, vendorCity) => roleSelected(value, city, vendorCity, true)}
+      preference={preferredLocation} rememberLocation={profileLocation.remember} /> : <ActivityIndicator color={color.green} />);
 
     if (page?.type === 'detail' || page?.type === 'roster') return <EntityDetail key={page.type + page.kind + page.id} renderPage={renderPage}
       kind={page.kind} id={page.id} signedIn={!!account} vendorMode={role === 'vendor'} adminMode={role === 'admin'}
@@ -626,28 +674,31 @@ function ComaBem() {
       manage={manageMarket} changed={changed} />;
 
     if (page?.type === 'profile') {
+      if (!account) return renderPage(gated(t('Cadastro'), t('Entre para continuar o cadastro.')));
+      if (role !== (page.kind === 'market' ? 'admin' : 'vendor')) return renderPage(<>
+        <Empty title={t('Cadastro')} body={t('Troque para o perfil apropriado para continuar o cadastro.')} />
+        <Button onPress={switchRole}>{t('Trocar de perfil')}</Button>
+      </>);
       const editorProps = {
         cancel: back, scrollToTop, renderPage,
         done: (id: string, city: City) => {
           changed();
-          if (page.kind === 'vendor' && !defaultCity) {
-            setDefaultCity(city);
-            setFilters(current => current.city || current.point ? current : { ...current, city });
-          }
+          if (page.kind === 'vendor' && !defaultCity) setDefaultCity(city);
           if (page.profile || page.profileId) { back(); setNotice(t('Cadastro atualizado.')); }
           else {
             setNotice('');
             setStack(values => values.at(-1) === page
-              ? [...values.slice(0, -1), { type: 'profilePublished', kind: page.kind, id }]
+              ? [...values.slice(0, -1), { type: 'profilePublication', kind: page.kind, id, city }]
               : values);
           }
         },
       };
       return page.profileId ? <ExistingProfileEditor {...editorProps} id={page.profileId} kind={page.kind} /> :
-        <ProfileEditor {...editorProps} initial={page.profile} kind={page.kind} />;
+        <ProfileEditor {...editorProps} initial={page.profile} kind={page.kind}
+          draftKey={Platform.OS === 'web' && !page.profile ? account.id + '/' + page.kind : undefined} />;
     }
 
-    if (page?.type === 'profilePublished') return <ProfilePublishedScreen publication={page} onComplete={finishProfilePublication} />;
+    if (page?.type === 'profilePublication') return <ProfilePublicationScreen publication={page} onComplete={finishProfilePublication} />;
     if (page?.type === 'vendorConfiguration' && role === 'vendor') return renderPage(
       <VendorConfiguration key={page.id} id={page.id} revision={revision}
         view={() => open('vendor', page.id)}
@@ -655,19 +706,19 @@ function ComaBem() {
         edit={() => push({ type: 'profile', kind: 'vendor', profileId: page.id })} />);
 
     if (page?.type === 'schedule' || page?.type === 'date') return renderPage(
-      <ScheduleEditor market={page.market} date={page.date} repeating={page.type === 'schedule'}
+      <ScheduleEditor market={page.market} date={page.date} configureSchedule={page.type === 'schedule'}
         cancel={back} done={() => saved(t('Agenda salva.'))} />);
     if (page?.type === 'opening') return renderPage(<OpeningEditor date={page.date} marketId={page.marketId}
-      marketName={page.marketName} existing={page.opening} specificDateOnly={page.specificDateOnly} initialCategory={page.initialCategory}
+      marketName={page.marketName} marketCity={page.marketCity} existing={page.opening} specificDateOnly={page.specificDateOnly} initialCategory={page.initialCategory}
       cancel={back} done={() => saved(t('Vaga salva.'))} />);
     if (page?.type === 'notifications' && notificationScope) return <NotificationInbox key={notificationScope}
-      onOpen={openNotificationTarget} onClear={refreshNotifications} refreshRevision={notifications.refreshRevision}
+      onOpen={openInboxNotification} onClear={refreshNotifications} refreshRevision={notifications.refreshRevision}
       renderPage={renderPage} scrollToTop={scrollToTop} />;
     if (page?.type === 'bookingRemoval' && account && role === 'vendor') return renderPage(
       <BookingRemovalDetails notice={page.notice} />);
     if (page?.type === 'pushAlerts' && pushAlertRecipient && pushAlertRole) return renderPage(
       <PushAlertSettings key={`${pushAlertRecipient}/${pushAlertRole}`} recipient={pushAlertRecipient} role={pushAlertRole} language={language} />);
-    if (page?.type === 'participations') return participations(page.marketId, page.section, page.listingId, page.listingDay, page.approvalVendorId, page.initialPending);
+    if (page?.type === 'participations') return participations(page.marketId, page.section, page.listingId, page.listingDay, page.decisionAlert, page.initialPending);
     if (page?.type === 'listingApplication') return <ListingApplicationForm opening={page.opening} renderPage={renderPage}
       cancel={back} done={receipt => {
         changed();
@@ -738,11 +789,10 @@ function ComaBem() {
       add={() => push({ type: 'profile', kind: 'vendor' })}
       listing={openBooking} />);
 
-    return renderPage(<Explore open={open} filters={filters}
-      change={setFilters} chooseCity={chooseCity} locate={locate} locating={locating} locationError={t(locationError)} revision={revision} />);
+    return <Explore renderPage={renderPage} open={open} filters={marketFilters} location={location} change={setFilters} revision={revision} />;
   }
 
-  return <DefaultCityContext.Provider value={defaultCity ?? defaultCityForLanguage(language)}><SafeAreaView style={styles.safe}>
+  return <DefaultCityContext.Provider value={defaultCity}><SafeAreaView style={styles.safe}>
     <View style={styles.flex}>
 
       <BlurTargetView ref={navBackdrop} style={styles.flex}>
@@ -776,13 +826,16 @@ function ComaBem() {
 
     {modal === 'role' && <Sheet title={t('Trocar de perfil')} onClose={() => setModal(undefined)}>
 
-      <RolePicker current={role ?? undefined} selected={roleSelected}
-        cityChanged={city => { setDefaultCity(city); chooseCity(city ?? defaultCityForLanguage()); }} />
+      <RolePicker current={role ?? undefined} selected={roleSelected} cityChanged={setDefaultCity}
+        preference={preferredLocation} rememberLocation={profileLocation.remember} />
 
     </Sheet>}
 
     {modal === 'delete' && <DeleteAccount close={() => setModal(undefined)} deleted={() => {
-
+      if (Platform.OS === 'web' && account) {
+        clearRegistrationDraft(account.id + '/market');
+        clearRegistrationDraft(account.id + '/vendor');
+      }
       setModal(undefined); setNavigation({ tab: 'explore', stacks: {} }); setNotice(t('Conta excluída.'));
 
     }} />}
@@ -809,6 +862,7 @@ function PageViewport({ children, compact, showHeader, title, backAction, notifi
   const scroll = useRef<ComponentRef<typeof ScrollView>>(null);
   const backdrop = useRef<ComponentRef<typeof View>>(null);
   const [headerHeight, setHeaderHeight] = useState(headerMinHeight);
+  const [floatingHeight, setFloatingHeight] = useState(0);
   const scrollOffset = useSharedValue(0);
   const viewportHeight = useSharedValue(0);
   const pageScroll = useMemo(() => ({ offset: scrollOffset, height: viewportHeight }), [scrollOffset, viewportHeight]);
@@ -895,14 +949,14 @@ function PageViewport({ children, compact, showHeader, title, backAction, notifi
           contentContainerStyle={[styles.content, {
             paddingTop: profileHero ? 0 : headerOffset + (profileDetail ? 0 : 10),
             paddingHorizontal: profileDetail ? 0 : pagePadding,
-          }, !!profileHero && styles.profileContent, bottomClearance > 0 && { paddingBottom: bottomClearance + (floatingAction ? 56 : 0) }]}>
+          }, !!profileHero && styles.profileContent, bottomClearance > 0 && { paddingBottom: bottomClearance + (floatingAction ? Math.max(56, floatingHeight + 8) : 0) }]}>
           {profileHero ? <View style={{ paddingTop: headerOffset }} testID="profile-hero">{profileHero}</View> : null}
           {profileHero ? <View style={styles.profileForeground} testID="profile-details">{noticeText}{children}</View> :
             <>{summary}{noticeText}{children}</>}
         </MapScrollView>
       </PageScrollContext.Provider>
     </BlurTargetView>
-    {floatingAction && <View pointerEvents="box-none" style={{
+    {floatingAction && <View pointerEvents="box-none" onLayout={event => setFloatingHeight(event.nativeEvent.layout.height)} style={{
       position: 'absolute', bottom: bottomClearance, alignSelf: 'center', zIndex: 2,
     }}>{floatingAction}</View>}
   </View>;
@@ -1025,18 +1079,45 @@ const popperBurst = {
 };
 const popperEasing = cubicBezier(0.23, 1, 0.32, 1);
 
-function ProfilePublishedScreen({ publication, onComplete }: {
-  publication: PublishedProfilePage; onComplete: (publication: PublishedProfilePage) => void;
+function ProfilePublicationScreen({ publication, onComplete }: {
+  publication: ProfilePublicationPage; onComplete: (publication: ProfilePublicationPage) => void;
 }) {
-  const market = publication.kind === 'market';
+  const { kind, id, city } = publication;
+  const market = kind === 'market';
   const reducedMotion = useReducedMotion();
+  const loadProfile = useCallback((signal: AbortSignal) =>
+    market ? api.marketPage(id, signal, true) : api.vendorPage(id, signal), [id, market]);
+  const { value: profile, loading, reload } = useResource<Profile | null>(loadProfile);
+  const published = profile?.published === true;
+
   useEffect(() => {
+    if (!published) return;
     const timeout = setTimeout(() => onComplete(publication), publicationCelebrationDuration);
     return () => clearTimeout(timeout);
-  }, [publication, onComplete]);
+  }, [published, publication, onComplete]);
+
+  let title: string;
+  let status: string | undefined;
+  if (loading) {
+    title = t(market ? 'Publicando sua feira…' : 'Publicando seu perfil de expositor…');
+  } else if (published) {
+    title = t(market ? 'Parabéns! Sua feira foi publicada.' : 'Parabéns! Seu perfil de expositor foi publicado.');
+    status = t(market ? 'Abrindo Gerenciar feira…' : 'Abrindo seu perfil de expositor…');
+  } else if (!profile) {
+    title = t('Cadastro salvo.');
+    status = t('Não foi possível confirmar o status da publicação.');
+  } else if (profile.review_ticket) {
+    title = t('Em análise');
+    status = t('A moderação analisa o conteúdo e as fotos antes de publicar.');
+  } else if (profile.review_rejected) {
+    title = t('Ajustes necessários');
+    status = t('Edite o cadastro para enviar o conteúdo para uma nova análise.');
+  } else {
+    title = t('Rascunho salvo.');
+  }
 
   return <ScrollView style={styles.flex} contentContainerStyle={styles.celebration}>
-    <View aria-hidden style={styles.celebrationArt}>
+    {published && <View aria-hidden style={styles.celebrationArt}>
       {[false, true].map(mirrored => <View key={String(mirrored)} style={mirrored && styles.mirroredPopper}>
         <Animated.View style={!reducedMotion ? {
           animationName: popperBurst, animationDuration: 1500, animationDelay: mirrored ? 180 : 0,
@@ -1045,12 +1126,17 @@ function ProfilePublishedScreen({ publication, onComplete }: {
           <Icon name="party-popper" size={48} tint={mirrored ? color.green : color.orange} />
         </Animated.View>
       </View>)}
-    </View>
-    <Text accessibilityRole="header" accessibilityLiveRegion="polite" style={styles.celebrationTitle}>
-      {t(market ? 'Parabéns! Sua feira foi publicada.' : 'Parabéns! Seu perfil de expositor foi publicado.')}
+    </View>}
+    <Text accessibilityRole="header" accessibilityLiveRegion="polite" aria-live="polite" style={styles.celebrationTitle}>
+      {title}
     </Text>
-    <Text style={styles.celebrationStatus}>{t(market ? 'Abrindo Gerenciar feira…' : 'Abrindo seu perfil de expositor…')}</Text>
-    {!reducedMotion && <ActivityIndicator aria-hidden color={color.green} />}
+    <Text style={styles.celebrationStatus}>{cityLabel(city)}</Text>
+    {status && <Text style={styles.celebrationStatus}>{status}</Text>}
+    {(loading || (published && !reducedMotion)) && <ActivityIndicator aria-hidden color={color.green} />}
+    {!loading && !profile && <Button variant="secondary" onPress={reload}>{t('Tentar novamente')}</Button>}
+    {!published && <Button onPress={() => onComplete(publication)}>
+      {t(market ? 'Gerenciar feira' : 'Ver perfil do expositor')}
+    </Button>}
   </ScrollView>;
 }
 
@@ -1064,12 +1150,31 @@ function SplashScreen({ loadingPreference = false }: { loadingPreference?: boole
   </View>;
 }
 
-function RolePicker({ current, signupLanguage, savedLanguage, selected, cityChanged }: {
+function RolePicker({ current, signupLanguage, savedLanguage, selected, cityChanged, preference, rememberLocation, scrollToTop }: {
   current?: AccountRole; signupLanguage?: Language; savedLanguage?: Language;
   selected: (role: AccountRole, city?: City, vendorCity?: City) => void; cityChanged?: (city?: City) => void;
+  preference?: LocationPreference; rememberLocation: (value: LocationPreference) => void; scrollToTop?: () => void;
 }) {
 
-  const [city, setCity] = useState<City | undefined>(() => defaultCityForLanguage());
+  const [accountCity, setAccountCity] = useState<City>();
+  const [step, setStep] = useState<'details' | 'role'>('details');
+  // The profile picker requests GPS only from its location button.
+  const location = useDiscoveryLocation(false, accountCity, { preference });
+  const { point, localityName, locationUpdated } = location;
+  // The account city remains available when a device location is unavailable.
+  const loadGpsCity = useCallback(async () => {
+    if (!point || !localityName) return;
+    await loadCityCatalog(validPoint(point, 'BR') ? 'BR' : 'US');
+    return cityForLocality(localityName, point);
+  }, [localityName, point]);
+  const gpsCity = useResource(loadGpsCity, 0, !current && !!point && !location.city && !!localityName);
+  const city = current && point ? accountCity : location.city ?? gpsCity.value;
+  useEffect(() => {
+    if (locationUpdated && point) rememberLocation({ mode: 'gps', point, localityName });
+  }, [point, localityName, locationUpdated, rememberLocation]);
+  const language = useLanguage();
+  const phoneCity = city ?? location.city;
+  const phoneCountry = phoneCity ? cityCountry(phoneCity) : language === 'en' ? 'US' : 'BR';
   const [name, setName] = useState('');
 
   const [phone, setPhone] = useState('');
@@ -1080,7 +1185,7 @@ function RolePicker({ current, signupLanguage, savedLanguage, selected, cityChan
 
     api.accountProfile(controller.signal).then(profile => {
 
-      if (!controller.signal.aborted) { setName(profile.name ?? ''); setPhone(profile.phone ?? ''); setCity(profile.city ?? defaultCityForLanguage()); }
+      if (!controller.signal.aborted) { setName(value => value || profile.name || ''); setPhone(value => value || profile.phone || ''); setAccountCity(profile.city ?? undefined); }
 
     }).catch(() => {});
 
@@ -1096,26 +1201,46 @@ function RolePicker({ current, signupLanguage, savedLanguage, selected, cityChan
 
   async function changeDefaultCity(next?: City) {
     if (savingCity || pending) return;
-    setCity(next);
+    location.chooseCity(next);
     setCitySaved(false);
     if (!current) return;
     setSavingCity(true);
     setError('');
     try {
       await api.saveDefaultCity(next);
+      rememberLocation({ mode: 'manual' });
+      setAccountCity(next);
       cityChanged?.(next);
       setCitySaved(true);
     } catch (failure) { setError(errorMessage(failure)); }
     finally { setSavingCity(false); }
   }
 
+  function detailsError() {
+    if (name.trim().length < 2 || !normalizeCircuitoPhone(phone, phoneCountry)) {
+      return t('Informe seu nome e um telefone válido com código de área.');
+    }
+    return !current && !city ? t('Escolha sua cidade para continuar.') : '';
+  }
+
+  function changeStep(next: 'details' | 'role') {
+    if (pending) return;
+    const issue = next === 'role' ? detailsError() : '';
+    setError(issue);
+    if (issue) return;
+    Keyboard.dismiss();
+    setStep(next);
+    scrollToTop?.();
+  }
+
   async function choose(role: AccountRole) {
 
     if (pending || savingCity) return;
 
-    const normalized = normalizeCircuitoPhone(phone, cityCountry(city));
+    const normalized = normalizeCircuitoPhone(phone, phoneCountry);
 
-    if (name.trim().length < 2 || !normalized) return setError(t('Informe seu nome e um telefone válido com código de área.'));
+    const issue = detailsError();
+    if (issue || !normalized) return setError(issue);
 
     setPending(role);
 
@@ -1124,6 +1249,7 @@ function RolePicker({ current, signupLanguage, savedLanguage, selected, cityChan
     try {
       if (signupLanguage && signupLanguage !== savedLanguage) await api.saveAccountLanguage(signupLanguage);
       const profile = await api.saveAccountProfile(role, name.trim(), normalized, city);
+      if (!current && !point) rememberLocation({ mode: 'manual' });
       selected(role, city, profile.vendor_city ?? undefined);
     }
 
@@ -1137,20 +1263,34 @@ function RolePicker({ current, signupLanguage, savedLanguage, selected, cityChan
 
     {!current && <View style={styles.authHero}>
       <View style={styles.authLogoWrap}><Image source={require('./assets/comabem-artwork.png')} resizeMode="contain" accessibilityLabel="ComaBem" style={styles.authLogo} /></View>
-      <Text accessibilityRole="header" style={[ui.heading, { textAlign: 'center' }]}>{t('Como você quer usar o ComaBem?')}</Text>
-      <Text style={[ui.body, { textAlign: 'center' }]}>{t('Feiras, sabores e oportunidades em um só lugar.')}</Text>
+      <Text style={ui.small}>{t('Etapa {0} de {1}', step === 'details' ? 1 : 2, 2)}</Text>
+      <Text accessibilityRole="header" style={[ui.heading, { textAlign: 'center' }]}>
+        {t(step === 'details' ? 'Seus dados' : 'Como você quer usar o ComaBem?')}
+      </Text>
     </View>}
 
-    {!current && <Text style={ui.body}>{t('Você pode trocar de perfil em Minha conta.')}</Text>}
+    {(current || step === 'details') && <>
+      <Field label={t('Seu nome')} icon="account-outline" value={name} onChangeText={setName} />
 
-    <Field label={t('Seu nome')} icon="account-outline" value={name} onChangeText={setName} />
+      <PhoneField value={phone} country={phoneCountry} onChange={setPhone} />
+      <DiscoveryLocationField location={location} optional={!!current} disabled={!!pending || savingCity}
+        onChoose={next => void changeDefaultCity(next)} onLocate={() => {
+          setCitySaved(false);
+          setError('');
+          return location.locate();
+        }} />
+      {savingCity && <Text accessibilityLiveRegion="polite" style={ui.small}>{t('Salvando cidade...')}</Text>}
+      {citySaved && <Text accessibilityLiveRegion="polite" style={ui.small}>{t('Cidade padrão salva.')}</Text>}
 
-    <PhoneField value={phone} city={city} onChange={setPhone} />
-    <CityField city={city} optional onChange={next => void changeDefaultCity(next)} />
-    {savingCity && <Text accessibilityLiveRegion="polite" style={ui.small}>{t('Salvando cidade...')}</Text>}
-    {citySaved && <Text accessibilityLiveRegion="polite" style={ui.small}>{t('Cidade padrão salva.')}</Text>}
+      {gpsCity.error && <NetworkState {...gpsCity} retry={gpsCity.reload} />}
+      {!current && <Button disabled={location.locating || gpsCity.loading} onPress={() => changeStep('role')}>{t('Continuar')}</Button>}
+    </>}
 
-    <SectionHeading>{t('Perfil de acesso')}</SectionHeading>
+    {(current || step === 'role') && <>
+      {current ? <SectionHeading>{t('Perfil de acesso')}</SectionHeading> : <>
+        <Button variant="secondary" icon="arrow-left" disabled={!!pending} onPress={() => changeStep('details')}>{t('Voltar')}</Button>
+        <Text style={ui.body}>{t('Você pode trocar de perfil em Minha conta.')}</Text>
+    </>}
     {roles.map(item => <Panel key={item.id}>
 
       <Button icon={item.icon} variant={item.id === current ? 'primary' : 'secondary'} busy={pending === item.id}
@@ -1160,6 +1300,7 @@ function RolePicker({ current, signupLanguage, savedLanguage, selected, cityChan
       <Text style={ui.body}>{t(item.description)}</Text>
 
     </Panel>)}
+    </>}
 
     <ErrorText>{error}</ErrorText>
 
@@ -1169,7 +1310,7 @@ function RolePicker({ current, signupLanguage, savedLanguage, selected, cityChan
 
 function Login({ close, callbackError }: { close: () => void; callbackError: string }) {
   type Method = 'apple' | 'google' | 'email' | BostonQaRole;
-  const qaCredentials = bostonQaCredentials;
+  const signInMethods = useResource(api.signInMethods);
   const [pending, setPending] = useState<Method>();
   const [showEmail, setShowEmail] = useState(false);
   const [email, setEmail] = useState('');
@@ -1177,9 +1318,15 @@ function Login({ close, callbackError }: { close: () => void; callbackError: str
   const passwordInput = useRef<ComponentRef<typeof TextInput>>(null);
   const [error, setError] = useState<string>();
   const busy = !!pending;
-  const canSignInWithEmail = !!email.trim() && !!password;
+  const emailEnabled = signInMethods.value?.email ?? true;
+  const googleEnabled = signInMethods.value?.google === true;
+  const appleEnabled = Platform.OS === 'ios' && signInMethods.value?.apple === true;
+  const bostonQaOptions = bostonQaEnabled && emailEnabled ? bostonQaCredentials : undefined;
+  const hasAlternative = googleEnabled || appleEnabled || !!bostonQaOptions;
+  const emailForm = emailEnabled && (showEmail || (!!signInMethods.value && !hasAlternative));
+  const canSignInWithEmail = emailEnabled && !!email.trim() && !!password;
 
-  async function signIn(method: Method = 'google') {
+  async function signIn(method: Method) {
     if (busy || (method === 'email' && !canSignInWithEmail)) return;
     setPending(method); setError('');
     try {
@@ -1194,8 +1341,8 @@ function Login({ close, callbackError }: { close: () => void; callbackError: str
   }
 
   return <Sheet title={t('Entrar no ComaBem')} onClose={() => { if (!busy) close(); }}
-    contentKey={showEmail ? 'email' : 'options'}>
-    {showEmail ? <>
+    contentKey={emailForm ? 'email' : 'options'}>
+    {emailForm ? <>
       <Field label={t('E-mail')} icon="email-outline" keyboardType="email-address" autoComplete="username"
         autoCapitalize="none" autoCorrect={false} editable={!busy} value={email} onChangeText={setEmail}
         returnKeyType="next" submitBehavior="submit" onSubmitEditing={() => passwordInput.current?.focus()} />
@@ -1204,29 +1351,31 @@ function Login({ close, callbackError }: { close: () => void; callbackError: str
         returnKeyType="go" onSubmitEditing={() => void signIn('email')} />
       <Button busy={pending === 'email'} disabled={busy || !canSignInWithEmail}
         onPress={() => void signIn('email')}>{t('Entrar com e-mail')}</Button>
-      <Button variant="secondary" disabled={busy}
-        onPress={() => { setError(''); setShowEmail(false); }}>{t('Outras opções de login')}</Button>
+      {(hasAlternative || !signInMethods.value) && <Button variant="secondary" disabled={busy}
+        onPress={() => { setError(''); setShowEmail(false); }}>{t('Outras opções de login')}</Button>}
     </> : <>
       <View style={styles.loginBrand}>
         <Image source={require('./assets/comabem-artwork.png')} resizeMode="contain" accessibilityLabel="ComaBem" style={styles.loginLogo} />
         <Text style={ui.body}>{t('Descubra o que está acontecendo nas feiras perto de você.')}</Text>
       </View>
-      {googleLoginEnabled ? <>
-        <Text style={ui.body}>{t('Escolha como entrar ou criar sua conta.')}</Text>
-        <AppleSignInButton disabled={busy} onPress={() => void signIn('apple')} />
-        <Button variant="secondary" icon="google" busy={pending === 'google'} disabled={busy} onPress={() => void signIn()}>{t('Continuar com Google')}</Button>
-      </> : <Text style={ui.body}>{t('Entre com Google na versão web do ComaBem.')}</Text>}
-      <Button variant="secondary" icon="email-outline" disabled={busy}
-        onPress={() => { setError(''); setShowEmail(true); }}>{t('Usar e-mail e senha')}</Button>
-      {bostonQaEnabled && qaCredentials && <>
+      <NetworkState {...signInMethods} retry={signInMethods.reload} />
+      {hasAlternative && <Text style={ui.body}>{t('Escolha como entrar ou criar sua conta.')}</Text>}
+      {appleEnabled && <AppleSignInButton disabled={busy} onPress={() => void signIn('apple')} />}
+      {googleEnabled && <Button variant="secondary" icon="google" busy={pending === 'google'} disabled={busy}
+        onPress={() => void signIn('google')}>{t('Continuar com Google')}</Button>}
+      {emailEnabled && <Button variant="secondary" icon="email-outline" disabled={busy}
+        onPress={() => { setError(''); setShowEmail(true); }}>{t('Usar e-mail e senha')}</Button>}
+      {signInMethods.value && !emailEnabled && !hasAlternative &&
+        <ErrorText>{t('O login está indisponível neste momento.')}</ErrorText>}
+      {bostonQaOptions && <>
         <SectionHeading>{t('Testes de Boston')}</SectionHeading>
-        <Text style={ui.body}>{t('Para entrar com e-mail, use uma das contas abaixo e a senha {0}.', qaCredentials.password)}</Text>
+        <Text style={ui.body}>{t('Para entrar com e-mail, use uma das contas abaixo e a senha {0}.', bostonQaOptions.password)}</Text>
         {([
           ['organizer', 'Organizador de teste'],
           ['vendor', 'Expositor de teste'],
           ['visitor-0', 'Consumidor de teste'],
         ] as const).map(([role, label]) => <Button key={role} variant="secondary" disabled={busy}
-          onPress={() => void signIn(role)}>{t(label)}{'\n'}{qaCredentials.emails[role]}</Button>)}
+          onPress={() => void signIn(role)}>{t(label)}{'\n'}{bostonQaOptions.emails[role]}</Button>)}
       </>}
     </>}
     <ErrorText>{error ?? callbackError}</ErrorText>

@@ -7,9 +7,9 @@ import { createClient, type Session } from '@supabase/supabase-js';
 import { AppState, Platform } from 'react-native';
 import { bostonQaCredentials, type BostonQaRole } from './boston-qa';
 import { rankLineupVendors } from './circuito-lineup';
-import { cityCenter } from './locations';
+import { cityCenter, loadCityCatalog } from './locations';
 import { dfRegion, federalDistrictCityId } from './df-regions';
-import type { Account, City, Point } from './model';
+import { cityCountry, type Account, type City, type Point } from './model';
 
 export const categories = {
   food: 'Comidas e bebidas', retail: 'Lojas e expositores', crafts: 'Artesanato',
@@ -28,15 +28,19 @@ export type OrganizerBookingRemoval = {
   event_days: string[]; all_bookings: boolean;
 };
 type ApplicationNotificationKind = 'application_received' | 'application_approved' | 'application_rejected';
+export type ApplicationAlertDate = { participation_id: string; day: string };
+type ApplicationNotificationTarget = {
+  kind: ApplicationNotificationKind; market_id: string; listing_id: string; vendor_id?: string;
+  application_dates?: ApplicationAlertDate[] | null;
+};
 export type NotificationTarget = { kind: 'vendor_rating'; vendor_id: string } |
-  { kind: ApplicationNotificationKind; market_id: string; listing_id: string; vendor_id?: string } |
+  ApplicationNotificationTarget |
   { kind: CancellationKind; market_id: string; occurrence_id: string } | OrganizerBookingRemoval;
 export type AppNotification = {
   id: string; created_at: string; read: boolean;
-} & ({
-  kind: ApplicationNotificationKind; market_id: string; market_name: string; vendor_id?: string; vendor_name: string;
-  listing_id: string; listing_title: string | null;
-} | { kind: 'vendor_rating'; vendor_id: string; vendor_name: string; rating_stars: number }
+} & ((ApplicationNotificationTarget & {
+  market_name: string; vendor_name: string; listing_title: string | null;
+}) | { kind: 'vendor_rating'; vendor_id: string; vendor_name: string; rating_stars: number }
   | ({ market_id: string; market_name: string; occurrence_id: string; event_day: string } & (
     { kind: 'market_date_canceled' } | { kind: 'vendor_booking_canceled'; vendor_name: string }
   )) | OrganizerBookingRemoval);
@@ -50,7 +54,7 @@ export type Profile = {
   categories?: Category[];
   subcategories?: VendorSubcategories;
   published: boolean; owned: boolean; cover: string | null; rating: Rating;
-  review_ticket?: string | null; review_rejected?: boolean;
+  review_ticket?: string | null; review_rejected?: boolean; can_share?: boolean;
   photos?: string[]; phone?: string; product_descriptions?: string[]; hero_photos?: string[];
   photos_deferred?: boolean;
   product_version?: string;
@@ -65,13 +69,13 @@ export type Market = Profile & {
   cover_deferred?: boolean;
   vendor_photo_date_id?: string | null;
   pin_lat?: number | null; pin_lng?: number | null;
-  dates?: MarketDate[]; schedule?: Schedule | null;
+  dates?: MarketDate[]; dates_through?: string; schedule?: Schedule | null;
   lineups_deferred?: boolean;
 };
 export type PhotoAlbum = 'hero' | 'gallery' | 'products';
 export type PhotoPage = { items: { photo: string; description: string }[]; total: number };
 export type MarketVendorPhoto = { id: string; name: string; photo: string };
-export type MarketDate = { id: string; day: string; starts: string; ends: string; canceled: boolean; ended?: boolean; lineup: Profile[] };
+export type MarketDate = { id: string; day: string; starts: string; ends: string; canceled: boolean; ended?: boolean; custom_selected?: boolean; lineup: Profile[] };
 export type MarketDateSummary = {
   ended: boolean; canceled: boolean;
   counts: { confirmed: number; pending: number; open: number; canceled: number };
@@ -85,9 +89,17 @@ export type DateRosterListing = {
 };
 export type VendorAppearance = { occurrence_id: string; market_id: string; market: string; day: string; starts: string; ends: string };
 export type Vendor = Profile & { appearances?: VendorAppearance[] };
-export type Schedule = { weekdays: number[]; first_day: string; last_day: string | null; starts: string; ends: string };
+export type Schedule = {
+  frequency?: 'weekly' | 'monthly' | 'once' | 'custom'; weekdays: number[];
+  first_day: string; last_day: string | null; starts: string; ends: string;
+};
+export type MarketScheduleInput = { starts: string; ends: string } & (
+  { mode: 'custom'; days: string[] }
+  | { mode: 'weekly'; first_day: string; last_day: string | null; weekdays: number[] }
+);
 export type Opening = {
   market_profile: Profile;
+  distance?: number | null;
   id: string; city_id: number; occurrence_id: string; market_id: string; market: string; day: string; starts: string; ends: string;
   title: string | null; fee_frequency?: string;
   category: OpeningCategory; spots: number; confirmed: number; fee_cents: number | null; selected_dates: string[] | null;
@@ -133,11 +145,16 @@ type AgendaPage = { items: AgendaEvent[]; registered: boolean; more: boolean };
 type PendingMarket = { market_id: string; day: string; count: number };
 type OrganizerEventPage = { dates: (MarketDate & { market_id: string })[]; markets: Record<string, Market>; more: boolean };
 type ListingMarket = { id: string; name: string; city_id: number };
+type NearbyListings = { point: Point; radius: number };
+function nearbyListingArgs(nearby?: NearbyListings, dfRegionId?: number | null) {
+  if (nearby) return { p_df_region: null, p_lat: nearby.point.lat, p_lng: nearby.point.lng, p_radius: nearby.radius };
+  return dfRegionId != null ? { p_df_region: dfRegionId } : {};
+}
 type DashboardQuery = {
   section: 'openings' | 'entries' | 'both';
   offset?: number; marketId?: string; status?: ParticipationFilter; openingId?: string;
   openingStatus?: 'open' | 'closed'; openingDay?: string; openingEnd?: string; cityId?: number;
-  category?: OpeningCategory; dfRegionId?: number | null; signal?: AbortSignal;
+  category?: OpeningCategory; dfRegionId?: number | null; nearby?: NearbyListings; signal?: AbortSignal;
 };
 type DashboardResponse = Omit<Dashboard, 'openings' | 'entries'> & {
   openings: Omit<Opening, 'market_profile'>[];
@@ -187,6 +204,7 @@ function vendorPreviewPhoto(vendor: Profile) {
 
 async function findGuestMarkets(filters: VisitFilters, offset: number) {
   const { markets } = await snapshot();
+  if (!filters.point && filters.city) await loadCityCatalog(cityCountry(filters.city));
   const inDf = filters.city?.id === federalDistrictCityId && !filters.point;
   const region = inDf ? dfRegion(filters.city?.dfRegionId) : undefined;
   const center = filters.point ?? (inDf ? region?.point : filters.city ? cityCenter(filters.city) : undefined);
@@ -222,8 +240,12 @@ function asAccount(session: Session | null): CircuitoAccount | null {
 }
 async function rpc<T>(operation: string, args: Record<string, unknown> = {}, signal?: AbortSignal) {
   const request = client().rpc('circuito_' + operation, args);
-  const { data, error } = await (signal ? request.abortSignal(signal) : request);
-  if (error) throw error;
+  const { data, error, status } = await (signal ? request.abortSignal(signal) : request);
+  if (error) {
+    if (status === 0) throw new Error('network_unavailable');
+    if (status >= 500) throw new Error('service_unavailable');
+    throw error;
+  }
   return data as T;
 }
 function isMissingRpc(failure: unknown) {
@@ -235,11 +257,10 @@ function sameStringList(left: string[] = [], right: string[] = []) {
   return left.length === right.length && left.every((value, index) => value === right[index]);
 }
 
-export const googleLoginEnabled = Platform.OS === 'web' || Platform.OS === 'android' || Platform.OS === 'ios';
 export const bostonQaEnabled = Platform.OS === 'web' && process.env.EXPO_PUBLIC_CIRCUITO_BOSTON_QA === '1' &&
   /^http:\/\/(localhost|127\.0\.0\.1):56321\/?$/.test(backendUrl ?? '');
 
-async function notificationRpc<T>(operation: string, args: Record<string, unknown>, signal: AbortSignal) {
+async function notificationRpc<T>(operation: string, args: Record<string, unknown>, signal?: AbortSignal) {
   const legacy = { ...args, p_include_ratings: true };
   const cancellations = { ...legacy, p_include_cancellations: true };
   try { return await rpc<T>(operation, { ...cancellations, p_include_rejections: true }, signal); }
@@ -258,7 +279,7 @@ export const api = {
   notifications(before: string | null, signal: AbortSignal) {
     return notificationRpc<AppNotification[]>('notifications', { p_before: before }, signal);
   },
-  readNotification(id: string, signal: AbortSignal) {
+  readNotification(id: string, signal?: AbortSignal) {
     return notificationRpc<void>('read_notification', { p_id: id }, signal);
   },
   clearNotifications(signal: AbortSignal) {
@@ -278,6 +299,14 @@ export const api = {
   },
   openNotificationPush(id: string) { return rpc<NotificationTarget | null>('open_notification_push', { p_id: id }); },
   consumeOAuthError,
+  async signInMethods(signal: AbortSignal) {
+    if (!backendUrl || !backendKey) throw new Error('missing_config');
+    const response = await fetch(backendUrl.replace(/\/+$/, '') + '/auth/v1/settings', { headers: { apikey: backendKey }, signal });
+    if (!response.ok) throw new Error('sign_in_methods_unavailable');
+    const { external } = await response.json();
+    if (!external || typeof external.email !== 'boolean') throw new Error('sign_in_methods_unavailable');
+    return { email: external.email, google: external.google === true, apple: external.apple === true };
+  },
   signInWithGoogle() { return startGoogleSignIn(client().auth); },
   signInWithApple() { return startAppleSignIn(client()); },
   async signInWithEmail(email: string, password: string) {
@@ -456,8 +485,8 @@ export const api = {
       return { registered: result.can_view_openings, items: events.slice(offset, offset + limit), more: events.length > offset + limit };
     }
   },
-  registerMarket(values: ProfileDraft, dates: { mode: 'weekly' | 'custom'; first_day: string; last_day: string; weekdays: number[]; days: string[]; starts: string; ends: string }) {
-    return rpc<string>('register_market', { p_data: values, p_dates: { ...dates, last_day: dates.last_day || null } });
+  registerMarket(values: ProfileDraft, dates: MarketScheduleInput) {
+    return rpc<string>('register_market', { p_data: values, p_dates: dates });
   },
   async saveProfile(kind: Kind, id: string | null, values: ProfileDraft, initial?: Profile) {
     if (id && initial) {
@@ -498,9 +527,12 @@ export const api = {
   cancelVendorDate(date: string, vendor: string) {
     return rpc<void>('cancel_vendor_date', { p_date: date, p_vendor: vendor });
   },
-  schedule(market: string, values: Schedule) {
-    return rpc<void>('save_schedule', { p_market: market, p_days: values.weekdays,
-      p_first: values.first_day, p_last: values.last_day || null, p_start: values.starts, p_end: values.ends });
+  saveMarketSchedule(market: string, values: MarketScheduleInput) {
+    if (values.mode === 'weekly') {
+      return rpc<void>('save_schedule', { p_market: market, p_days: values.weekdays,
+        p_first: values.first_day, p_last: values.last_day, p_start: values.starts, p_end: values.ends });
+    }
+    return rpc<void>('save_custom_schedule', { p_market: market, p_days: values.days, p_start: values.starts, p_end: values.ends });
   },
   saveDate(market: string, id: string | null, date: MarketDate | { day: string; starts: string; ends: string }, cancel = false) {
     return rpc<string>('save_date', { p_market: market, p_id: id, p_day: date.day,
@@ -515,14 +547,14 @@ export const api = {
     return rpc<void>('remove_market_vendor', { p_date: date, p_vendor: vendor, p_all: all });
   },
   async dashboard({ section, offset = 0, marketId, status, openingId, openingStatus = 'open',
-    openingDay, openingEnd, cityId, category, dfRegionId, signal }: DashboardQuery): Promise<Dashboard> {
+    openingDay, openingEnd, cityId, category, dfRegionId, nearby, signal }: DashboardQuery): Promise<Dashboard> {
     const filters = { p_offset: offset, p_market: marketId ?? null,
       p_entry_status: status ?? null, p_opening: openingId ?? null, p_opening_status: openingStatus,
       p_opening_day: openingDay || null, p_opening_end: openingEnd || null, p_city: cityId ?? null };
     try {
       const { openings, entries, market_profiles, vendor_profiles, ...permissions } =
         await rpc<DashboardResponse>('participation_dashboard', { ...filters, p_category: category ?? null, p_section: section,
-          ...(dfRegionId != null ? { p_df_region: dfRegionId } : {}) }, signal);
+          ...nearbyListingArgs(nearby, dfRegionId) }, signal);
       return {
         ...permissions,
         openings: openings.map(item => ({ ...item, market_profile: market_profiles[item.market_id] })),
@@ -530,16 +562,18 @@ export const api = {
       };
     } catch (failure) {
       if (!isMissingRpc(failure) || dfRegionId != null) throw failure;
+      if (nearby) throw new Error('nearby_listings_unavailable');
       // Support an app rollout while an older backend still serves the previous RPCs.
       return rpc<Dashboard>(category ? 'category_dashboard' : 'dashboard',
         { ...filters, ...(category ? { p_category: category } : {}) }, signal);
     }
   },
-  async listingMarkets(signal?: AbortSignal, cityId?: number, dfRegionId?: number | null): Promise<ListingMarket[]> {
+  async listingMarkets(signal?: AbortSignal, cityId?: number, dfRegionId?: number | null, nearby?: NearbyListings): Promise<ListingMarket[]> {
     try { return await rpc<ListingMarket[]>('listing_market_options', { p_city: cityId ?? null,
-      ...(dfRegionId != null ? { p_df_region: dfRegionId } : {}) }, signal); }
+      ...nearbyListingArgs(nearby, dfRegionId) }, signal); }
     catch (failure) {
       if (!isMissingRpc(failure) || dfRegionId != null) throw failure;
+      if (nearby) throw new Error('nearby_listings_unavailable');
       const options = await rpc<ListingMarket[]>('listing_markets', {}, signal);
       return cityId == null ? options : options.filter(item => item.city_id === cityId);
     }
@@ -632,8 +666,12 @@ export function errorMessage(error: unknown) {
     provider_disabled: 'O acesso com Google ainda precisa ser ativado.',
     'Unsupported provider: provider is not enabled': 'O acesso com Google ainda precisa ser ativado.',
     invalid_credentials: 'Confira o e-mail e a senha.',
+    network_unavailable: 'Não foi possível conectar. Verifique sua conexão e tente novamente.',
+    service_unavailable: 'O serviço está temporariamente indisponível. Tente novamente.',
     email_provider_disabled: 'O acesso com e-mail não está disponível.',
+    sign_in_methods_unavailable: 'Não foi possível verificar as opções de login.',
     missing_config: 'A conexão com o ComaBem ainda precisa ser configurada.',
+    nearby_listings_unavailable: 'A busca de vagas por localização ainda não está disponível. Escolha uma cidade.',
     preview_unavailable: 'Não foi possível carregar a prévia pública.',
     account_unavailable: 'Entre com um e-mail verificado.',
     account_suspended: 'Esta conta foi suspensa. Consulte o suporte do ComaBem.',

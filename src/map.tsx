@@ -2,23 +2,35 @@ import { t } from './circuito-language';
 import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Animated, Image, Linking, PanResponder, Platform, Pressable, StyleSheet, Text, View,
   type GestureResponderEvent, type PanResponderGestureState } from 'react-native';
-import { cityCenter, hasCityCenter } from './locations';
+import { cityCenter, hasCityCenter, loadCityCatalog } from './locations';
+import { NetworkState, useResource } from './circuito-ui';
 import { MapGestureContext } from './map-gestures';
 import { fitMarketPins, mapTileSize as tile, maxMapZoom, minMapZoom, project, unproject } from './map-viewport';
-import { validPoint, type City, type Point } from './model';
-import { Button, color, Icon, IconButton, styles as ui } from './ui';
+import { cityCountry, clampMapCenter, validPoint, type City, type Point } from './model';
+import { color, Icon, IconButton, styles as ui } from './ui';
 
 const tilesUrl = process.env.EXPO_PUBLIC_MAP_TILE_URL || 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
 const attribution = process.env.EXPO_PUBLIC_MAP_ATTRIBUTION || '© OpenStreetMap contributors';
 const attributionUrl = process.env.EXPO_PUBLIC_MAP_ATTRIBUTION_URL || 'https://www.openstreetmap.org/copyright';
 const mapHeaders = Platform.OS === 'web' ? undefined : { 'User-Agent': 'ComaBem/1.0 (app.circuito.feiras)' };
-const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
 const initialZoom = 14;
 
 type MapMarker = { id: string; name: string; point: Point; onPress: () => void };
-export function MapPicker({ city, point, onChange, markers }: {
+type MapPickerProps = {
   city?: City; point: Point | null; onChange?: (point: Point) => void; markers?: MapMarker[];
-}) {
+};
+
+export function MapPicker(props: MapPickerProps) {
+  const country = cityCountry(props.city);
+  const loadCatalog = useCallback(() => loadCityCatalog(country), [country]);
+  const catalog = useResource(loadCatalog, 0, Platform.OS === 'web' && country === 'US' && !props.point);
+  if (catalog.loading || catalog.error) return <View style={styles.group}>
+    <NetworkState {...catalog} retry={catalog.reload} />
+  </View>;
+  return <MarketMap {...props} />;
+}
+
+function MarketMap({ city, point, onChange, markers }: MapPickerProps) {
   const searchCenter = point ?? (city ? cityCenter(city) : { lat: -14.2, lng: -51.9 });
   const [originalCenter] = useState(searchCenter);
   const [centerOverride, setCenterOverride] = useState<Point>();
@@ -33,6 +45,8 @@ export function MapPicker({ city, point, onChange, markers }: {
   useEffect(() => () => { if (dragging.current && Platform.OS !== 'web') setScrollLocked(false); }, [setScrollLocked]);
   const height = 246;
   const browseMap = markers !== undefined;
+  // A GPS point can arrive before reverse geocoding updates the selected city.
+  const pickerCountry = !browseMap && cityCountry(city) === 'BR' && validPoint(searchCenter, 'BR') ? 'BR' : undefined;
   const frame = useMemo(() => markers ? fitMarketPins(markers.map(item => item.point), width, height) : null, [markers, width]);
   const center = centerOverride ?? frame?.center ?? originalCenter;
   const defaultZoom = frame?.zoom ?? (browseMap ? 9 : point || (city && hasCityCenter(city)) ? initialZoom : 8);
@@ -71,15 +85,13 @@ export function MapPicker({ city, point, onChange, markers }: {
   const releaseGesture = useCallback((event: GestureResponderEvent, gesture: PanResponderGestureState) => {
     if (moved.current || Math.hypot(gesture.dx, gesture.dy) > 5) {
       const next = unproject(pixel.x - gesture.dx, pixel.y - gesture.dy, scale);
-      setCenterOverride(browseMap
-        ? { lat: clamp(next.lat, -85, 85), lng: clamp(next.lng, -180, 180) }
-        : { lat: clamp(next.lat, -35, 6), lng: clamp(next.lng, -75, -28) });
+      setCenterOverride(clampMapCenter(next, pickerCountry));
     } else {
       const next = unproject(left + event.nativeEvent.locationX, top + event.nativeEvent.locationY, scale);
-      if (validPoint(next)) changePoint.current?.({ lat: Number(next.lat.toFixed(6)), lng: Number(next.lng.toFixed(6)) });
+      if (validPoint(next, pickerCountry)) changePoint.current?.({ lat: Number(next.lat.toFixed(6)), lng: Number(next.lng.toFixed(6)) });
     }
     endGesture();
-  }, [browseMap, endGesture, left, pixel.x, pixel.y, scale, top]);
+  }, [endGesture, left, pickerCountry, pixel.x, pixel.y, scale, top]);
   // PanResponder stores the callbacks here and invokes them only during gestures.
   // eslint-disable-next-line react-hooks/refs
   const responder = useMemo(() => PanResponder.create({
@@ -127,7 +139,6 @@ export function MapPicker({ city, point, onChange, markers }: {
       <Text accessibilityRole="link" onPress={() => void Linking.openURL(attributionUrl).catch(() => undefined)}
         style={[ui.small, styles.attribution]}>{attribution}</Text>
     </View>
-    {onChange && <Button variant="secondary" icon="map-marker-outline" onPress={() => onChange(center)}>{t('Marcar centro do mapa')}</Button>}
   </View>;
 }
 

@@ -12,6 +12,15 @@ export function addDays(date: string, days: number) {
   return isoDate(utc);
 }
 
+export function addCalendarMonths(date: string, months: number) {
+  const utc = new Date(date + 'T00:00:00Z');
+  const day = utc.getUTCDate();
+  utc.setUTCMonth(utc.getUTCMonth() + months, 1);
+  const lastDay = new Date(Date.UTC(utc.getUTCFullYear(), utc.getUTCMonth() + 1, 0)).getUTCDate();
+  utc.setUTCDate(Math.min(day, lastDay));
+  return isoDate(utc);
+}
+
 export function DateField({ label, value, min, max, optional, locked, selectImmediately, onChange }:
   { label: string; value: string; min: string; max?: string; optional?: boolean; locked?: boolean;
     selectImmediately?: boolean; onChange: (date: string) => void }) {
@@ -25,11 +34,45 @@ export function DateField({ label, value, min, max, optional, locked, selectImme
   </View>;
 }
 
+export const maxCustomDates = 60;
+
+export function MultiDateField({ value, min, unavailable, onChange }:
+  { value: string[]; min: string; unavailable?: string[]; onChange: (dates: string[]) => void }) {
+  const [picked, setPicked] = useState<string[] | null>(null);
+  const label = value.length ? t('Editar datas ({0})', value.length) : t('Selecionar datas');
+  return <View style={ui.field}>
+    <PickerField icon="calendar-blank-outline" value={label} onPress={() => setPicked(value)} />
+    {picked && <Sheet title={t('Selecionar datas')} onClose={() => setPicked(null)} footer={
+      <Button onPress={() => { onChange([...picked].sort()); setPicked(null); }}>{t('Concluir')}</Button>
+    }>
+      <Text style={ui.body}>{t('Toque nas datas em que a feira vai acontecer.')}</Text>
+      <CalendarDays min={min} picked={picked} unavailable={unavailable} multiple
+        onPick={date => setPicked(current => current?.includes(date)
+          ? current.filter(day => day !== date) : [...(current ?? []), date])} />
+      <Text style={ui.small} accessibilityLiveRegion="polite" aria-live="polite">
+        {picked.length === 1 ? t('1 data selecionada') : t('{0} datas selecionadas', picked.length)}
+      </Text>
+      {picked.length === maxCustomDates && <Text style={ui.small}>{t('Escolha até {0} datas.', maxCustomDates)}</Text>}
+    </Sheet>}
+  </View>;
+}
+
 function Calendar({ label, value, min, max, optional, selectImmediately, onChange, onClose }:
-  { label: string; value: string; min: string; max?: string; optional?: boolean; selectImmediately?: boolean;
-    onChange: (date: string) => void; onClose: () => void }) {
+  { label: string; value: string; min: string; max?: string; optional?: boolean;
+    selectImmediately?: boolean; onChange: (date: string) => void; onClose: () => void }) {
   const [picked, setPicked] = useState(value);
-  const [month, setMonth] = useState(() => new Date((value || min).slice(0, 7) + '-01T00:00:00Z'));
+  return <Sheet title={label} onClose={onClose} footer={!selectImmediately &&
+    <Button disabled={!picked || picked < min || (!!max && picked > max)} onPress={() => onChange(picked)}>{t('Confirmar data')}</Button>
+  }>
+    <CalendarDays min={min} max={max} picked={picked ? [picked] : []}
+      onPick={selectImmediately ? onChange : setPicked} />
+    {optional && <Button variant="secondary" onPress={() => onChange('')}>{t('Limpar data')}</Button>}
+  </Sheet>;
+}
+
+function CalendarDays({ min, max, picked, unavailable, multiple = false, onPick }:
+  { min: string; max?: string; picked: string[]; unavailable?: string[]; multiple?: boolean; onPick: (date: string) => void }) {
+  const [month, setMonth] = useState(() => new Date((picked[0] || min).slice(0, 7) + '-01T00:00:00Z'));
   const startDay = month.getUTCDay();
   const year = month.getUTCFullYear();
   const index = month.getUTCMonth();
@@ -40,9 +83,7 @@ function Calendar({ label, value, min, max, optional, selectImmediately, onChang
   const monthName = new Intl.DateTimeFormat(locale(), { month: 'long', year: 'numeric', timeZone: 'UTC' });
   const weekdays = getLanguage() === 'en' ? ['S', 'M', 'T', 'W', 'T', 'F', 'S'] : weeks;
   function move(amount: number) { setMonth(new Date(Date.UTC(year, index + amount, 1))); }
-  return <Sheet title={label} onClose={onClose} footer={!selectImmediately &&
-    <Button disabled={!picked || picked < min || (!!max && picked > max)} onPress={() => onChange(picked)}>{t('Confirmar data')}</Button>
-  }>
+  return <>
     <View style={styles.month}>
       <IconButton name="chevron-left" label={t('Mês anterior')} disabled={!previousAllowed} onPress={() => move(-1)} />
       <Text style={ui.sectionTitle}>{monthName.format(month)}</Text>
@@ -53,17 +94,18 @@ function Calendar({ label, value, min, max, optional, selectImmediately, onChang
       {Array.from({ length: startDay }, (_, day) => <View key={'empty-' + day} style={styles.cell} />)}
       {Array.from({ length: lastDay }, (_, n) => {
         const date = isoDate(new Date(Date.UTC(year, index, n + 1)));
-        const disabled = date < min || (!!max && date > max);
-        return <Pressable key={date} accessibilityRole="button" accessibilityLabel={displayDate(date)}
-          accessibilityState={{ selected: picked === date, disabled }} disabled={disabled}
-          onPress={() => selectImmediately ? onChange(date) : setPicked(date)}
-          style={[styles.cell, picked === date && styles.selected, disabled && styles.disabled]}>
-          <Text style={{ color: picked === date ? color.white : color.ink }}>{n + 1}</Text>
+        const checked = picked.includes(date);
+        const disabled = date < min || (!!max && date > max) || !!unavailable?.includes(date)
+          || (multiple && !checked && picked.length >= maxCustomDates);
+        return <Pressable key={date} accessibilityRole={multiple ? 'checkbox' : 'button'} accessibilityLabel={displayDate(date)}
+          accessibilityState={multiple ? { checked, disabled } : { selected: checked, disabled }}
+          aria-checked={multiple ? checked : undefined} disabled={disabled} onPress={() => onPick(date)}
+          style={[styles.cell, checked && styles.selected, disabled && styles.disabled]}>
+          <Text style={{ color: checked ? color.white : color.ink }}>{n + 1}</Text>
         </Pressable>;
       })}
     </View>
-    {optional && <Button variant="secondary" onPress={() => onChange('')}>{t('Limpar data')}</Button>}
-  </Sheet>;
+  </>;
 }
 
 const styles = StyleSheet.create({

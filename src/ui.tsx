@@ -74,11 +74,15 @@ export function Button({ children, onPress, icon, social, variant = 'primary', d
   );
 }
 
-export function IconButton({ name, label, onPress, disabled = false }: { name: IconName; label: string; onPress: () => void; disabled?: boolean }) {
+export function IconButton({ name, label, onPress, disabled = false, busy = false }: {
+  name: IconName; label: string; onPress: () => void; disabled?: boolean; busy?: boolean;
+}) {
+  const blocked = disabled || busy;
   return (
-    <Pressable accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ disabled }} disabled={disabled} onPress={onPress}
-      style={({ pressed }) => [styles.iconButton, (pressed || disabled) && styles.pressed]}>
-      <Icon name={name} />
+    <Pressable accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ disabled: blocked, busy }}
+      disabled={blocked} onPress={onPress}
+      style={({ pressed }) => [styles.iconButton, (pressed || blocked) && styles.pressed]}>
+      {busy ? <ActivityIndicator color={color.green} /> : <Icon name={name} />}
     </Pressable>
   );
 }

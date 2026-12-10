@@ -1,5 +1,5 @@
 import createIconSet from '@expo/vector-icons/createIconSet';
-import glyphMap from '@expo/vector-icons/build/vendor/react-native-vector-icons/glyphmaps/MaterialCommunityIcons.json';
+import glyphMap from './icon-glyphs.json';
 
-// Keep the font outside assets/node_modules: static hosts can exclude that directory.
+// Regenerate the glyph map and font with scripts/subset-icons.py when adding icons.
 export default createIconSet(glyphMap, 'comabem-icons', require('../assets/comabem-icons.ttf'));
