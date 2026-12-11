@@ -1,0 +1,13 @@
+{
+  "applinks": {
+    "apps": [],
+    "details": [
+      {
+        "appID": "YC24HF7Z9P.app.circuito.feiras",
+        "paths": [
+          "/convites/*"
+        ]
+      }
+    ]
+  }
+}

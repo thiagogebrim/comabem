@@ -1,0 +1,14 @@
+[
+  {
+    "relation": [
+      "delegate_permission/common.handle_all_urls"
+    ],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "app.circuito.feiras",
+      "sha256_cert_fingerprints": [
+        "AE:30:9D:A2:81:9F:EF:B0:F2:79:5E:55:FF:C1:C3:54:56:84:3D:6D:90:0D:CB:7E:93:3A:D1:DB:1B:1C:54:7C"
+      ]
+    }
+  }
+]
