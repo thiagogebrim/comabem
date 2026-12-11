@@ -19,6 +19,7 @@
       "android": { "track": "internal", "releaseStatus": "completed" }
     },
     "closed-testing": {
+      "ios": { "ascAppId": "6842752748", "groups": ["ComaBem iPhone QA"] },
       "android": { "track": "alpha", "releaseStatus": "completed" }
     }
   }

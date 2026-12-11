@@ -1,0 +1,73 @@
+name: Deploy to mobile testing
+
+on:
+  workflow_dispatch:
+    inputs:
+      validate_only:
+        description: Check code and credentials without building or uploading
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+# Never interrupt an upload, or run two competing version increments.
+concurrency:
+  group: comabem-mobile-testing
+  cancel-in-progress: false
+
+jobs:
+  checks:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npm test
+      - name: Install pinned release CLI
+        run: |
+          npm install --global eas-cli@28.2.0
+          echo "EAS_CLI_ROOT=$(npm root -g)/eas-cli" >> "$GITHUB_ENV"
+      - name: Verify release targets and Apple API access
+        env:
+          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+        run: node scripts/mobile-release.mjs preflight
+
+  release:
+    needs: checks
+    if: ${{ !inputs.validate_only }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: [ios, android]
+    name: Release ${{ matrix.platform }} to testing
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Install pinned release CLI
+        run: |
+          npm install --global eas-cli@28.2.0
+          echo "EAS_CLI_ROOT=$(npm root -g)/eas-cli" >> "$GITHUB_ENV"
+      - name: Build, verify exact commit, and submit to testing
+        env:
+          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+        run: node scripts/mobile-release.mjs ${{ matrix.platform }}
