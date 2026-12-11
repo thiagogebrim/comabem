@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import { readdir, readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 import { PGlite } from '@electric-sql/pglite';
@@ -1743,6 +1744,327 @@ test('Circuito enforces dates, participation privacy, capacity and ratings', asy
 
     await as(outsider, 'admin');
     await assert.rejects(saveCustom([days.extra]), /profile_unavailable/);
+  }
+
+  // Bulk ads represent each pair once and reserve capacity independently for each recurring date.
+  {
+    await as(owner);
+    const toolsMarket = await profile('market', { ...marketFields, name: 'Feira para lote e convites' });
+    await value("select public.circuito_save_schedule($1,$2::integer[],$3::date,null,'10:00','16:00')", [toolsMarket,[days.weekday],days.start]);
+    const scheduled = (await marketManagement(toolsMarket)).dates;
+    const [dateOne, dateTwo] = scheduled;
+    const batch = (request, rows, recurring = false) => value(
+      "select public.circuito_publish_opening_batch($1,$2,$3,$4,7500,'occurrence','Preparação na entrada',$5::jsonb) value",
+      [toolsMarket,request,recurring ? [dateOne.id] : [dateOne.id,dateTwo.id],recurring,JSON.stringify(rows)]);
+    const burgers = { category:'food',subcategory:'Hambúrguer',spots:5,title:'Vagas para hambúrguer' };
+    const juice = { category:'food',subcategory:'Sucos',spots:2,title:'Vagas para sucos' };
+    await assert.rejects(batch(randomUUID(), [burgers, { ...burgers, spots: 9 }]), /duplicate_opening_pair/);
+    await assert.rejects(batch(randomUUID(), [burgers, { ...juice, subcategory: '' }]), /invalid_opening_row/);
+    await assert.rejects(batch(randomUUID(), [burgers, { ...juice, category: 'music' }]), /invalid_opening_row/);
+    assert.equal((await dashboard(toolsMarket)).openings.length, 0);
+    const request = randomUUID();
+    const [burgerAd, juiceAd] = await batch(request, [burgers, juice]);
+    assert.deepEqual(await batch(request, [burgers, juice]), [burgerAd, juiceAd]);
+    await assert.rejects(batch(request, [{ ...burgers, spots: 6 }, juice]), /batch_request_changed/);
+    const [series] = await batch(randomUUID(), [{ ...burgers, spots: 1 }], true);
+    const ads = (await dashboard(toolsMarket)).openings;
+    assert.equal(ads.length, 3);
+    assert.equal(ads.find(ad => ad.id === burgerAd).spots, 5);
+    assert.equal(ads.find(ad => ad.id === burgerAd).spots_remaining, 5);
+    assert.equal(ads.find(ad => ad.id === juiceAd).subcategory, 'Sucos');
+
+    const batchWithTerms = (requestId, rows) => value(
+      "select public.circuito_publish_opening_batch_with_row_terms($1,$2,$3,true,7500,'occurrence','Preparação na entrada',$4::jsonb) value",
+      [toolsMarket, requestId, [dateOne.id], JSON.stringify(rows)]);
+    await assert.rejects(batchWithTerms(randomUUID(), [
+      burgers, { ...juice, schedule: { dates: [randomUUID()], recurring: false } },
+    ]), /invalid_opening_dates/);
+    assert.equal((await dashboard(toolsMarket)).openings.length, 3);
+    const rowTerms = [
+      { ...burgers, schedule: { dates: [dateTwo.id], recurring: false } },
+      { ...juice, pricing: { fee: null, frequency: 'monthly' } },
+      { category: 'crafts', subcategory: 'Vidro artesanal', title: 'Vagas para vidro', spots: 4,
+        schedule: { dates: [dateTwo.id], recurring: false }, pricing: { fee: 0, frequency: 'na' } },
+      { ...juice, subcategory: 'Café', title: 'Vagas para café' },
+    ];
+    const rowTermsRequest = randomUUID();
+    const rowTermsIds = await batchWithTerms(rowTermsRequest, rowTerms);
+    assert.deepEqual(await batchWithTerms(rowTermsRequest, rowTerms), rowTermsIds);
+    await assert.rejects(batchWithTerms(rowTermsRequest, rowTerms.slice(1)), /batch_request_changed/);
+    const withTerms = (await dashboard(toolsMarket)).openings;
+    assert.deepEqual(rowTermsIds.map(id => {
+      const ad = withTerms.find(item => item.id === id);
+      return [ad.occurrence_id, ad.recurring, ad.fee_cents, ad.fee_frequency, ad.spots];
+    }), [
+      [dateTwo.id, false, 7500, 'occurrence', 5],
+      [dateOne.id, true, null, 'monthly', 2],
+      [dateTwo.id, false, 0, 'na', 4],
+      [dateOne.id, true, 7500, 'occurrence', 2],
+    ]);
+
+    const publishSpots = (requestId, spots) => value(
+      "select public.circuito_publish_opening_spots($1,$2,$3,true,7500,'occurrence','Preparação na entrada',$4::jsonb) value",
+      [toolsMarket,requestId,[dateOne.id],JSON.stringify(spots)]);
+    const spot = { category:'food', title:'Vaga para comidas e bebidas', subcategories:['Sucos', 'Café'] };
+    const spotsRequest = randomUUID();
+    await assert.rejects(publishSpots(spotsRequest, [
+      spot, { ...spot, subcategories:['Sucos','Cerâmica'] },
+    ]), /invalid_opening_spot_categories/);
+    await assert.rejects(publishSpots(spotsRequest, [{ ...spot, subcategories:['Sucos', 'Sucos'] }]), /invalid_opening_spot_categories/);
+    for (const invalidQuantity of [0, 201]) {
+      await assert.rejects(publishSpots(spotsRequest, [spot, { ...spot, spots: invalidQuantity }]), /invalid_opening_row/);
+    }
+    for (const invalidNote of ['a'.repeat(601), { text: 'invalid' }]) {
+      await assert.rejects(publishSpots(spotsRequest, [spot, { ...spot, note: invalidNote }]), /invalid_opening_row/);
+    }
+    assert.equal((await dashboard(toolsMarket)).openings.length, withTerms.length);
+    const spots = [
+      { ...spot, spots: 5, note: '  Trazer bancada e extensão.  ' },
+      { ...spot, schedule: { dates:[dateTwo.id], recurring:false }, pricing: { fee:2450, frequency:'monthly' } },
+    ];
+    const spotIds = await publishSpots(spotsRequest, spots);
+    assert.equal(new Set(spotIds).size, 2);
+    assert.deepEqual(await publishSpots(spotsRequest, spots), spotIds);
+    await assert.rejects(publishSpots(spotsRequest, [{ ...spots[0], spots: 6 }, spots[1]]), /batch_request_changed/);
+    await assert.rejects(publishSpots(spotsRequest, [{ ...spots[0], note: 'Changed' }, spots[1]]), /batch_request_changed/);
+    const notes = (await dashboard(toolsMarket)).openings;
+    assert.deepEqual(spotIds.map(id => notes.find(ad => ad.id === id).note),
+      ['Trazer bancada e extensão.', 'Preparação na entrada']);
+    const [emptyNoteId] = await publishSpots(randomUUID(), [{ ...spot, note: '' }]);
+    assert.equal((await dashboard(toolsMarket)).openings.find(ad => ad.id === emptyNoteId).note, '');
+    const publishedSpots = (await dashboard(toolsMarket)).openings;
+    assert.deepEqual(spotIds.map(id => {
+      const ad = publishedSpots.find(item => item.id === id);
+      return [ad.spots, ad.spots_remaining, ad.subcategory, ad.subcategories, ad.occurrence_id, ad.recurring, ad.fee_cents, ad.fee_frequency];
+    }), [
+      [5, 5, 'Sucos', ['Sucos', 'Café'], dateOne.id, true, 7500, 'occurrence'],
+      [1, 1, 'Sucos', ['Sucos', 'Café'], dateTwo.id, false, 2450, 'monthly'],
+    ]);
+
+    const [invitee, newcomer, otherBusiness] = [randomUUID(), randomUUID(), randomUUID()];
+    await db.exec('reset role');
+    await db.query('insert into auth.users values ($1,now()),($2,now()),($3,now())', [invitee,newcomer,otherBusiness]);
+    await as(invitee);
+    const named = await profile('vendor', { name: 'Hambúrguer de teste', phone:'5511912340043' });
+    await as(otherBusiness);
+    const other = await profile('vendor', { name: 'Lanchonete de teste', phone:'5511912340044' });
+    const applyDate = (vendor, date) => value('select public.circuito_send_recurring_application($1,$2,$3,\'\') value', [series,vendor,[date]]);
+    await applyDate(other, dateTwo.id);
+    await as(owner);
+    const participation = (await dashboard(toolsMarket)).entries.find(item => item.vendor_id === other);
+    await decide(participation.id,'confirm');
+    await as(invitee);
+    await assert.rejects(applyDate(named, dateTwo.id), /opening_full/);
+    await applyDate(named, dateOne.id);
+    await as(owner);
+    const namedApplication = (await dashboard(toolsMarket)).entries.find(item => item.vendor_id === named);
+    await decide(namedApplication.id,'decline');
+
+    const search = (query, phone) => value('select public.circuito_invite_vendor_search($1,$2,$3) value',[toolsMarket,query,phone]);
+    assert.equal((await search('Hambúrguer de teste', null))[0].id, named);
+    assert.deepEqual(Object.keys((await search('', '5511912340043'))[0]).sort(), ['city','id','name']);
+    assert.deepEqual(await search('', '551191234004'), []);
+    const makeInvite = (id, vendor, token, dates, recurring = false) => value(
+      "select public.circuito_create_private_invite($1,$2,$3,$4,'food',5000,'occurrence','Banca perto da entrada',$5,$6) value",
+      [toolsMarket,id,dates,recurring,vendor,token]);
+    const invitations = (id = null) => value('select public.circuito_private_invites($1) value',[id]);
+    const openLink = token => value('select public.circuito_private_invite($1) value',[token]);
+    const respond = (id, action, vendor = null, token = null) => value(
+      'select public.circuito_decide_private_invite($1,$2,$3,$4) value',[id,token,action,vendor]);
+    const direct = await makeInvite(randomUUID(), named, null,[dateOne.id,dateTwo.id]);
+    const declined = await makeInvite(randomUUID(), named, null,[dateOne.id]);
+    const revoked = await makeInvite(randomUUID(), named, null,[dateOne.id]);
+    await respond(revoked,'revoke');
+    const linkToken = '1'.repeat(64);
+    const linkId = await makeInvite(randomUUID(),null,linkToken,[dateOne.id]);
+    assert.equal(await makeInvite(linkId,null,linkToken,[dateOne.id]),linkId);
+    const expiredToken = '2'.repeat(64);
+    const expiredId = await makeInvite(randomUUID(),null,expiredToken,[dateOne.id]);
+    await db.exec('reset role');
+    await db.query("update circuito.private_invitations set expires_at=now()-interval '1 min' where id=$1",[expiredId]);
+    await as();
+    assert.equal((await openLink(linkToken)).note,null);
+    assert.equal((await openLink(expiredToken)).status,'expired');
+    await as(otherBusiness);
+    await assert.rejects(respond(direct,'accept',other), /private_invite_unavailable/);
+    await respond(linkId,'decline',other,linkToken);
+    assert.equal((await openLink(linkToken)).status,'declined');
+    await as(invitee);
+    assert.ok((await invitations()).some(i => i.id === direct && i.status === 'pending'));
+    await respond(declined,'decline');
+    await assert.rejects(respond(revoked,'accept'), /private_invite_unavailable/);
+    const privateBooking = await respond(direct,'accept');
+    assert.equal(await respond(direct,'accept'),privateBooking);
+    await assert.rejects(respond(linkId,'accept',named,linkToken), /vendor_already_booked/);
+    assert.equal((await dashboard(toolsMarket)).openings.some(ad => ad.id === privateBooking), false);
+
+    await as(newcomer);
+    const data = JSON.stringify({ name: 'Quiosque novo', category: 'food', city_id: 3550308, phone: '5511912340045',
+      published: true, owner_name: 'Pessoa Responsável' });
+    const register = (id, token, request) => value('select public.circuito_register_invited_vendor($1,$2,$3,$4) value',[data,id,token,request]);
+    const outcome = vendor => value('select public.circuito_invite_registration_outcome($1) value',[vendor]);
+    const registration = randomUUID();
+    const newVendor = await register(linkId,linkToken,registration);
+    assert.equal(await outcome(newVendor),'confirmed');
+    assert.equal(await register(linkId,linkToken,registration),newVendor);
+    assert.equal((await openLink(linkToken)).status,'accepted');
+    const expiredVendor = await register(expiredId,expiredToken,randomUUID());
+    assert.equal(await outcome(expiredVendor),'private_invite_unavailable');
+    assert.equal((await vendorPage(expiredVendor)).published,true);
+    await as(otherBusiness);
+    assert.equal(await openLink(linkToken),null);
+    await assert.rejects(respond(linkId,'accept',other,linkToken), /private_invite_unavailable/);
+    await as(owner);
+    const roster = await value('select public.circuito_date_roster($1) value',[dateOne.id]);
+    assert.ok(roster.some(item => item.invite_only && item.status==='confirmed' && item.vendor.id===named));
+    assert.ok(!roster.some(item => item.invite_only && item.status==='open'));
+    assert.equal((await invitations(toolsMarket)).find(i => i.id===declined).status,'declined');
+    assert.equal((await invitations(toolsMarket)).find(i => i.id===revoked).status,'revoked');
+    assert.equal((await dashboard(toolsMarket)).openings.find(ad => ad.id===burgerAd).spots_remaining,5);
+
+    const deferredToken = '4'.repeat(64);
+    const deferredInvite = await makeInvite(randomUUID(),null,deferredToken,[dateTwo.id]);
+    await as(newcomer);
+    const deferred = await value('select public.circuito_register_invited_vendor($1,$2,$3,$4) value', [
+      JSON.stringify({ ...JSON.parse(data), name:'Negócio aguardando publicação', published:false }),
+      deferredInvite,deferredToken,randomUUID(),
+    ]);
+    assert.equal(await outcome(deferred),'pending');
+    await db.exec('reset role');
+    await db.query('update circuito.vendors set published=true where id=$1',[deferred]);
+    await as(newcomer);
+    assert.equal(await outcome(deferred),'confirmed');
+
+    await as(owner);
+    const recurringToken = '3'.repeat(64);
+    const recurringInvite = await makeInvite(randomUUID(),null,recurringToken,[dateTwo.id],true);
+    await as(newcomer);
+    const recurringBooking = await respond(recurringInvite,'accept',newVendor,recurringToken);
+    assert.equal(await respond(recurringInvite,'accept',newVendor,recurringToken),recurringBooking);
+    await as(owner);
+    // Replacing the accepted weekday adds dates that require explicit reconfirmation.
+    await value("select public.circuito_save_schedule($1,$2,$3,null,'10:00','16:00')",[toolsMarket,[(days.weekday+1)%7],days.start]);
+    await db.exec('reset role');
+    assert.ok(await value("select count(*)::integer value from circuito.participations p join circuito.openings o on o.id=p.opening_id where o.series_opening_id=$1 and p.status='invited' and p.date_change='added'", [recurringBooking]));
+  }
+
+  // General links reuse private roster applications: no confirmation before organizer approval.
+  {
+    await as(owner);
+    const generalMarket = await profile('market', { name: 'Feira de convites gerais', address: 'Praça dos convites' });
+    await value("select public.circuito_save_schedule($1,$2,$3,null,'08:00','09:00')", [generalMarket,[days.weekday],days.start]);
+    const selected = (await marketManagement(generalMarket)).dates.slice(0,2);
+    const [userA,userB,userC] = [randomUUID(),randomUUID(),randomUUID()];
+    await db.exec('reset role');
+    await db.query('insert into auth.users values ($1,now()),($2,now()),($3,now())',[userA,userB,userC]);
+    await as(userA);
+    const vendorA=await profile('vendor',{name:'Expositor link geral A'});
+    await as(userB);
+    const vendorB=await profile('vendor',{name:'Expositor link geral B'});
+    const make = (token,type='general',id=randomUUID(),recurring=false) => value(
+      "select public.circuito_create_invite_link($1,$2,$3,$4,'any',2500,'occurrence','Trazer mesa',$5,$6) value",
+      [generalMarket,id,recurring ? [selected[0].id] : selected.map(d=>d.id),recurring,token,type]);
+    const respond = (id,vendor,token,action='accept') => value('select public.circuito_decide_private_invite($1,$2,$3,$4) value',[id,token,action,vendor]);
+    const link = token => value('select public.circuito_private_invite($1) value',[token]);
+    const entries = async () => (await dashboard(generalMarket)).entries;
+    await as(owner);
+    const token='a'.repeat(64), invite=await make(token);
+    assert.equal(await make(token,'general',invite),invite);
+    await assert.rejects(make(token,'unique',invite),/batch_request_changed/);
+    await as();
+    assert.equal((await link(token)).link_type,'general');
+    assert.equal((await link(token)).request_status,null);
+    await as(userA);
+    await assert.rejects(respond(invite,vendorB,token),/profile_unavailable/);
+    await assert.rejects(respond(invite,vendorA,'b'.repeat(64)),/private_invite_unavailable/);
+    const bookingA=await respond(invite,vendorA,token);
+    assert.equal(await respond(invite,vendorA,token),bookingA);
+    assert.equal((await link(token)).request_status,'applied');
+    assert.equal((await link(token)).status,'pending');
+    assert.equal((await entries()).filter(p=>p.series_id===bookingA).length,2);
+    assert.ok((await entries()).filter(p=>p.series_id===bookingA).every(p=>p.status==='applied'));
+    const participationA=(await entries()).find(p=>p.series_id===bookingA).id;
+    assert.ok((await entries()).find(p=>p.id===participationA).invite_only);
+    await assert.rejects(decide(participationA,'confirm'),/participation_unavailable/);
+    await as(userB);
+    const bookingB=await respond(invite,vendorB,token);
+    assert.notEqual(bookingA,bookingB);
+    assert.equal((await link(token)).request_status,'applied');
+    await assert.rejects(decide(participationA,'confirm'),/participation_unavailable/);
+    await as(owner);
+    assert.equal((await link(token)).pending_requests,2);
+    assert.ok((await notifications()).some(n=>n.kind==='application_received' && n.listing_id===bookingA));
+    assert.ok(!(await dashboard(generalMarket)).openings.some(o=>o.id===bookingA || o.id===bookingB));
+    const roster=await value('select public.circuito_date_roster($1) value',[selected[0].id]);
+    assert.ok(roster.some(p=>p.invite_only && p.status==='applied' && p.vendor.id===vendorA));
+    await db.exec('reset role');
+    await db.query("update circuito.private_invitations set expires_at=now()-interval '1 second' where id=$1",[invite]);
+    await as(owner);
+    await decide(participationA,'confirm');
+    assert.ok((await entries()).filter(p=>p.series_id===bookingA).every(p=>p.status==='confirmed'));
+    const participationB=(await entries()).find(p=>p.series_id===bookingB).id;
+    await decide(participationB,'decline');
+    assert.ok((await entries()).filter(p=>p.series_id===bookingB).every(p=>p.status==='declined'));
+    assert.equal((await link(token)).pending_requests,0);
+    await db.exec('reset role');
+    await db.query("update circuito.private_invitations set expires_at=now()+interval '7 days' where id=$1",[invite]);
+    await as(userA);
+    assert.equal((await link(token)).request_status,'confirmed');
+    assert.ok((await notifications()).some(n=>n.kind==='application_approved' && n.listing_id===bookingA));
+    await as(userB);
+    assert.equal((await link(token)).request_status,'declined');
+    assert.equal(await respond(invite,vendorB,token),bookingB,'Retry cannot resubmit a declined request');
+    await assert.rejects(value("select public.circuito_participation_send($1,$2,false,'')",[[bookingB],vendorB]),/opening_unavailable/);
+    assert.ok((await value('select public.circuito_notifications(true,true,true,null) value')).some(n=>n.kind==='application_rejected' && n.listing_id===bookingB));
+    // New registrations submit for approval, and the same general link remains reusable.
+    await as(userC);
+    const registered=await value('select public.circuito_register_invited_vendor($1,$2,$3,$4) value',[
+      JSON.stringify({name:'Novo expositor geral',category:'food',city_id:3550308,phone:'5511912340051',published:true,owner_name:'Pessoa Responsável'}),
+      invite,token,randomUUID()]);
+    assert.equal(await value('select public.circuito_invite_registration_outcome($1) value',[registered]),'applied');
+    const registrationEntry=(await entries()).find(p=>p.vendor_id===registered);
+    assert.equal(registrationEntry.status,'applied');
+    await as(owner);
+    await respond(invite,null,null,'revoke');
+    assert.ok((await entries()).filter(p=>p.vendor_id===registered).every(p=>p.status==='withdrawn'));
+    assert.ok((await entries()).filter(p=>p.series_id===bookingA).every(p=>p.status==='confirmed'));
+    await as(userC);
+    assert.equal((await link(token)).status,'revoked');
+    await assert.rejects(decide(registrationEntry.id,'confirm'),/participation_unavailable/);
+    // Link expiry and cadence changes prevent new submissions and stale approvals.
+    await as(owner);
+    const expToken='b'.repeat(64), exp=await make(expToken);
+    await db.exec('reset role');
+    await db.query("update circuito.private_invitations set expires_at=now()-interval '1 second' where id=$1",[exp]);
+    await as(userB);
+    await assert.rejects(respond(exp,vendorB,expToken),/private_invite_unavailable/);
+    await as(owner);
+    const recToken='c'.repeat(64), rec=await make(recToken,'general',randomUUID(),true);
+    await dateEdit(generalMarket,null,days.extra);
+    await as(userB);
+    const recBooking=await respond(rec,vendorB,recToken);
+    const recurringEntries=(await entries()).filter(p=>p.series_id===recBooking);
+    assert.ok(recurringEntries.every(p=>!p.scope_days.includes(days.extra)), 'Private invitation summaries exclude unrelated custom dates');
+    await as(owner);
+    const recEntry=(await entries()).find(p=>p.series_id===recBooking);
+    const privateApprovals = await value('select public.circuito_organizer_approvals($1,$2) value', [generalMarket,selected[0].day]);
+    const privateApproval = privateApprovals.items.find(p=>p.series_id===recBooking);
+    assert.equal(privateApproval.invite_only, true, 'Roster approvals identify private bookings');
+    assert.deepEqual(privateApproval.scope_days, recEntry.scope_days, 'Roster and notification approval screens show the same actual dates');
+    const customApprovals = await value('select public.circuito_organizer_approvals($1,$2) value', [generalMarket,days.extra]);
+    assert.ok(!customApprovals.items.some(p=>p.series_id===recBooking), 'Unrelated custom dates do not show private approval requests');
+    await decide(recEntry.id,'confirm');
+    assert.ok((await entries()).filter(p=>p.series_id===recBooking).every(p=>p.status==='confirmed'));
+    const staleToken='d'.repeat(64), stale=await make(staleToken,'general',randomUUID(),true);
+    await as(userC);
+    const staleBooking=await respond(stale,registered,staleToken);
+    await as(owner);
+    const staleEntry=(await entries()).find(p=>p.series_id===staleBooking);
+    await value("select public.circuito_save_schedule($1,$2,$3,null,'08:30','09:30')",[generalMarket,[days.weekday],days.start]);
+    await assert.rejects(decide(staleEntry.id,'confirm'),/private_invite_unavailable/);
+    await as(userB);
+    await assert.rejects(value("select * from circuito.general_invite_requests"),/permission denied/);
+    await assert.rejects(value("select circuito.decide_participation_base($1,'confirm','')",[staleEntry.id]),/permission denied/);
   }
 
   await as(outsider);

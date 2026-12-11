@@ -1,6 +1,11 @@
 import { defaultMarketRadius, loadLanguagePreference, saveLanguagePreference, setLanguage, t, useLanguage, type Language } from './src/circuito-language';
 import { DefaultCityContext, useDiscoveryLocationPreference, useProfileLocationPreference } from './src/circuito-preferences';
 import { PageScrollContext } from './src/discovery-covers';
+import { randomUUID } from 'expo-crypto';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { BulkOpeningWizard, InviteDetails, PrivateInviteEditor, PrivateInvites } from './src/circuito-roster-tools';
+import { InviteScanner } from './src/circuito-invite-scanner';
+import { inviteToken, rememberInviteLink, restoreInviteLink, type InviteReference } from './src/roster-invite-links';
 import { BookingRemovalDetails, NotificationBell, NotificationInbox, PushAlertSettings, useNotificationCount } from './src/circuito-notifications';
 import { disconnectPushAlerts, observeNotificationPush, notificationPushAvailable } from './src/rating-push';
 import HeaderBackdrop from './src/header-backdrop';
@@ -12,7 +17,7 @@ import Constants, { ExecutionEnvironment } from 'expo-constants';
 
 import { Activity, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentRef, type ReactElement, type ReactNode } from 'react';
 
-import { ActivityIndicator, BackHandler, Image, Keyboard, Platform, Pressable, ScrollView, StyleSheet, Text, type TextInput, View } from 'react-native';
+import { ActivityIndicator, BackHandler, Image, Keyboard, Linking, Platform, Pressable, ScrollView, StyleSheet, Text, type TextInput, View } from 'react-native';
 import Animated, {
   cubicBezier, Easing, Extrapolation, interpolate, ReduceMotion, useAnimatedReaction, useAnimatedScrollHandler, useAnimatedStyle,
   useDerivedValue, useReducedMotion, useSharedValue, withTiming, type SharedValue,
@@ -21,7 +26,7 @@ import { scheduleOnRN } from 'react-native-worklets';
 
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 
-import { api, bostonQaEnabled, configured, errorMessage, guestPreview, type AccountRole, type AppNotification, type CircuitoAccount, type Kind, type Market, type MarketDate, type NotificationTarget, type Opening, type OpeningCategory, type OrganizerBookingRemoval, type Profile, type VisitFilters } from './src/circuito-api';
+import { api, bostonQaEnabled, configured, errorMessage, guestPreview, type AccountRole, type AppNotification, type CircuitoAccount, type Kind, type Market, type MarketDate, type NotificationTarget, type Opening, type OpeningCategory, type OrganizerBookingRemoval, type PrivateInvite, type Profile, type VisitFilters } from './src/circuito-api';
 import { AppleSignInButton } from './src/apple-sign-in';
 import { bostonQaCredentials, type BostonQaRole } from './src/boston-qa';
 import { AccountSafety } from './src/circuito-moderation';
@@ -45,7 +50,7 @@ import { Button, color, Empty, ErrorText, Field, Icon, layout, SectionHeading, S
 
 type Tab = 'dashboard' | 'explore' | 'markets' | 'account' | 'calendar' | 'ads';
 type RosterPage = { type: 'roster'; kind: 'market'; id: string; section: RosterSection; filter?: RosterFilter };
-type ProfilePublicationPage = { type: 'profilePublication'; kind: Kind; id: string; city: City };
+type ProfilePublicationPage = { type: 'profilePublication'; kind: Kind; id: string; city: City; invite?: InviteReference };
 type Navigation = { tab: Tab; stacks: Partial<Record<Tab, Page[]>> };
 
 type Page =
@@ -54,7 +59,13 @@ type Page =
 
   | RosterPage
 
-  | { type: 'profile'; kind: Kind; profile?: Profile; profileId?: string }
+  | { type: 'profile'; kind: Kind; profile?: Profile; profileId?: string; invite?: InviteReference }
+  | { type: 'alertSetup'; role: 'vendor' | 'admin'; token?: string }
+  | { type: 'bulkOpenings'; market: Market; date: MarketDate; dates: MarketDate[]; initialCategory?: OpeningCategory }
+  | { type: 'createInvite'; market: Market; date: MarketDate; dates: MarketDate[] }
+  | { type: 'privateInvites'; marketId?: string }
+  | { type: 'inviteScanner' }
+  | { type: 'inviteDetails'; token?: string; invite?: PrivateInvite }
   | ProfilePublicationPage
   | { type: 'vendorConfiguration'; id: string }
 
@@ -82,6 +93,9 @@ const languages = [
   { id: 'pt-BR', label: 'Português (Brasil)' },
   { id: 'en', label: 'English' },
 ] as const;
+const setupStorageKey = (id: string) => 'comabem.onboarding-alerts.' + id;
+const invitedRegistrationKey = (id: string) => 'comabem.invited-registration.' + id;
+type SavedInvitedRegistration = { reference: InviteReference; publication?: { id: string; city: City } };
 const navBottom = 10;
 const headerMinHeight = 57;
 const headerFadeHeight = 30;
@@ -115,7 +129,7 @@ function currentPageTitle(tab: Tab, page: Page | undefined, role: AccountRole | 
     case 'vendorConfiguration': return t('Configurar expositor');
     case 'schedule': return t('Agenda da feira');
     case 'date': return page.date ? t('Editar data da feira') : t('Nova data da feira');
-    case 'opening': return page.opening ? t('Editar vaga') : t('Criar vaga para expositor');
+    case 'opening': return page.opening ? t('Editar anúncio') : t('Criar anúncio');
     case 'participations': return page.listingId ? t('Vaga') : page.section === 'openings' || role === 'vendor' ? t('Anúncios') : t('Expositores');
     case 'listingApplication': return t('Inscrever negócio');
     case 'applicationReceipt': return t('Inscrição enviada');
@@ -123,13 +137,20 @@ function currentPageTitle(tab: Tab, page: Page | undefined, role: AccountRole | 
     case 'language': return t('Idioma');
     case 'notifications': return t('Notificações');
     case 'bookingRemoval': return t(page.notice.all_bookings ? 'Todas as próximas participações removidas' : 'Participação removida pelo organizador');
+    case 'alertSetup': return t('Configurar alertas');
+    case 'bulkOpenings': return t('Criar anúncios');
+    case 'createInvite': return t('Convidar expositor');
+    case 'privateInvites': return t(page.marketId ? 'Convites enviados' : 'Convites de feiras');
+    case 'inviteScanner': return t('Escanear convite');
+    case 'inviteDetails': return t('Convite de feira');
     case 'pushAlerts': return t('Configurar alertas');
   }
 }
 
 function isEditingPage(page?: Page) {
   return page?.type === 'profile' || page?.type === 'schedule' || page?.type === 'date'
-    || page?.type === 'opening' || page?.type === 'listingApplication';
+    || page?.type === 'opening' || page?.type === 'listingApplication'
+    || page?.type === 'bulkOpenings' || page?.type === 'createInvite' || page?.type === 'alertSetup';
 }
 
 function initialNavigation(): Navigation {
@@ -298,6 +319,7 @@ function ComaBem() {
   }, []);
 
   const accountId = useRef<string | undefined>(undefined);
+  const activeInviteToken = useRef<string | undefined>(undefined);
 
   const { tab, stacks } = navigation;
   const stack = stacks[tab] ?? [];
@@ -411,7 +433,11 @@ function ComaBem() {
 
     const controller = new AbortController();
 
-    api.accountProfile(controller.signal).then(value => {
+    Promise.all([
+      api.accountProfile(controller.signal),
+      AsyncStorage.getItem(setupStorageKey(signedInId)).catch(() => null),
+      AsyncStorage.getItem(invitedRegistrationKey(signedInId)).catch(() => null),
+    ]).then(([value, setup, invited]) => {
       if (controller.signal.aborted) return;
       const activeRole = value.name && value.phone ? value.role : null;
       setRole(activeRole);
@@ -425,8 +451,23 @@ function ComaBem() {
           }
         }).catch(() => {});
       }
-      if (activeRole) setNavigation(current => current.stacks[current.tab]?.length
-        ? current : { ...current, tab: homeTab[activeRole] });
+      if (activeRole && activeRole !== 'consumer' && setup === activeRole) {
+        setNavigation(current => ({ tab: homeTab[activeRole], stacks: {
+          ...current.stacks, [homeTab[activeRole]]: [{ type: 'alertSetup', role: activeRole, token: activeInviteToken.current }],
+        } }));
+      } else if (activeRole === 'vendor' && invited) {
+        try {
+          const { reference, publication } = JSON.parse(invited) as SavedInvitedRegistration;
+          const next: Page = publication ? { type: 'profilePublication', kind: 'vendor', ...publication, invite: reference }
+            : { type: 'profile', kind: 'vendor', invite: reference };
+          setNavigation({ tab: 'dashboard', stacks: { dashboard: [next] } });
+        } catch { void AsyncStorage.removeItem(invitedRegistrationKey(signedInId)).catch(() => {}); }
+      } else if (activeRole) setNavigation(current => {
+        if (current.stacks[current.tab]?.length) return current;
+        const tab = homeTab[activeRole];
+        const token = activeInviteToken.current;
+        return token ? { tab, stacks: { [tab]: [{ type: 'inviteDetails', token }] } } : { ...current, tab };
+      });
     })
 
       .catch(async failure => {
@@ -491,6 +532,47 @@ function ComaBem() {
       return [...pages, next];
     }, 'push');
   }, [setStack]);
+
+  const openInviteLink = useCallback((token: string) => {
+    if (activeInviteToken.current !== token) {
+      activeInviteToken.current = token;
+      void rememberInviteLink(token);
+    }
+    setNavigation(current => {
+      const pages = current.stacks[current.tab] ?? [];
+      const top = pages.at(-1);
+      if ((top?.type === 'alertSetup' || top?.type === 'inviteDetails') && top.token === token) return current;
+      const next: Page = top?.type === 'alertSetup' ? { ...top, token } : { type: 'inviteDetails', token };
+      const replace = top?.type === 'alertSetup' || top?.type === 'inviteDetails' || top?.type === 'inviteScanner';
+      return { ...current, stacks: { ...current.stacks, [current.tab]: replace ? [...pages.slice(0, -1), next] : [...pages, next] } };
+    });
+  }, [setNavigation]);
+
+  useEffect(() => {
+    let active = true;
+    function show(token: string) {
+      if (active) openInviteLink(token);
+    }
+    if (Platform.OS === 'web') {
+      const token = inviteToken(window.location.href, /^(localhost|127\.0\.0\.1)$/.test(window.location.hostname) ? window.location.origin : undefined);
+      if (token) {
+        const clean = new URL(window.location.href);
+        clean.pathname = '/';
+        window.history.replaceState(window.history.state, '', clean);
+        show(token);
+      } else void restoreInviteLink().then(restored => { if (restored) show(restored); });
+      return () => { active = false; };
+    }
+    const subscription = Linking.addEventListener('url', ({ url }) => {
+      const token = inviteToken(url);
+      if (token) show(token);
+    });
+    void Linking.getInitialURL().then(async url => {
+      const token = (url && inviteToken(url)) || await restoreInviteLink();
+      if (token) show(token);
+    }).catch(() => {});
+    return () => { active = false; subscription.remove(); };
+  }, [openInviteLink]);
 
   const pushAlertRole = role === 'vendor' || role === 'admin' ? role : undefined;
   const pushAlertRecipient = notificationPushAvailable && ready && pushAlertRole ? account?.id : undefined;
@@ -597,12 +679,46 @@ function ComaBem() {
     setModal(undefined);
     setNotice('');
     const target = homeTab[value];
+    const token = activeInviteToken.current;
     const registration: Page[] = firstSetup && value !== 'consumer'
-      ? [{ type: 'profile', kind: value === 'admin' ? 'market' : 'vendor' }] : [];
+      ? [{ type: 'alertSetup', role: value, token }] : token ? [{ type: 'inviteDetails', token }] : [];
     setNavigation({ tab: target, stacks: registration.length ? { [target]: registration } : {} });
 
     changed();
 
+  }
+
+  function finishAlerts(setup: Extract<Page, { type: 'alertSetup' }>, denied: boolean) {
+    if (account) void AsyncStorage.removeItem(setupStorageKey(account.id)).catch(() => {});
+    const token = setup.token ?? activeInviteToken.current;
+    const next: Page = token ? { type: 'inviteDetails', token } :
+      { type: 'profile', kind: setup.role === 'vendor' ? 'vendor' : 'market' };
+    setStack(pages => pages.at(-1) === setup ? [...pages.slice(0, -1), next] : pages);
+    if (denied) setNotice(t('Notificações desativadas neste aparelho. Você pode ativá-las na sua conta.'));
+  }
+
+  function clearInviteFlow() {
+    activeInviteToken.current = undefined;
+    void rememberInviteLink();
+    if (account) void AsyncStorage.removeItem(invitedRegistrationKey(account.id)).catch(() => {});
+  }
+
+  function finishInviteRegistration(publication: ProfilePublicationPage) {
+    const reference = publication.invite;
+    if (!reference) { finishProfilePublication(publication); return; }
+    void api.inviteRegistrationOutcome(publication.id).then(outcome => {
+      if (outcome !== 'confirmed' && outcome !== 'applied') throw new Error(outcome ?? 'private_invite_unavailable');
+      clearInviteFlow();
+      changed();
+      finishProfilePublication(publication);
+      setNotice(t(outcome === 'applied' ? 'Negócio publicado. Solicitação enviada para aprovação.' : 'Negócio publicado e participação confirmada.'));
+    }).catch(failure => {
+      const retryable = typeof failure === 'object' && failure && 'message' in failure &&
+        ['network_unavailable', 'service_unavailable'].includes(String(failure.message));
+      if (!retryable) clearInviteFlow();
+      if (!retryable) finishProfilePublication(publication);
+      setNotice(t('Seu negócio foi publicado. Não foi possível confirmar a participação.') + ' ' + errorMessage(failure));
+    });
   }
 
   function gated(title: string, text: string) {
@@ -613,7 +729,11 @@ function ComaBem() {
 
   function renderScreen(page?: Page) {
     const renderPage: RenderPage = (body, header) => <PageViewport compact={compact} showHeader={showHeader}
-      title={header?.title ?? currentPageTitle(tab, page, role)} backAction={header?.back ?? (page && { onPress: back })}
+      title={header?.title ?? currentPageTitle(tab, page, role)} backAction={header?.back ?? (page && { onPress: () => {
+        if (page.type === 'inviteDetails' && page.token) clearInviteFlow();
+        if (page.type === 'alertSetup') { finishAlerts(page, false); return; }
+        back();
+      } })}
       notificationBell={notificationScope && page?.type !== 'notifications'
         ? { count: notifications.count, onPress: () => push({ type: 'notifications' }) } : undefined}
       headerProgress={headerProgress} profileDetail={page?.type === 'detail'} profileHero={header?.profileHero}
@@ -645,7 +765,49 @@ function ComaBem() {
       {account && <Button variant="danger" icon="delete-outline" onPress={() => setModal('delete')}>{t('Excluir minha conta')}</Button>}
     </> : role === null ? <RolePicker signupLanguage={language} savedLanguage={account?.language}
       scrollToTop={scrollToTop} selected={(value, city, vendorCity) => roleSelected(value, city, vendorCity, true)}
+      prepareRole={async value => {
+        if (!account) return;
+        const key = setupStorageKey(account.id);
+        await (value === 'consumer' ? AsyncStorage.removeItem(key) : AsyncStorage.setItem(key, value)).catch(() => {});
+      }}
       preference={preferredLocation} rememberLocation={profileLocation.remember} /> : <ActivityIndicator color={color.green} />);
+
+    if (page?.type === 'alertSetup' && account && role === page.role) return renderPage(
+      <PushAlertSettings key={account.id + '/' + role} recipient={account.id} role={role} language={language}
+        onContinue={denied => finishAlerts(page, denied)} />);
+    if (page?.type === 'bulkOpenings' && role === 'admin') return (
+      <BulkOpeningWizard market={page.market} date={page.date} dates={page.dates} scrollToTop={scrollToTop} renderPage={renderPage}
+        initialCategory={page.initialCategory}
+        cancel={back} done={() => saved(t('Anúncios publicados.'))} />);
+    if (page?.type === 'createInvite' && role === 'admin') return renderPage(
+      <PrivateInviteEditor market={page.market} date={page.date} dates={page.dates} scrollToTop={scrollToTop}
+        cancel={back} done={() => saved(t('Convite criado.'))} />);
+    if (page?.type === 'privateInvites' && role === (page.marketId ? 'admin' : 'vendor')) return renderPage(<>
+      {!page.marketId && <Button icon="camera-plus-outline" onPress={() => push({ type: 'inviteScanner' })}>{t('Escanear convite')}</Button>}
+      <PrivateInvites marketId={page.marketId} revision={revision} open={invite => push({ type: 'inviteDetails', invite })}
+        manageRequests={() => push({ type: 'participations', marketId: page.marketId, section: 'entries', initialPending: true })} />
+    </>);
+    if (page?.type === 'inviteScanner' && role === 'vendor') return renderPage(
+      <InviteScanner focused={page === stack.at(-1)} onOpen={openInviteLink} />);
+    if (page?.type === 'inviteDetails') return renderPage(
+      <InviteDetails token={page.token} invite={page.invite} signedIn={!!account} vendorRole={role === 'vendor'} login={login}
+        selectRole={switchRole}
+        register={reference => {
+          if (!account) return;
+          const registration = { ...reference, request: randomUUID() };
+          void AsyncStorage.setItem(invitedRegistrationKey(account.id), JSON.stringify({ reference: registration })).catch(() => {});
+          push({ type: 'profile', kind: 'vendor', invite: registration });
+        }}
+        done={(invite, accepted) => {
+          clearInviteFlow();
+          changed();
+          if (accepted) setStack(pages => [...pages.slice(0, -1),
+            { type: 'detail', kind: 'market', id: invite.market_id, dateId: invite.dates[0]?.id }]);
+          else back();
+          setNotice(t(accepted ? invite.link_type === 'general' && invite.request_status !== 'confirmed'
+            ? 'Solicitação enviada. Aguarde a aprovação do organizador.' : 'Participação confirmada.' : 'Convite recusado.'));
+        }}
+        dismiss={() => { clearInviteFlow(); back(); }} />);
 
     if (page?.type === 'detail' || page?.type === 'roster') return <EntityDetail key={page.type + page.kind + page.id} renderPage={renderPage}
       kind={page.kind} id={page.id} signedIn={!!account} vendorMode={role === 'vendor'} adminMode={role === 'admin'}
@@ -660,6 +822,18 @@ function ComaBem() {
         },
         details: page.filter ? { filter: page.filter, changeFilter: updateRoster } : undefined,
       } : undefined}
+      rosterTools={role === 'admin' ? (market, date, dates) => <Panel>
+        {date && <>
+          <Button icon="bullhorn-outline" disabled={date.canceled || date.ended}
+            onPress={() => push({ type: 'bulkOpenings', market, date, dates })}>{t('Criar anúncios')}</Button>
+          <Button variant="secondary" icon="account-check-outline" disabled={date.canceled || date.ended}
+            onPress={() => push({ type: 'createInvite', market, date, dates })}>{t('Convidar expositor')}</Button>
+        </>}
+        <Button variant="secondary" icon="email-outline" onPress={() => push({ type: 'privateInvites', marketId: market.id })}>
+          {t('Convites enviados')}
+        </Button>
+      </Panel> : undefined}
+      createRosterOpening={(market, date, dates, initialCategory) => push({ type: 'bulkOpenings', market, date, dates, initialCategory })}
       revision={revision} login={guestPreview ? undefined : login} open={open}
       edit={profile => push(page.type === 'roster' || profile.photos_deferred ? { type: 'profile', kind: page.kind, profileId: profile.id } :
         { type: 'profile', kind: page.kind, profile })}
@@ -680,25 +854,28 @@ function ComaBem() {
         <Button onPress={switchRole}>{t('Trocar de perfil')}</Button>
       </>);
       const editorProps = {
-        cancel: back, scrollToTop, renderPage,
+        cancel: () => { if (page.invite) clearInviteFlow(); back(); }, scrollToTop, renderPage,
         done: (id: string, city: City) => {
           changed();
           if (page.kind === 'vendor' && !defaultCity) setDefaultCity(city);
           if (page.profile || page.profileId) { back(); setNotice(t('Cadastro atualizado.')); }
           else {
             setNotice('');
+            if (page.invite) void AsyncStorage.setItem(invitedRegistrationKey(account.id),
+              JSON.stringify({ reference: page.invite, publication: { id, city } })).catch(() => {});
             setStack(values => values.at(-1) === page
-              ? [...values.slice(0, -1), { type: 'profilePublication', kind: page.kind, id, city }]
+              ? [...values.slice(0, -1), { type: 'profilePublication', kind: page.kind, id, city, invite: page.invite }]
               : values);
           }
         },
       };
       return page.profileId ? <ExistingProfileEditor {...editorProps} id={page.profileId} kind={page.kind} /> :
-        <ProfileEditor {...editorProps} initial={page.profile} kind={page.kind}
+        <ProfileEditor {...editorProps} inviteRegistration={page.invite} initial={page.profile} kind={page.kind}
           draftKey={Platform.OS === 'web' && !page.profile ? account.id + '/' + page.kind : undefined} />;
     }
 
-    if (page?.type === 'profilePublication') return <ProfilePublicationScreen publication={page} onComplete={finishProfilePublication} />;
+    if (page?.type === 'profilePublication') return <ProfilePublicationScreen publication={page}
+      onComplete={page.invite ? finishInviteRegistration : finishProfilePublication} notice={page.invite ? notice : undefined} />;
     if (page?.type === 'vendorConfiguration' && role === 'vendor') return renderPage(
       <VendorConfiguration key={page.id} id={page.id} revision={revision}
         view={() => open('vendor', page.id)}
@@ -713,6 +890,7 @@ function ComaBem() {
       cancel={back} done={() => saved(t('Vaga salva.'))} />);
     if (page?.type === 'notifications' && notificationScope) return <NotificationInbox key={notificationScope}
       onOpen={openInboxNotification} onClear={refreshNotifications} refreshRevision={notifications.refreshRevision}
+      openInvites={role === 'vendor' ? () => push({ type: 'privateInvites' }) : undefined}
       renderPage={renderPage} scrollToTop={scrollToTop} />;
     if (page?.type === 'bookingRemoval' && account && role === 'vendor') return renderPage(
       <BookingRemovalDetails notice={page.notice} />);
@@ -770,6 +948,8 @@ function ComaBem() {
         <Button variant="secondary" icon="account-switch-outline" onPress={switchRole}>{t('Trocar de perfil')}</Button>
         {role === 'vendor' && <Button variant="secondary" icon="storefront-outline"
           onPress={() => push({ type: 'businesses' })}>{t('Meus negócios')}</Button>}
+        {role === 'vendor' && <Button variant="secondary" icon="email-outline"
+          onPress={() => push({ type: 'privateInvites' })}>{t('Convites de feiras')}</Button>}
         {pushAlertRecipient && <Button variant="secondary" icon="bell-outline"
           onPress={() => push({ type: 'pushAlerts' })}>{t('Ativar alertas')}</Button>}
         <AccountSafety key={account.id} changed={changed} />
@@ -1079,8 +1259,8 @@ const popperBurst = {
 };
 const popperEasing = cubicBezier(0.23, 1, 0.32, 1);
 
-function ProfilePublicationScreen({ publication, onComplete }: {
-  publication: ProfilePublicationPage; onComplete: (publication: ProfilePublicationPage) => void;
+function ProfilePublicationScreen({ publication, onComplete, notice }: {
+  publication: ProfilePublicationPage; notice?: string; onComplete: (publication: ProfilePublicationPage) => void;
 }) {
   const { kind, id, city } = publication;
   const market = kind === 'market';
@@ -1090,9 +1270,13 @@ function ProfilePublicationScreen({ publication, onComplete }: {
   const { value: profile, loading, reload } = useResource<Profile | null>(loadProfile);
   const published = profile?.published === true;
 
+  const completed = useRef(false);
   useEffect(() => {
-    if (!published) return;
-    const timeout = setTimeout(() => onComplete(publication), publicationCelebrationDuration);
+    if (!published || completed.current) return;
+    const timeout = setTimeout(() => {
+      completed.current = true;
+      onComplete(publication);
+    }, publicationCelebrationDuration);
     return () => clearTimeout(timeout);
   }, [published, publication, onComplete]);
 
@@ -1108,7 +1292,9 @@ function ProfilePublicationScreen({ publication, onComplete }: {
     status = t('Não foi possível confirmar o status da publicação.');
   } else if (profile.review_ticket) {
     title = t('Em análise');
-    status = t('A moderação analisa o conteúdo e as fotos antes de publicar.');
+    status = t(publication.invite
+      ? 'Seu negócio foi salvo. A vaga será confirmada quando o perfil for publicado e o convite continuar disponível.'
+      : 'A moderação analisa o conteúdo e as fotos antes de publicar.');
   } else if (profile.review_rejected) {
     title = t('Ajustes necessários');
     status = t('Edite o cadastro para enviar o conteúdo para uma nova análise.');
@@ -1134,7 +1320,10 @@ function ProfilePublicationScreen({ publication, onComplete }: {
     {status && <Text style={styles.celebrationStatus}>{status}</Text>}
     {(loading || (published && !reducedMotion)) && <ActivityIndicator aria-hidden color={color.green} />}
     {!loading && !profile && <Button variant="secondary" onPress={reload}>{t('Tentar novamente')}</Button>}
-    {!published && <Button onPress={() => onComplete(publication)}>
+    {!!notice && <ErrorText>{notice}</ErrorText>}
+    {!!notice && published && publication.invite && <Button onPress={() => onComplete(publication)}>{t('Tentar novamente')}</Button>}
+    {!published && publication.invite && <Button variant="secondary" onPress={reload}>{t('Verificar publicação')}</Button>}
+    {!published && !publication.invite && <Button onPress={() => onComplete(publication)}>
       {t(market ? 'Gerenciar feira' : 'Ver perfil do expositor')}
     </Button>}
   </ScrollView>;
@@ -1150,8 +1339,9 @@ function SplashScreen({ loadingPreference = false }: { loadingPreference?: boole
   </View>;
 }
 
-function RolePicker({ current, signupLanguage, savedLanguage, selected, cityChanged, preference, rememberLocation, scrollToTop }: {
+function RolePicker({ current, signupLanguage, savedLanguage, selected, prepareRole, cityChanged, preference, rememberLocation, scrollToTop }: {
   current?: AccountRole; signupLanguage?: Language; savedLanguage?: Language;
+  prepareRole?: (role: AccountRole) => Promise<void>;
   selected: (role: AccountRole, city?: City, vendorCity?: City) => void; cityChanged?: (city?: City) => void;
   preference?: LocationPreference; rememberLocation: (value: LocationPreference) => void; scrollToTop?: () => void;
 }) {
@@ -1248,6 +1438,7 @@ function RolePicker({ current, signupLanguage, savedLanguage, selected, cityChan
 
     try {
       if (signupLanguage && signupLanguage !== savedLanguage) await api.saveAccountLanguage(signupLanguage);
+      await prepareRole?.(role);
       const profile = await api.saveAccountProfile(role, name.trim(), normalized, city);
       if (!current && !point) rememberLocation({ mode: 'manual' });
       selected(role, city, profile.vendor_city ?? undefined);

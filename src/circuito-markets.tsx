@@ -1,3 +1,4 @@
+import type { InviteReference } from './roster-invite-links';
 import { displayDate, displayDistance, getLanguage, locale, marketRadii, t, useLanguage } from './circuito-language';
 import { readDevicePoint } from './circuito-location';
 import type { DiscoveryLocation } from './circuito-discovery-location';
@@ -370,7 +371,7 @@ function useMarketLineup(dateId: string | undefined, revision: number) {
   return usePagedResource(load, revision);
 }
 
-export function EntityDetail({ kind, id, signedIn, revision, login, open, edit, manage, showParticipations, showListing, showRoster, marketDeleted, roster, initialDateId, initialTab, vendorMode = false, adminMode = false, changed, renderPage }: {
+export function EntityDetail({ kind, id, signedIn, revision, login, open, edit, manage, showParticipations, showListing, showRoster, marketDeleted, roster, rosterTools, createRosterOpening, initialDateId, initialTab, vendorMode = false, adminMode = false, changed, renderPage }: {
 
   initialDateId?: string; initialTab?: 'dates' | 'reviews';
   kind: Kind; id: string; signedIn: boolean; revision: number; login?: () => void; vendorMode?: boolean;
@@ -383,6 +384,8 @@ export function EntityDetail({ kind, id, signedIn, revision, login, open, edit, 
   marketDeleted: () => void;
   roster?: { section: RosterSection; dateId?: string; day?: string; chooseDate: (dateId: string) => void;
     openSection: OpenRosterSection; details?: RosterDetails };
+  rosterTools?: (market: Market, date: MarketDate | undefined, dates: MarketDate[]) => ReactNode;
+  createRosterOpening: (market: Market, date: MarketDate, dates: MarketDate[], category: OpeningCategory) => void;
   changed: () => void;
   renderPage: RenderPage;
 
@@ -545,12 +548,13 @@ export function EntityDetail({ kind, id, signedIn, revision, login, open, edit, 
     return renderPage(<>
       <Text style={ui.label}>{market.name}</Text>
       {dates.length > 0 && <RosterDatePicker dates={dates} through={datesThrough} date={date} chooseDate={roster.chooseDate} />}
+      {!roster.details && rosterTools?.(market, date, dates)}
       {date ? <>
         {date.canceled && <StatusTag warning>{t('Data cancelada')}</StatusTag>}
         {!date.canceled && date.ended && <StatusTag>{t('Data encerrada')}</StatusTag>}
         <DateRoster date={date} city={market.city} revision={revision} details={roster.details}
           show={filter => showRoster(market.id, date.id, filter)}
-          create={category => manage('opening', market, date, false, category)}
+          create={category => createRosterOpening(market, date, dates, category)}
           openListing={openingId => showListing(market.id, openingId, date.day)}
           renderApprovals={category => date.canceled ? <Text style={ui.body}>{t('Nenhuma inscrição aguardando aprovação para esta data.')}</Text> :
             <OrganizerApprovals marketId={market.id} day={date.day} category={category} revision={revision} onChange={changed}
@@ -1053,43 +1057,75 @@ function MarketSummary({ market, initialDateId, revision }: { market: Market; in
   </>;
 }
 
-function RosterCategoryTiles({ category, listings, create, show, creationDisabled }: {
-  category: OpeningCategory; listings: DateRosterListing[]; create: () => void;
-  show: (status: 'open' | 'confirmed') => void; creationDisabled: boolean;
-}) {
-  const open = new Map<string, number>();
-  const applications = new Map<string, number>();
-  let confirmed = 0;
-  for (const item of listings) {
-    if (item.status === 'open') open.set(item.opening_id, Math.max(open.get(item.opening_id) ?? 0, item.pending_approvals ?? 0));
-    else if (item.status === 'applied') applications.set(item.opening_id, (applications.get(item.opening_id) ?? 0) + 1);
-    else if (item.status === 'confirmed') confirmed += 1;
-  }
-  const pending = [...open].reduce((count, [id, total]) => count + Math.max(total, applications.get(id) ?? 0), 0);
-  const label = rosterCategoryLabel(category);
+const rosterStatusGroups = [
+  { status: 'open', label: 'Anúncios abertos', icon: 'bullhorn-outline', ink: color.green, surface: color.light },
+  { status: 'applied', label: 'Aprovações pendentes', icon: 'clock-outline', ink: color.goldInk, surface: color.goldSurface },
+  { status: 'confirmed', label: 'Confirmados', icon: 'account-check-outline', ink: '#137A42', surface: '#E7F6ED' },
+  { status: 'canceled', label: 'Canceladas', icon: 'close-circle-outline', ink: color.danger, surface: color.dangerSurface },
+] as const;
 
-  return <View style={rosterStyles.tiles}>
-    <Pressable accessibilityRole="button" accessibilityLabel={t('Criar vaga para expositor · ') + label}
-      disabled={creationDisabled} aria-disabled={creationDisabled} onPress={create}
-      style={({ pressed }) => [rosterStyles.tile, rosterStyles.createTile, (pressed || creationDisabled) && ui.pressed]}>
-      <Icon name="plus-circle-outline" size={26} />
-      <Text style={rosterStyles.tileLabel}>{t('Criar vaga')}</Text>
+function RosterCategorySummary({ category, listings, expanded, toggle, children }: {
+  category: OpeningCategory; listings: DateRosterListing[]; expanded: boolean; toggle: () => void; children?: ReactNode;
+}) {
+  const open = new Set(listings.filter(item => item.status === 'open').map(item => item.opening_id)).size;
+  const summaries = rosterStatusGroups.map(group => ({ ...group,
+    count: group.status === 'open' ? open : listings.filter(item => item.status === group.status).length,
+  })).filter(group => group.count > 0);
+  const label = rosterCategoryLabel(category);
+  return <View style={rosterStyles.categorySummary}>
+    <Pressable accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ expanded }} aria-expanded={expanded}
+      onPress={toggle} style={({ pressed }) => [rosterStyles.categorySummaryHeader, pressed && ui.pressed]}>
+      <View style={rosterStyles.categoryIcon}>
+        <Icon name={category === 'any' ? 'shape-outline' : categoryIcons[category]} size={22} />
+      </View>
+      <View style={rosterStyles.categorySummaryTitle}>
+        <Text style={ui.label}>{label}</Text>
+        {summaries.length > 0 && <View style={rosterStyles.statusSummaries}>
+          {summaries.map(group => <View key={group.status}
+            style={[rosterStyles.statusSummary, { backgroundColor: group.surface }]}>
+            <Icon name={group.icon} size={14} tint={group.ink} />
+            <Text style={[rosterStyles.statusSummaryText, { color: group.ink }]}>{group.count} · {t(group.label)}</Text>
+          </View>)}
+        </View>}
+      </View>
+      <Icon name={expanded ? 'chevron-up' : 'chevron-down'} />
     </Pressable>
-    <Pressable accessibilityRole="button" accessibilityLabel={label + t(' · Vagas abertas · ') + open.size +
-        (pending ? ' · ' + pending + (pending === 1 ? t(' aprovação pendente') : t(' aprovações pendentes')) : '')}
-      onPress={() => show('open')} style={({ pressed }) => [rosterStyles.tile, pressed && ui.pressed]}>
-      <Icon name="bullhorn-outline" size={26} />
-      <Text style={rosterStyles.tileLabel}>{t('Vagas abertas')}</Text>
-      <Text style={ui.sectionTitle}>{open.size}</Text>
-      {pending > 0 && <Text style={rosterStyles.pending}>{pending} {pending === 1 ? 'pendente' : 'pendentes'}</Text>}
-    </Pressable>
-    <Pressable accessibilityRole="button" accessibilityLabel={label + t(' · Confirmados · ') + confirmed}
-      onPress={() => show('confirmed')} style={({ pressed }) => [rosterStyles.tile, pressed && ui.pressed]}>
-      <Icon name="account-check-outline" size={26} />
-      <Text style={rosterStyles.tileLabel}>{t('Confirmados')}</Text>
-      <Text style={ui.sectionTitle}>{confirmed}</Text>
-    </Pressable>
+    {expanded && <View style={rosterStyles.expandedCategory}>{children}</View>}
   </View>;
+}
+
+function RosterCategoryDetails({ listings, city, show, openListing }: {
+  listings: DateRosterListing[]; city: City; show: (status: DateRosterListing['status']) => void;
+  openListing: (id: string) => void;
+}) {
+  return <>{rosterStatusGroups.map(group => {
+    const items = listings.filter(item => item.status === group.status);
+    if (!items.length) return null;
+    return <View key={group.status} style={rosterStyles.rosterGroup}>
+      <Pressable accessibilityRole="button" accessibilityLabel={t('Ver {0} · {1}', t(group.label), items.length)}
+        onPress={() => show(group.status)} style={({ pressed }) => [rosterStyles.rosterGroupHeader,
+          { backgroundColor: group.surface, borderLeftColor: group.ink }, pressed && ui.pressed]}>
+        <Icon name={group.icon} tint={group.ink} size={20} />
+        <Text style={[ui.label, rosterStyles.categorySummaryTitle, { color: group.ink }]}>{t(group.label)}</Text>
+        <Text style={[rosterStyles.countValue, { color: group.ink }]}>{items.length}</Text>
+        <Icon name="chevron-right" tint={group.ink} size={20} />
+      </Pressable>
+      {items.slice(0, 3).map(item => <Pressable key={item.id} accessibilityRole="button"
+        onPress={() => group.status === 'open' && !item.invite_only ? openListing(item.opening_id) : show(group.status)}
+        style={({ pressed }) => [rosterStyles.rosterPreview, pressed && ui.pressed]}>
+        {item.vendor && <Avatar photo={item.vendor.cover} name={item.vendor.name} size={36} />}
+        <View style={rosterStyles.rosterPreviewText}>
+          <Text style={ui.label} numberOfLines={2}>{item.vendor?.name ?? item.title ?? t(item.label)}</Text>
+          {item.vendor && !!item.title && <Text style={ui.small} numberOfLines={1}>{item.invite_only ? t('Convite particular') : item.title}</Text>}
+          <Text style={ui.small}>{feeLabel(item.fee_cents, item.fee_frequency, city)}</Text>
+          {!!item.note && <Text style={ui.small} numberOfLines={2}>{item.note}</Text>}
+          {group.status === 'open' && <PendingApprovalTag count={item.pending_approvals} />}
+        </View>
+        <Icon name="chevron-right" size={18} tint={color.muted} />
+      </Pressable>)}
+      {items.length > 3 && <Button variant="secondary" onPress={() => show(group.status)}>{t('Ver todos ({0})', items.length)}</Button>}
+    </View>;
+  })}</>;
 }
 
 function DateRoster({ date, city, revision, details, create, show, renderVendor, openListing, renderApprovals }: {
@@ -1099,11 +1135,15 @@ function DateRoster({ date, city, revision, details, create, show, renderVendor,
   renderApprovals: (category?: OpeningCategory) => ReactNode;
 }) {
   const [choosingCategory, setChoosingCategory] = useState(false);
+  const [expanded, setExpanded] = useState<{ date: string; category: OpeningCategory }>();
+  const expandedCategory = expanded?.date === date.id ? expanded.category : undefined;
   const approvals = details?.filter.status === 'applied';
   const overview = !details;
   const load = useCallback((signal: AbortSignal) => approvals ? Promise.resolve([]) : api.dateRoster(date.id, signal, overview),
     [date.id, approvals, overview]);
   const result = useResource(load, revision);
+  const loadExpanded = useCallback((signal: AbortSignal) => api.dateRoster(date.id, signal), [date.id]);
+  const expandedResult = useResource(loadExpanded, revision, overview && expandedCategory !== undefined);
   const listings = result.value;
   const network = <NetworkState {...result} retry={result.reload} />;
 
@@ -1118,11 +1158,15 @@ function DateRoster({ date, city, revision, details, create, show, renderVendor,
           onPress={() => show({ status: 'applied' })} />
         <Chip icon="close-circle-outline" label={t('Canceladas')} onPress={() => show({ status: 'canceled' })} />
       </View>
-      {summaryCategories.map(category => <View key={category} style={rosterStyles.category}>
-        <Text accessibilityRole="header" style={ui.sectionTitle}>{rosterCategoryLabel(category)}</Text>
-        <RosterCategoryTiles category={category} listings={listings.filter(item => item.category === category)}
-          creationDisabled={date.canceled || !!date.ended} create={() => create(category)} show={status => show({ category, status })} />
-      </View>)}
+      <View style={rosterStyles.categorySummaries}>{summaryCategories.map(category =>
+        <RosterCategorySummary key={category} category={category} listings={listings.filter(item => item.category === category)}
+          expanded={expandedCategory === category} toggle={() => setExpanded(expandedCategory === category ? undefined : { date: date.id, category })}>
+          <Button variant="soft" icon="plus" disabled={date.canceled || !!date.ended} onPress={() => create(category)}>{t('Criar anúncio')}</Button>
+          <NetworkState {...expandedResult} retry={expandedResult.reload} />
+          {expandedResult.value && <RosterCategoryDetails listings={expandedResult.value.filter(item => item.category === category)} city={city}
+            show={status => show({ category, status })} openListing={openListing} />}
+        </RosterCategorySummary>
+      )}</View>
     </>;
   }
 
@@ -1159,7 +1203,7 @@ function DateRoster({ date, city, revision, details, create, show, renderVendor,
           <Text style={ui.small}>{feeLabel(item.fee_cents, item.fee_frequency, city)}</Text>
           {!!item.note && <Text style={ui.body}>{item.note}</Text>}
           {item.vendor && renderVendor(item.vendor, item)}
-          <Button variant="secondary" onPress={() => openListing(item.opening_id)}>{t('Ver vaga')}</Button>
+          {!item.invite_only && <Button variant="secondary" onPress={() => openListing(item.opening_id)}>{t('Ver vaga')}</Button>}
         </Panel>)}
       </CardList>
     </>}
@@ -1174,14 +1218,23 @@ const rosterStyles = StyleSheet.create({
   summaryVendor: { borderTopWidth: 1, borderTopColor: color.border, paddingTop: 12, gap: 4 },
   category: { borderTopWidth: 1, borderTopColor: color.border, paddingTop: 16, gap: 8 },
   filters: { gap: 8, marginTop: 4 },
-  tiles: { flexDirection: 'row', alignItems: 'stretch', gap: 8, marginTop: 8 },
-  tile: { flex: 1, minWidth: 0, minHeight: 134, alignItems: 'center', justifyContent: 'center', gap: 7,
-    paddingHorizontal: 5, paddingVertical: 13, borderRadius: 16, backgroundColor: color.white,
-    borderWidth: 1, borderColor: color.border },
-  createTile: { backgroundColor: color.light },
-  tileLabel: { color: color.ink, fontSize: 13, lineHeight: 17, fontWeight: '700', textAlign: 'center' },
-  pending: { maxWidth: '100%', color: color.danger, backgroundColor: color.dangerSurface, borderRadius: 8,
-    paddingHorizontal: 5, paddingVertical: 4, fontSize: 11, lineHeight: 15, fontWeight: '800', textAlign: 'center' },
+  categorySummaries: { gap: 8 },
+  categorySummary: { borderRadius: 16, backgroundColor: color.white, borderWidth: 1, borderColor: color.border, overflow: 'hidden' },
+  categorySummaryHeader: { flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 76, padding: 12 },
+  categorySummaryTitle: { flex: 1, minWidth: 0, gap: 3 },
+  categoryIcon: { width: 40, height: 40, borderRadius: 12, alignItems: 'center', justifyContent: 'center', backgroundColor: color.light },
+  statusSummaries: { flexDirection: 'row', flexWrap: 'wrap', gap: 4, marginTop: 3 },
+  statusSummary: { flexDirection: 'row', alignItems: 'center', gap: 4, maxWidth: '100%', paddingHorizontal: 7, paddingVertical: 4, borderRadius: 8 },
+  statusSummaryText: { fontSize: 12, fontWeight: '700', flexShrink: 1 },
+  expandedCategory: { borderTopWidth: 1, borderTopColor: color.border, padding: 12, gap: 12 },
+  rosterGroup: { gap: 6 },
+  rosterGroupHeader: { flexDirection: 'row', alignItems: 'center', minHeight: 48, gap: 8,
+    paddingHorizontal: 10, paddingVertical: 8, borderRadius: 12, borderLeftWidth: 4 },
+  rosterPreview: { flexDirection: 'row', alignItems: 'center', minHeight: 48, gap: 8,
+    backgroundColor: color.surface, padding: 10, borderRadius: 12 },
+  rosterPreviewText: { flex: 1, minWidth: 0, gap: 3 },
+  countValue: { fontSize: 16, fontWeight: '800', fontVariant: ['tabular-nums'], backgroundColor: color.white,
+    minWidth: 28, textAlign: 'center', paddingHorizontal: 7, paddingVertical: 4, borderRadius: 10, overflow: 'hidden' },
 });
 
 function VendorDate({ item, vendorId, open, canceled }: {
@@ -1437,7 +1490,7 @@ export function ExistingProfileEditor({ id, kind, ...props }: Omit<ProfileEditor
   return <ProfileEditor {...props} kind={kind} initial={result.value} />;
 }
 
-export function ProfileEditor(props: ProfileEditorProps & { draftKey?: string }) {
+export function ProfileEditor(props: ProfileEditorProps & { draftKey?: string; inviteRegistration?: InviteReference }) {
   const { draftKey, renderPage } = props;
   const load = useCallback(() => draftKey ? loadRegistrationDraft(draftKey) : Promise.resolve(undefined), [draftKey]);
   const { value, loading } = useResource(load, 0, !!draftKey);
@@ -1445,8 +1498,8 @@ export function ProfileEditor(props: ProfileEditorProps & { draftKey?: string })
   return <ProfileEditorForm {...props} savedDraft={value?.draft} savedPhotos={value?.photos} />;
 }
 
-function ProfileEditorForm({ kind, initial, done, cancel, scrollToTop, renderPage, draftKey, savedDraft, savedPhotos }:
-  ProfileEditorProps & { draftKey?: string; savedDraft?: RegistrationDraft; savedPhotos?: RegistrationPhotos }) {
+function ProfileEditorForm({ kind, initial, done, cancel, scrollToTop, renderPage, draftKey, savedDraft, savedPhotos, inviteRegistration }:
+  ProfileEditorProps & { draftKey?: string; inviteRegistration?: InviteReference; savedDraft?: RegistrationDraft; savedPhotos?: RegistrationPhotos }) {
 
   const market = kind === 'market';
   const base = initial as Market | undefined;
@@ -1715,7 +1768,9 @@ function ProfileEditorForm({ kind, initial, done, cancel, scrollToTop, renderPag
 
     try {
       const id = market && !initial ? await api.registerMarket(values, marketScheduleInput(schedule))
-        : await api.saveProfile(kind, initial?.id ?? null, values, initial);
+        : inviteRegistration?.request && !initial && !market
+          ? await api.registerInvitedVendor(values, inviteRegistration.id, inviteRegistration.token, inviteRegistration.request)
+          : await api.saveProfile(kind, initial?.id ?? null, values, initial);
       if (draftKey) {
         saved.current = true;
         clearRegistrationDraft(draftKey);

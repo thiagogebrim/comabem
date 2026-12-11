@@ -11,7 +11,7 @@ import { cityTimeZone, loadCityCatalog, localCities } from './locations';
 import { usStateNames } from './census-locality';
 import { dfRegion, dfRegions, federalDistrictCityId } from './df-regions';
 
-import { cityCountry, cityLabel, displayCircuitoPhone, normalizeSearch, photoUri, type City, type Country } from './model';
+import { cityCountry, cityLabel, displayCircuitoPhone, formatPriceInput, normalizePriceInput, normalizeSearch, parsePrice, photoUri, type City, type Country } from './model';
 
 import { Avatar, Button, Chip, color, ErrorText, Field, Icon, IconButton, type IconName, PickerField, SectionHeading, Sheet, styles as ui, useCompactLayout } from './ui';
 
@@ -69,6 +69,21 @@ export const feeLabel = (fee: number | null, frequency?: string, city?: City) =>
   const amount = new Intl.NumberFormat(locale(), { style: 'currency', currency: cityCountry(city) === 'US' ? 'USD' : 'BRL' }).format(fee / 100);
   return t('Taxa de participação: ') + amount + period;
 };
+
+export function ParticipationFeeField({ country, value, onChangeText, compact = false }: {
+  country: Country; value: string; onChangeText: (value: string) => void; compact?: boolean;
+}) {
+  const label = t(country === 'US' ? 'Taxa de participação (US$, opcional)' : 'Taxa de participação (R$, opcional)');
+  return <Field label={label} inputPlaceholder={compact ? t('Taxa') : undefined} prefix={country === 'US' ? 'US$' : 'R$'} inputMode="decimal" value={value}
+    onChangeText={input => {
+      const amount = normalizePriceInput(input, country);
+      if (amount !== undefined) onChangeText(amount);
+    }}
+    onBlur={() => {
+      const cents = parsePrice(value, country);
+      if (cents != null) onChangeText(formatPriceInput(cents, country));
+    }} />;
+}
 
 export const validTime = (value: string) => /^([01]\d|2[0-3]):[0-5]\d$/.test(value);
 
@@ -344,6 +359,13 @@ export function CategoryTags({ values, summarize = false }: { values: readonly O
       </View>
     </View>}
   </View>;
+}
+
+export function SubcategoryTags({ values }: { values: string[] }) {
+  if (!values.length) return null;
+  return <View style={styles.categoryTags}>{values.map(label => <View key={label} style={styles.categoryTag}>
+    <Text style={styles.tag}>{t(label)}</Text>
+  </View>)}</View>;
 }
 
 export function PhotoStrip({ photos }: { photos?: string[] }) {

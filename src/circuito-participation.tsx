@@ -11,14 +11,14 @@ import { api, categories, errorMessage, openingCategoryMismatchMessage, type App
 
   type ParticipationFilter } from './circuito-api';
 
-import { CardList, categoryIcons, CategoryField, CategoryTags, dateAndTime, DiscoveryLocationField, feeLabel, FormActions, NetworkState, openUrl, Panel, ProfileSummary, RatingSummary, styles as circuit,
+import { CardList, categoryIcons, CategoryField, CategoryTags, dateAndTime, DiscoveryLocationField, feeLabel, FormActions, NetworkState, openUrl, Panel, ParticipationFeeField, ProfileSummary, RatingSummary, styles as circuit,
 
-  today, usePagedResource, useResource, type RenderPage } from './circuito-ui';
+  SubcategoryTags, today, usePagedResource, useResource, type RenderPage } from './circuito-ui';
 
 import { addDays, DateField } from './calendar';
 import { CategoryTiles } from './circuito-categories';
 
-import { cityCountry, cityDisplayName, cityLabel, parsePrice, photoUri, type City } from './model';
+import { cityCountry, cityDisplayName, cityLabel, formatPriceInput, parsePrice, photoUri, type City } from './model';
 
 import { Button, Chip, Empty, ErrorText, Field, Icon, PickerField, SectionHeading, Sheet, color, styles as ui } from './ui';
 
@@ -188,6 +188,7 @@ export function ParticipationHub({ marketId, initialSection = 'entries', listing
   const openings = result.value?.openings ?? [];
 
   const allEntries = result.value?.entries ?? [];
+  const privateListing = !!listingId && allEntries.some(item => item.invite_only);
   const vendorEntries = alertDecision?.vendorId && !showAllAlertDates
     ? allEntries.filter(item => item.vendor_id === alertDecision.vendorId) : allEntries;
   const entries = focusAlertDates
@@ -195,7 +196,7 @@ export function ParticipationHub({ marketId, initialSection = 'entries', listing
       .map(item => item.canceled ? { ...item, status: 'canceled' as const } : item)
     : vendorEntries;
   const pendingEntries = entries.filter(item => item.status === 'applied' || item.status === 'invited');
-  const activeDetailTab = detailTab ?? (pendingEntries.length > 0 ? 'applications' : 'details');
+  const activeDetailTab = privateListing ? 'applications' : detailTab ?? (pendingEntries.length > 0 ? 'applications' : 'details');
   const confirmedEntries = entries.filter(item => item.status === 'confirmed');
   const declinedEntries = entries.filter(item => item.status === 'declined');
   const applicationEntries = { pending: pendingEntries, confirmed: confirmedEntries, declined: declinedEntries, all: entries };
@@ -349,7 +350,7 @@ export function ParticipationHub({ marketId, initialSection = 'entries', listing
         {t('Ver todas as inscrições da vaga')}
       </Button>
     </View>}
-    {listingId && (openings[0] || alertDecision) && <View style={circuit.row}>
+    {listingId && !privateListing && (openings[0] || alertDecision) && <View style={circuit.row}>
       <Chip label={t('Detalhes da vaga')} selected={activeDetailTab === 'details'} onPress={() => setDetailTab('details')} />
       <Chip label={t('Inscrições')} selected={activeDetailTab === 'applications'} onPress={() => setDetailTab('applications')} />
     </View>}
@@ -373,7 +374,7 @@ export function ParticipationHub({ marketId, initialSection = 'entries', listing
 
     </>}
 
-    {result.value && (listingId ? (openings.length > 0 || !!alertDecision) && activeDetailTab === 'applications' : section === 'entries') && <>
+    {result.value && (listingId ? (privateListing || openings.length > 0 || !!alertDecision) && activeDetailTab === 'applications' : section === 'entries') && <>
 
       <Text accessibilityRole="header" style={ui.sectionTitle}>{t('Inscrições')}</Text>
       {listingId && <View style={circuit.row}>
@@ -414,7 +415,7 @@ export function ParticipationHub({ marketId, initialSection = 'entries', listing
         }} openVendor={openVendor}
           focusDay={fromAgenda ? listingDay : undefined}
           expandHistory={focusAlertDates || (!!listingId && activeApplicationFilter === 'declined')}
-          allowApproval={!listingId || (!!openings[0] && !openings[0].closed && !openings[0].ended && !openings[0].removed)} />)}
+          allowApproval={privateListing || !listingId || (!!openings[0] && !openings[0].closed && !openings[0].ended && !openings[0].removed)} />)}
       </CardList>
 
     </>}
@@ -485,6 +486,11 @@ function acceptsApplications(opening: Opening) {
   return opening.state === 'open' && (!opening.canceled || opening.recurring) && !opening.removed && !opening.ended;
 }
 
+function OpeningSubcategoryTags({ opening }: { opening: Opening }) {
+  if (opening.subcategories?.length) return <SubcategoryTags values={opening.subcategories} />;
+  return opening.subcategory ? <Text style={ui.small}>{t('Subcategoria preferida: {0}', t(opening.subcategory))}</Text> : null;
+}
+
 function OpeningCard({ opening, banner, marketContext, showTitle, onLayout, apply, visit, edit, saved }: {
   opening: Opening; banner?: string | null; marketContext: boolean; showTitle: boolean; onLayout?: ViewProps['onLayout'];
   apply: () => void; visit: () => void; edit: () => void; saved: () => void;
@@ -512,12 +518,16 @@ function OpeningCard({ opening, banner, marketContext, showTitle, onLayout, appl
       {opening.title || (marketContext ? t('Vaga para expositor') : opening.market)}
     </Text>}
     <CategoryTags values={[opening.category]} />
+    <OpeningSubcategoryTags opening={opening} />
     {opening.category === 'other' && <Text style={ui.small}>{t('Aceita qualquer categoria de expositor.')}</Text>}
     {!marketContext && <ProfileSummary item={opening.market_profile} distance={opening.distance} showCategories={false} showInstagram={false} />}
 
     <View style={participationStyles.entrySection}>
       <Text style={ui.body}>{weekday(day)} · {dateAndTime(day, opening.matched_starts ?? opening.starts, opening.matched_ends ?? opening.ends)}</Text>
       <Text style={ui.body}>{feeLabel(opening.fee_cents, opening.fee_frequency, opening.market_profile?.city)}</Text>
+      {!!opening.subcategory && opening.spots_remaining != null && <Text style={ui.body}>
+        {opening.spots_remaining === 1 ? t('1 vaga disponível nesta data') : t('{0} vagas disponíveis nesta data', opening.spots_remaining)}
+      </Text>}
       {!!opening.note && <Text style={ui.body}>{opening.note}</Text>}
       {opening.recurring && <Text style={circuit.tag}>{t('Escolha as datas em que deseja participar')}</Text>}
       {opening.selected_days.length > 1 && <Text style={ui.body}>{opening.selected_days.map(displayDate).join(' · ')}</Text>}
@@ -535,7 +545,7 @@ function OpeningCard({ opening, banner, marketContext, showTitle, onLayout, appl
 
     {(canApply || canEdit || !marketContext) && <View style={participationStyles.openingActions}>
       {canApply && <Button style={participationStyles.openingAction} onPress={apply}>{t('Inscrever meu negócio')}</Button>}
-      {canEdit && <Button style={participationStyles.openingAction} variant="secondary" onPress={edit}>{t('Editar vaga')}</Button>}
+      {canEdit && <Button style={participationStyles.openingAction} variant="secondary" onPress={edit}>{t('Editar anúncio')}</Button>}
       {!marketContext && <Button style={participationStyles.openingAction} variant="secondary" icon="storefront-outline" onPress={visit}>
         {t('Visitar feira')}
       </Button>}
@@ -590,7 +600,7 @@ function OpeningActions({ opening, saved }: { opening: Opening; saved: () => voi
 
       </Button>}
 
-      <Button variant="danger" disabled={busy} onPress={() => setConfirmRemove(true)}>{t('Remover vaga')}</Button>
+      <Button variant="danger" disabled={busy} onPress={() => setConfirmRemove(true)}>{t('Remover anúncio')}</Button>
 
     </View>}
 
@@ -677,7 +687,9 @@ function ParticipationCard({ items, saved, allowApproval, openVendor, marketCont
       {t('Ver perfil do expositor')}
     </Button>}
 
-    {item.opening_title && item.opening_title !== item.market && <Text style={ui.label}>{item.opening_title}</Text>}
+    {item.opening_title && item.opening_title !== item.market && <Text style={ui.label}>
+      {item.invite_only ? t('Convite particular') : item.opening_title}
+    </Text>}
 
     {!marketContext && <Text style={ui.body}>{item.market}</Text>}
 
@@ -770,7 +782,7 @@ function ParticipationCard({ items, saved, allowApproval, openVendor, marketCont
 
     </View>)}
 
-    {openListing && <Button variant="secondary" onPress={openListing}>{t('Ver vaga')}</Button>}
+    {openListing && !item.invite_only && <Button variant="secondary" onPress={openListing}>{t('Ver vaga')}</Button>}
 
   </Panel>;
 
@@ -1072,9 +1084,7 @@ export function OpeningEditor({ date, marketId, marketName, marketCity, existing
   const market = useResource(load);
 
   const country = cityCountry(market.value?.city ?? marketCity ?? existing?.market_profile?.city);
-  const fee = feeInput ?? (existing?.fee_cents == null ? '' : new Intl.NumberFormat(country === 'US' ? 'en-US' : 'pt-BR', {
-    useGrouping: false, minimumFractionDigits: 2, maximumFractionDigits: 2,
-  }).format(existing.fee_cents / 100));
+  const fee = feeInput ?? formatPriceInput(existing?.fee_cents, country);
   const marketDates = market.value?.dates ?? [];
   const anchor = marketDates.find(item => item.id === date.id);
   const available = marketDates.filter(item => !item.canceled && !item.ended && (!existing || item.day >= date.day));
@@ -1130,9 +1140,11 @@ export function OpeningEditor({ date, marketId, marketName, marketCity, existing
 
       placeholder={t('Ex.: Barraca de comidas para a feira de sábado')} />
 
-    <CategoryField optional allLabel={t('Qualquer categoria')} value={category === 'any' ? undefined : category}
-
-      onChange={value => setCategory(value ?? 'any')} />
+    {existing?.subcategory ? <>
+      <CategoryTags values={[category]} />
+      <OpeningSubcategoryTags opening={existing} />
+    </> : <CategoryField optional allLabel={t('Qualquer categoria')} value={category === 'any' ? undefined : category}
+      onChange={value => setCategory(value ?? 'any')} />}
     {category === 'other' && <Text style={ui.small}>{t('Aceita qualquer categoria de expositor.')}</Text>}
 
     <SectionHeading>{t('Datas')}</SectionHeading>
@@ -1173,7 +1185,7 @@ export function OpeningEditor({ date, marketId, marketName, marketCity, existing
 
       <Chip key={option.id} label={option.name} selected={frequency===option.id} onPress={() => setFrequency(option.id)} />)}</View>
 
-    <Field icon="cash" label={t(country === 'US' ? 'Taxa de participação (US$, opcional)' : 'Taxa de participação (R$, opcional)')} value={fee} onChangeText={setFee} inputMode="decimal" />
+    <ParticipationFeeField country={country} value={fee} onChangeText={setFee} />
 
     <SectionHeading>{t('Informações adicionais')}</SectionHeading>
     <Field icon="note-text-outline" label={t('Observação (opcional)')} value={note} onChangeText={setNote} maxLength={600} multiline />

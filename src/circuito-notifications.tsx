@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState, Linking, Platform, Pressable, RefreshControl, StyleSheet, Text, View } from 'react-native';
 import { api, errorMessage, type AppNotification, type OrganizerBookingRemoval, type PushAlertKind, type PushAlertRole } from './circuito-api';
 import { displayDate, locale, t, type Language } from './circuito-language';
-import { readPushAlerts, savePushAlerts } from './rating-push';
+import { notificationPushAvailable, readPushAlerts, savePushAlerts } from './rating-push';
 import { CardList, NetworkState, Panel, useResource, type RenderPage } from './circuito-ui';
 import { Button, color, Empty, ErrorText, Icon, styles as ui, type IconName } from './ui';
 
@@ -67,9 +67,11 @@ const alertLabels: Record<PushAlertKind, string> = {
   organizer_booking_canceled: 'Remoções feitas por organizadores',
 };
 
-export function PushAlertSettings({ recipient, role, language }: { recipient: string; role: PushAlertRole; language: Language }) {
+export function PushAlertSettings({ recipient, role, language, onContinue }: {
+  recipient: string; role: PushAlertRole; language: Language; onContinue?: (permissionDenied: boolean) => void;
+}) {
   const load = useCallback((signal: AbortSignal) => readPushAlerts(recipient, role, signal), [recipient, role]);
-  const result = useResource(load);
+  const result = useResource(load, 0, notificationPushAvailable);
   const { reload } = result;
   const [draft, setDraft] = useState<PushAlertKind[]>();
   const [saved, setSaved] = useState(false);
@@ -87,12 +89,17 @@ export function PushAlertSettings({ recipient, role, language }: { recipient: st
   }, [reload]);
 
   async function save() {
-    if (busy || !dirty) return;
+    if (busy || !current) return;
+    if (!dirty && (!onContinue || !selected.length || current.allowed)) {
+      if (onContinue) onContinue(false);
+      return;
+    }
     setBusy(true);
     setError('');
     setNeedsSettings(false);
     try {
-      const didSave = await savePushAlerts(recipient, role, language, selected, enabling);
+      const didSave = await savePushAlerts(recipient, role, language, selected, enabling || (!!onContinue && !current.allowed && !!selected.length));
+      if (onContinue) { onContinue(!didSave); return; }
       if (didSave) {
         setDraft(undefined);
         setSaved(true);
@@ -103,6 +110,11 @@ export function PushAlertSettings({ recipient, role, language }: { recipient: st
       setError(t('Não foi possível salvar os alertas. Tente novamente.'));
     } finally { setBusy(false); }
   }
+
+  if (onContinue && !notificationPushAvailable) return <>
+    <Text style={ui.body}>{t('Os alertas no aparelho podem ser configurados no aplicativo móvel.')}</Text>
+    <Button variant="secondary" onPress={() => onContinue(false)}>{t('Agora não')}</Button>
+  </>;
 
   return <>
     <Text style={ui.body}>{t(Platform.OS === 'web' ? 'Nesta prévia, as escolhas são salvas neste navegador.' :
@@ -123,8 +135,11 @@ export function PushAlertSettings({ recipient, role, language }: { recipient: st
           <Icon name={checked ? 'toggle-switch' : 'toggle-switch-off-outline'} size={30} tint={checked ? color.green : color.muted} />
         </Pressable>;
       })}</CardList>
-      <Button busy={busy} disabled={!dirty} onPress={() => void save()}>{t('Salvar alertas')}</Button>
+      <Button busy={busy} disabled={!dirty && !onContinue} onPress={() => void save()}>
+        {t(onContinue ? 'Salvar e continuar' : 'Salvar alertas')}
+      </Button>
     </>}
+    {onContinue && <Button variant="secondary" disabled={busy} onPress={() => onContinue(false)}>{t('Agora não')}</Button>}
     {current && !current.allowed && (needsSettings || current.kinds.length > 0) && <>
       <Text style={ui.body}>{t('Permita notificações para o ComaBem nas configurações do aparelho.')}</Text>
       <Button variant="secondary" onPress={() => void Linking.openSettings().catch(failure => setError(errorMessage(failure)))}>{t('Abrir Ajustes')}</Button>
@@ -170,9 +185,10 @@ function notificationCopy(item: AppNotification): { title: string; message: stri
   }
 }
 
-export function NotificationInbox({ onOpen, onClear, refreshRevision, renderPage, scrollToTop }: {
+export function NotificationInbox({ onOpen, onClear, refreshRevision, renderPage, scrollToTop, openInvites }: {
   onOpen: (item: AppNotification) => void; onClear: () => void; refreshRevision: number;
   renderPage: RenderPage; scrollToTop: () => void;
+  openInvites?: () => void;
 }) {
   const [cursors, setCursors] = useState<string[]>([]);
   const before = cursors.at(-1) ?? null;
@@ -271,6 +287,7 @@ export function NotificationInbox({ onOpen, onClear, refreshRevision, renderPage
   }
 
   return renderPage(<>
+    {openInvites && <Button variant="secondary" icon="email-outline" onPress={openInvites}>{t('Convites de feiras')}</Button>}
     <NetworkState loading={!rows && !error} error={!rows ? error : undefined} retry={() => void refresh(true)} />
     {rows?.length === 0 && <Empty icon="bell-outline" title={t('Nenhuma notificação')}
       body={t('As novidades sobre inscrições, cancelamentos e avaliações aparecerão aqui.')} />}
@@ -296,7 +313,9 @@ export function NotificationInbox({ onOpen, onClear, refreshRevision, renderPage
             {item.event_days.slice(0, 3).map(displayDate).join(' · ')}
             {item.event_days.length > 3 && ' · ' + t('Mais {0} datas', item.event_days.length - 3)}
           </Text>}
-          {'listing_title' in item && !!item.listing_title && <Text style={ui.small}>{item.listing_title}</Text>}
+          {'listing_title' in item && !!item.listing_title && <Text style={ui.small}>
+            {item.listing_title === 'Convite particular' ? t('Convite particular') : item.listing_title}
+          </Text>}
           <Text style={ui.small}>{clock.format(new Date(item.created_at))}</Text>
         </View>
         {!item.read && <View style={styles.dot} />}

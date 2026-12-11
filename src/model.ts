@@ -70,15 +70,36 @@ export function mapsUrl(location: Location, cities: City[]) {
 
 export function photoUri(photo: string) { return 'data:image/jpeg;base64,' + photo; }
 
+export function formatPriceInput(cents: number | null | undefined, country: Country) {
+  return cents == null ? '' : new Intl.NumberFormat(country === 'US' ? 'en-US' : 'pt-BR', {
+    useGrouping: false, minimumFractionDigits: 2, maximumFractionDigits: 2,
+  }).format(cents / 100);
+}
+
+function priceWithoutCurrency(input: string, country: Country) {
+  return input.trim().replace(country === 'US' ? /^(?:(?:US\s*)?\$|USD)\s*/i : /^R\$\s*/i, '');
+}
+
 export function parsePrice(input: string, country: Country = 'BR'): number | null {
   const us = country === 'US';
-  const value = input.trim().replace(us ? /^(?:(?:US\s*)?\$|USD)\s*/i : /^R\$\s*/i, '');
+  const value = priceWithoutCurrency(input, country);
   const match = us
-    ? /^(\d{1,7}|\d{1,3}(?:,\d{3}){1,2})(?:\.([0-9]{1,2}))?$/.exec(value) ?? /^(\d{1,7}),([0-9]{1,2})$/.exec(value)
-    : /^(\d{1,7}|\d{1,3}(?:\.\d{3}){1,2})(?:,([0-9]{1,2}))?$/.exec(value) ?? /^(\d{1,7})\.([0-9]{1,2})$/.exec(value);
+    ? /^(\d{1,7}|\d{1,3}(?:,\d{3}){1,2})(?:\.([0-9]{0,2}))?$/.exec(value) ?? /^(\d{1,7}),([0-9]{0,2})$/.exec(value)
+    : /^(\d{1,7}|\d{1,3}(?:\.\d{3}){1,2})(?:,([0-9]{0,2}))?$/.exec(value) ?? /^(\d{1,7})\.([0-9]{0,2})$/.exec(value);
   if (!match) return null;
   const cents = Number(match[1].replace(us ? /,/g : /\./g, '')) * 100 + Number((match[2] ?? '').padEnd(2, '0'));
   return cents <= 999999999 ? cents : null;
+}
+
+export function normalizePriceInput(input: string, country: Country): string | undefined {
+  const match = /^(\d{0,7})([.,]\d{0,2})?$/.exec(priceWithoutCurrency(input, country));
+  if (match) {
+    const [, whole, fraction] = match;
+    const separator = country === 'US' ? '.' : ',';
+    return fraction ? (whole || '0') + separator + fraction.slice(1) : whole;
+  }
+  const cents = parsePrice(input, country);
+  return cents == null ? undefined : formatPriceInput(cents, country);
 }
 
 export function cityDisplayName(city: City) {

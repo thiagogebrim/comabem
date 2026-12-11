@@ -87,31 +87,51 @@ export function IconButton({ name, label, onPress, disabled = false, busy = fals
   );
 }
 
-export function Chip({ label, accessibilityLabel, icon, selected, disabled = false, onPress }: {
-  label: string; accessibilityLabel?: string; icon?: IconName; selected?: boolean; disabled?: boolean; onPress: () => void;
+export function Chip({ label, accessibilityLabel, icon, selected, tone, disabled = false, onPress, onRemove }: {
+  label: string; accessibilityLabel?: string; icon?: IconName; selected?: boolean; tone?: 'gold'; disabled?: boolean;
+  onPress: () => void; onRemove?: () => void;
 }) {
+  const isGold = tone === 'gold' && !selected;
+  const tint = selected ? color.white : isGold ? color.goldInk : color.green;
+  const surface = [styles.chip, isGold && styles.goldChip, selected && styles.selectedChip];
+  const contents = <>
+    {icon && <Icon name={icon} size={16} tint={tint} />}
+    <Text style={[styles.chipText, isGold && styles.goldChipText, selected && styles.selectedChipText,
+      !!onRemove && styles.removableChipText]}>{label}</Text>
+  </>;
+  if (onRemove) return <View style={[surface, styles.removableChip]}>
+    <Pressable accessibilityRole="button" accessibilityLabel={accessibilityLabel} aria-pressed={selected} disabled={disabled}
+      onPress={onPress} style={({ pressed }) => [styles.removableChipAction, (pressed || disabled) && styles.pressed]}>
+      {contents}
+    </Pressable>
+    <Pressable accessibilityRole="button" accessibilityLabel={t('Remover {0}', label)} disabled={disabled} onPress={onRemove}
+      style={({ pressed }) => [styles.chipRemove, (pressed || disabled) && styles.pressed]}>
+      <Icon name="close" size={16} tint={tint} />
+    </Pressable>
+  </View>;
   return (
     <Pressable accessibilityRole="button" accessibilityLabel={accessibilityLabel} aria-pressed={selected} disabled={disabled} onPress={onPress}
-      style={({ pressed }) => [styles.chip, selected && styles.selectedChip, (pressed || disabled) && styles.pressed]}>
-      {icon && <Icon name={icon} size={16} tint={selected ? color.white : color.green} />}
-      <Text style={[styles.chipText, selected && styles.selectedChipText]}>{label}</Text>
+      style={({ pressed }) => [surface, (pressed || disabled) && styles.pressed]}>
+      {contents}
     </Pressable>
   );
 }
 
-export function Field({ label, multiline, style, inputRef, hint, error, social, icon, onFocus, onBlur, placeholder, ...props }: TextInputProps & {
+export function Field({ label, multiline, style, inputRef, hint, error, social, icon, prefix, onFocus, onBlur, placeholder, inputPlaceholder, ...props }: TextInputProps & {
   label: string; inputRef?: Ref<ComponentRef<typeof TextInput>>; hint?: string; error?: string; social?: Social;
-  icon?: IconName;
+  icon?: IconName; prefix?: string; inputPlaceholder?: string;
 }) {
   const brand = social ? socialStyles[social] : undefined;
   const [focused, setFocused] = useState(false);
   const leadingIcon = brand?.icon ?? icon;
   return <View style={styles.field}>
-    <View style={[styles.inputFrame, focused && styles.inlineFocused, error && styles.inputError]}>
+    <View style={[styles.inputFrame, prefix && styles.inputFrameWithPrefix, focused && styles.inlineFocused, error && styles.inputError]}>
+      {prefix && <Text accessible={false} style={styles.inputPrefix}>{prefix}</Text>}
       <TextInput {...props} ref={inputRef} accessibilityLabel={label} accessibilityHint={error || props.accessibilityHint || placeholder}
-        placeholder={label} placeholderTextColor={brand?.ink ?? color.muted} multiline={multiline}
+        placeholder={inputPlaceholder ?? label} placeholderTextColor={brand?.ink ?? color.muted} multiline={multiline}
         onFocus={event => { setFocused(true); onFocus?.(event); }} onBlur={event => { setFocused(false); onBlur?.(event); }}
-        style={[styles.inlineInput, leadingIcon && styles.inputWithIcon, multiline && styles.inlineMultiline, styles.fieldWithoutOutline, style]} />
+        style={[styles.inlineInput, leadingIcon && styles.inputWithIcon, prefix && styles.inputAfterPrefix,
+          multiline && styles.inlineMultiline, styles.fieldWithoutOutline, style]} />
       {leadingIcon && <View pointerEvents="none" style={[styles.inputIcon, multiline && styles.multilineInputIcon]}>
         <Icon name={leadingIcon} size={21} tint={brand?.ink ?? color.green} />
       </View>}
@@ -125,7 +145,8 @@ export function PickerField({ value, icon, onPress, disabled = false, expanded }
   value: string; icon: IconName; onPress: () => void; disabled?: boolean; expanded?: boolean;
 }) {
   const [focused, setFocused] = useState(false);
-  return <Pressable accessibilityRole="button" accessibilityState={{ disabled, expanded }} disabled={disabled} onPress={onPress}
+  return <Pressable accessibilityRole="button" accessibilityState={{ disabled, expanded }}
+    aria-expanded={expanded} disabled={disabled} onPress={onPress}
     onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}
     style={({ pressed }) => [styles.inlineField, styles.fieldWithoutOutline, focused && styles.inlineFocused, (pressed || disabled) && styles.pressed]}>
     <Icon name={icon} size={21} />
@@ -219,11 +240,20 @@ export const styles = StyleSheet.create({
   selectedChip: { backgroundColor: color.green, borderColor: color.green,
     shadowColor: color.green, shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.12, shadowRadius: 5, elevation: 1 },
   chipText: { color: color.green, fontSize: 13, fontWeight: '700' },
+  removableChip: { paddingHorizontal: 0, paddingVertical: 0, gap: 0, borderRadius: 24, maxWidth: '100%' },
+  removableChipAction: { flexDirection: 'row', alignItems: 'center', flexShrink: 1, gap: 5, minHeight: 44, paddingLeft: 12 },
+  removableChipText: { flexShrink: 1, paddingVertical: 6 },
+  chipRemove: { width: 44, minHeight: 44, alignSelf: 'stretch', alignItems: 'center', justifyContent: 'center' },
   selectedChipText: { color: color.white },
+  goldChip: { backgroundColor: color.goldSurface, borderColor: color.goldSurface },
+  goldChipText: { color: color.goldInk },
   field: { gap: 6 },
   inlineField: { flexDirection: 'row', gap: 11, alignItems: 'center', minHeight: 54, paddingHorizontal: 14,
     paddingVertical: 7, borderRadius: 16, borderWidth: 1, borderColor: color.border, backgroundColor: color.white },
   inputFrame: { borderRadius: 16, borderWidth: 1, borderColor: color.border, backgroundColor: color.white },
+  inputFrameWithPrefix: { flexDirection: 'row', alignItems: 'center' },
+  inputPrefix: { paddingLeft: 14, color: color.green, fontSize: 16, fontWeight: '700' },
+  inputAfterPrefix: { flex: 1, minWidth: 0, paddingLeft: 9 },
   inputIcon: { position: 'absolute', top: 0, bottom: 0, left: 14, justifyContent: 'center' },
   multilineInputIcon: { top: 10, bottom: undefined },
   // A focus-only shadow changes native stacking under Fabric and can make iOS drop focus.

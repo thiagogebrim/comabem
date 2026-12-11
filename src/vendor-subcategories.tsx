@@ -155,7 +155,7 @@ export function ProfileCategoryMenuSheet({ selected, onSelect, subcategories, on
 function MenuOption({ label, icon, checked, disabled = false, onPress }: {
   label: string; icon?: IconName; checked: boolean; disabled?: boolean; onPress: () => void;
 }) {
-  return <Pressable accessibilityRole="checkbox" accessibilityState={{ checked, disabled }} disabled={disabled}
+  return <Pressable accessibilityRole="checkbox" accessibilityState={{ checked, disabled }} aria-checked={checked} disabled={disabled}
     onPress={onPress} style={({ pressed }) => [
       styles.option, checked && styles.checked, (pressed || disabled) && ui.pressed,
     ]}>

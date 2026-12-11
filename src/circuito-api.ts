@@ -83,14 +83,14 @@ export type MarketDateSummary = {
 };
 export type DateRosterListing = {
   id: string; opening_id: string; category: OpeningCategory; fee_cents: number | null;
-  title: string | null; fee_frequency?: string;
+  title: string | null; fee_frequency?: string; invite_only?: boolean;
   status: 'open' | 'confirmed' | 'canceled' | 'applied'; label: string; note: string; vendor: Profile | null;
   pending_approvals: number;
 };
 export type VendorAppearance = { occurrence_id: string; market_id: string; market: string; day: string; starts: string; ends: string };
 export type Vendor = Profile & { appearances?: VendorAppearance[] };
 export type Schedule = {
-  frequency?: 'weekly' | 'monthly' | 'once' | 'custom'; weekdays: number[];
+  frequency?: 'weekly' | 'monthly' | 'once' | 'custom'; weekdays: number[]; month_days?: number[];
   first_day: string; last_day: string | null; starts: string; ends: string;
 };
 export type MarketScheduleInput = { starts: string; ends: string } & (
@@ -102,7 +102,7 @@ export type Opening = {
   distance?: number | null;
   id: string; city_id: number; occurrence_id: string; market_id: string; market: string; day: string; starts: string; ends: string;
   title: string | null; fee_frequency?: string;
-  category: OpeningCategory; spots: number; confirmed: number; fee_cents: number | null; selected_dates: string[] | null;
+  category: OpeningCategory; subcategory?: string | null; subcategories?: string[] | null; spots_remaining?: number; spots: number; confirmed: number; fee_cents: number | null; selected_dates: string[] | null;
   selected_days: string[];
   matched_day: string | null; matched_starts: string | null; matched_ends: string | null;
   state: 'open' | 'filled' | 'closed';
@@ -115,8 +115,30 @@ export type Opening = {
   eligible_vendor_ids: string[];
   note: string; owned: boolean; canceled: boolean; closed: boolean; recurring: boolean;
 };
+export type RosterTerms = {
+  dates: string[]; recurring: boolean; fee: number | null; frequency: 'occurrence' | 'monthly' | 'na'; note: string;
+};
+export type BulkOpeningSpot = {
+  category: Category; subcategories: string[]; title: string; spots: number;
+  note?: string;
+  schedule?: Pick<RosterTerms, 'dates' | 'recurring'>;
+  pricing?: Pick<RosterTerms, 'fee' | 'frequency'>;
+};
+export type PrivateInvite = {
+  link_type?: 'unique' | 'general'; pending_requests?: number;
+  request_status?: 'applied' | 'confirmed' | 'invited' | 'declined' | 'withdrawn' | 'canceled' | null;
+  id: string; market_id: string; market: string; city: City; vendor_id: string | null; vendor: string | null;
+  status: 'pending' | 'accepted' | 'declined' | 'revoked' | 'expired';
+  dates: Pick<MarketDate, 'id' | 'day' | 'starts' | 'ends'>[];
+  cadence: Schedule | null; category: OpeningCategory; fee_cents: number | null; fee_frequency: string;
+  note: string | null; expires_at: string; booking_id: string | null;
+};
+function rosterTermsArgs(terms: RosterTerms) {
+  return { p_dates: terms.dates, p_recurring: terms.recurring, p_fee: terms.fee, p_frequency: terms.frequency, p_note: terms.note };
+}
 export type RecurringOpeningDate = Pick<MarketDate, 'id' | 'day' | 'starts' | 'ends'> & { unavailable: string | null };
 export type Participation = {
+  invite_only?: boolean;
   id: string; status: 'applied' | 'invited' | 'confirmed' | 'declined' | 'withdrawn' | 'canceled';
   opening_id: string; vendor_id: string; market_id: string; market: string; vendor: string; day: string;
   opening_title: string | null; fee_frequency?: string; category: OpeningCategory;
@@ -538,6 +560,30 @@ export const api = {
     return rpc<string>('save_date', { p_market: market, p_id: id, p_day: date.day,
       p_start: date.starts, p_end: date.ends, p_cancel: cancel });
   },
+  registerInvitedVendor(values: ProfileDraft, invitation: string, token: string | undefined, request: string) {
+    return rpc<string>('register_invited_vendor', { p_data: values, p_invitation: invitation, p_token: token ?? null, p_request: request });
+  },
+  inviteRegistrationOutcome(vendor: string) {
+    return rpc<string | null>('invite_registration_outcome', { p_vendor: vendor });
+  },
+  publishOpeningSpots(market: string, requestId: string, terms: RosterTerms, spots: BulkOpeningSpot[]) {
+    return rpc<string[]>('publish_opening_spots', {
+      p_market: market, p_request: requestId, ...rosterTermsArgs(terms), p_spots: spots,
+    });
+  },
+  createPrivateInviteLink(market: string, requestId: string, terms: RosterTerms, token: string, linkType: 'unique' | 'general' = 'unique') {
+    return rpc<string>('create_invite_link', { p_market: market, p_request: requestId, ...rosterTermsArgs(terms),
+      p_category: 'any', p_token: token, p_link_type: linkType });
+  },
+  privateInvites(market: string | null, signal?: AbortSignal) {
+    return rpc<PrivateInvite[]>('private_invites', { p_market: market }, signal);
+  },
+  privateInvite(token: string, signal?: AbortSignal) {
+    return rpc<PrivateInvite | null>('private_invite', { p_token: token }, signal);
+  },
+  decidePrivateInvite(id: string, action: 'accept' | 'decline' | 'revoke', vendor?: string, token?: string) {
+    return rpc<string | null>('decide_private_invite', { p_id: id, p_token: token ?? null, p_action: action, p_vendor: vendor ?? null });
+  },
   saveOpening(date: string, id: string | null, title: string, category: OpeningCategory, fee: number | null, note: string, closed: boolean,
     recurring: boolean, dates: string[] | null, frequency: string) {
     return rpc<string>('save_titled_opening', { p_date: date, p_id: id, p_title: title, p_category: category,
@@ -681,6 +727,12 @@ export function errorMessage(error: unknown) {
     role_required: 'Troque para o perfil que permite esta ação no seletor de perfil.',
     profile_unavailable: 'Este cadastro está indisponível.',
     gallery_changed: 'As fotos foram alteradas. Reabra o editor e tente novamente.',
+    private_invite_vendor_unavailable: 'Seu negócio não está disponível em todas as datas do convite.',
+    private_invite_unavailable: 'Este convite expirou ou não está mais disponível.',
+    batch_request_changed: 'Os dados mudaram. Revise a publicação e tente novamente.',
+    duplicate_opening_pair: 'Essa categoria e subcategoria já estão no lote. Edite a quantidade na linha existente.',
+    invalid_opening_spot_categories: 'Escolha uma categoria e subcategorias válidas para cada vaga.',
+    invalid_opening_row: 'Selecione categoria e subcategoria e informe entre 1 e 200 vagas por linha.',
     invalid_schedule: 'Confira as datas, os dias da semana e os horários.',
     date_has_openings: 'Esta data tem vagas. Para mudar o dia, cancele a data e crie outra.',
     opening_unavailable: 'Uma das vagas selecionadas não está disponível para este expositor.',

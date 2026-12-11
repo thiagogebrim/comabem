@@ -47,3 +47,13 @@ The fixtures also cover overlapping and multi-date market listings, recurring va
 ## Profile moderation
 
 New vendor and market profiles publish on save. Moderators review user reports in **Account → Moderation**. A report does not change profile visibility by itself. Moderators can dismiss it, remove the profile, or suspend the account. If the owner corrects a removed profile, the corrected submission returns to moderation for approval.
+
+## Vendor invitation links
+
+Organizers choose **Link de uso único** (one vendor, direct confirmation) or **Link geral** (reusable, organizer approval required). Both expire after seven days and use the same WhatsApp/QR entry. General-link requests appear in the existing pending roster and notification inbox; approval or rejection applies to all dates in that request. Revoking a general link withdraws pending requests but preserves confirmed bookings. The migration `20261211000101_general_invite_links.sql` must be applied before releasing this UI.
+
+ComaBem shares HTTPS links under `/convites/` on `comabem-3dm.pages.dev`. Apply the Circuito migrations before publishing the updated web export. Cloudflare Pages uses the export's `_redirects` file to load the app at that URL.
+
+After the web export, set `COMABEM_APPLE_TEAM_ID` to the Apple Developer team ID and `COMABEM_ANDROID_APP_SIGNING_SHA256` to the **Play app-signing** certificate SHA-256 from Play Console. Run `node scripts/build-invite-associations.mjs dist/circuito` to write both association files into the export. To support a separately signed Android test build, include its SHA-256 in the comma-separated list.
+
+Publish the web export and verify both files are served as JSON from `/.well-known/` without redirects. Then distribute new signed iOS and Android builds so their native link settings match the published files. Test the same invite URL with the app installed and in a browser.
